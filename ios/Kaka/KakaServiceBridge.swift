@@ -18,8 +18,6 @@ enum KakaServiceBridge {
         }
     }
 
-    nonisolated static let verseEndpoint = "/_v2/kaka/verse/generate"
-
     private static let routes: [String: Route] = [
         "listLiveRooms": Route("/nebula/broadcast/reels", ["stagePage", "folioScale", "desertSector"]),
         "listLiveRoomsByRegion": Route("/nebula/stream/reservoir", ["stagePage", "folioScale", "desertSector", "castTerritories"]),
@@ -118,19 +116,16 @@ enum KakaServiceBridge {
             }
             return try await KakaCommerce.shared.perform(operation, productID: productID, session: session)
         }
-        let route: Route?
         if operation == "verse.generate" {
-            guard let topic = input["topic"] as? String, !topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  topic.utf16.count <= 32, let style = input["style"] as? String,
-                  ["story", "freestyle", "punch"].contains(style), let bpm = input["bpm"] as? Int,
-                  (60...180).contains(bpm), let length = input["length"] as? Int, [4, 8, 16].contains(length),
-                  let scheme = input["scheme"] as? String, ["AABB", "ABAB"].contains(scheme) else {
+            guard input.count == 5, let topic = input["topic"] as? String,
+                  let style = input["style"] as? String, let bpm = input["bpm"] as? Int,
+                  let length = input["length"] as? Int, let scheme = input["scheme"] as? String else {
                 throw KakaAccountStore.Failure.invalidInput
             }
-            route = Route(verseEndpoint, ["topic", "style", "bpm", "length", "scheme"])
-        } else {
-            route = routes[operation]
+            let verse = KakaGroqVerse(topic: topic, style: style, bpm: bpm, length: length, scheme: scheme)
+            return try await KakaAccountStore.shared.generateVerse(verse, session: session)
         }
+        let route = routes[operation]
         if operation == "profile.update" {
             guard let name = input["nickname"] as? String, (1...24).contains(name.utf16.count),
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

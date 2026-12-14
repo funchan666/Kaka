@@ -209,6 +209,11 @@ struct KakaRemoteClient: Sendable {
         try await gateway("/_v2/auth/device/login", body: Self.json(["deviceNo": device]))
     }
 
+    func generateVerse(_ verse: KakaGroqVerse) async throws -> Data {
+        // Reuse the ephemeral, redirect-blocking transport without applying gateway authentication.
+        try await verse.generate(using: network)
+    }
+
     func gateway(_ path: String, body: Data, bearer: String? = nil, renewalHint: String? = nil,
                  pushToken: String? = nil) async throws -> Data {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
@@ -295,8 +300,7 @@ struct KakaRemoteClient: Sendable {
     }
 
     private func send(_ url: URL, body: Data, headers: [String: String]) async throws -> Data {
-        let timeout: TimeInterval = url.path.hasSuffix(KakaServiceBridge.verseEndpoint) ? 45 : 25
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("en", forHTTPHeaderField: "Accept-Language")

@@ -1,9 +1,7 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 
-struct KakaGroqVerse: Decodable, Sendable {
+/// Groq receives only the writing prompt and settings, never Kaka's gateway headers.
+struct KakaGroqVerse: Sendable {
     let topic: String
     let style: String
     let bpm: Int
@@ -20,14 +18,21 @@ struct KakaGroqVerse: Decodable, Sendable {
         (60...180).contains(bpm) && [4, 8, 16].contains(length) && ["AABB", "ABAB"].contains(scheme)
     }
 
-    func generate(using network: URLSession, key: String) async throws -> Data {
-        guard isValid, let endpoint = URL(string: "https://api.groq.com/openai/v1/chat/completions") else {
+    func generate(using network: URLSession) async throws -> Data {
+        try Task.checkCancellation()
+        guard isValid,
+              let endpoint = URL(string: "https://api.groq.com/openai/v1/chat/completions"),
+              let file = Bundle.main.url(forResource: "KakaVerse", withExtension: "key"),
+              let key = try? String(contentsOf: file, encoding: .utf8),
+              key.range(of: #"^gsk_[A-Za-z0-9_-]{30,200}\z"#, options: .regularExpression) != nil else {
             throw Issue.unavailable
         }
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
         request.httpMethod = "POST"
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        request.httpShouldHandleCookies = false
         request.httpBody = try body()
         try Task.checkCancellation()
         let (data, response) = try await network.data(for: request)
@@ -102,6 +107,6 @@ struct KakaGroqVerse: Decodable, Sendable {
             }
             return ["section": section, "text": line, "rhyme": rhyme, "cue": cue]
         }
-        return try JSONSerialization.data(withJSONObject: ["code": 0, "result": ["bars": bars]])
+        return try JSONSerialization.data(withJSONObject: ["bars": bars])
     }
 }

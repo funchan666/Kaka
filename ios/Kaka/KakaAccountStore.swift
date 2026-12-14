@@ -108,6 +108,8 @@ actor KakaAccountStore {
     private var pushRegistration: (session: UUID, token: String)?
     private var opening = false
     private var renewal: Pending<Credentials>?
+    private var verseRequest: Pending<Data>?
+    private var verseStarts: [Date] = []
 
     func perform(_ request: Request) async throws -> Response {
         do {
@@ -134,12 +136,49 @@ actor KakaAccountStore {
         }
     }
 
+    func generateVerse(_ verse: KakaGroqVerse, session: UUID) async throws -> Data {
+        try Task.checkCancellation()
+        _ = try active(session)
+        guard verse.isValid else { throw Failure.invalidInput }
+        let client = try transport()
+        let now = Date()
+        verseStarts.removeAll { now.timeIntervalSince($0) >= 60 || $0 > now }
+        guard verseRequest == nil, verseStarts.count < 5 else { throw Failure.verseBusy }
+        verseStarts.append(now)
+        let task = Task { try await client.generateVerse(verse) }
+        let pending = Pending(session: session, task: task)
+        verseRequest = pending
+        defer { if verseRequest?.attempt == pending.attempt { verseRequest = nil } }
+
+        let data: Data
+        do {
+            data = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
+        } catch KakaGroqVerse.Issue.busy {
+            throw Failure.verseBusy
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError {
+            if error.code == .cancelled { throw CancellationError() }
+            throw Failure.network
+        } catch {
+            // Provider errors (including 401) must never expire the Kaka session.
+            throw Failure.verseUnavailable
+        }
+        try Task.checkCancellation()
+        _ = try active(session)
+        return data
+    }
+
     func call(path: String, body: Data, session: UUID) async throws -> Data {
         let viewerPaths = ["/_v2/discover/rtc/user-token", "/_v2/discover/live/pk/detail", "/_v2/discover/live/rtc/token"]
         guard body.count <= 512 * 1024, (try? KakaRemoteClient.object(body)) != nil,
               path != "/console/unseal", !path.hasPrefix("/cipher/"),
               !path.hasPrefix("/_v2/") || path.hasPrefix("/_v2/party/") ||
-                viewerPaths.contains(path) || path == KakaServiceBridge.verseEndpoint else {
+                viewerPaths.contains(path) else {
             throw Failure.invalidInput
         }
         do {
@@ -147,13 +186,9 @@ actor KakaAccountStore {
             let client = try transport()
             let data = try await authenticated(path, body: body, session: session, client: client)
             _ = try active(session)
-            if path == KakaServiceBridge.verseEndpoint { return data }
             // Several Party mutations return a root Boolean even when the envelope succeeded.
             if path.hasPrefix("/_v2/party/"), data == Data("false".utf8) { throw Failure.rejected }
             return try client.normalizedMedia(data, runtime: runtime)
-        } catch KakaRemoteClient.Fault.rejected(let code) where path == KakaServiceBridge.verseEndpoint {
-            _ = try active(session)
-            throw code == 429 ? Failure.verseBusy : Failure.verseUnavailable
         } catch KakaRemoteClient.Fault.rejected(let code) where path == "/_v2/party/room/enter" {
             _ = try active(session)
             switch code {
@@ -445,6 +480,9 @@ actor KakaAccountStore {
         runtime = nil
         renewal?.task.cancel()
         renewal = nil
+        verseRequest?.task.cancel()
+        verseRequest = nil
+        verseStarts.removeAll()
     }
 
     private func failure(for error: Error) -> Error {
