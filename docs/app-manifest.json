@@ -22,7 +22,7 @@
   "iap_mode": "storekit-server-confirmed",
   "bundle_id_prefix": "im.seex",
   "backend": "reference-compatible-native-gateway",
-  "login_mode": "remote-email",
+  "login_mode": "remote-device",
   "call_mode": "live-audience-and-voice-room",
   "automatic_followers": false,
   "iap_price_policy": {

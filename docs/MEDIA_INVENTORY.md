@@ -27,8 +27,8 @@ iOS 主屏幕图标使用用户提供的原图。SwiftUI 继续使用资源目�
 | 资源 | 尺寸 | 用途 |
 | --- | --- | --- |
 | `AppIcon` | 40 至 1024 像素 | iOS 主屏幕图标 |
-| `KakaBrand` | 480 × 480 | 系统 Launch 与 SwiftUI 启动层 |
-| `StartupRhythm` | 192 × 72 | 系统 Launch、应用启动与登录等待的原创玻璃节拍键 |
+| `KakaBrand` | 480 × 480 | 系统 Launch、SwiftUI 启动层和一键登录页 |
+| `StartupRhythm` | 192 × 72 | 系统 Launch 和应用启动的原创节拍键 |
 | `Dock-stage`、`Dock-voice`、`Dock-notebook`、`Dock-crate` | 各 84 × 84 | 直播、语音房、写词和个人页的底栏图标 |
 | `WorkspaceStudioLight` | 1440 × 960 | 四个主页面顶部的紫粉录音室光影 |
 | `LiveEmptyStage` | 1440 × 600 | 直播列表空状态与首屏加载失败 |
