@@ -16,7 +16,7 @@ extension KakaVoiceManagementContext {
             switch self {
             case .administrator(let add): return add ? "Make administrator" : "Remove administrator"
             case .kick: return "Remove from room"
-            case .block: return "Block from room"
+            case .block: return "Block permanently"
             case .unblock: return "Unblock"
             }
         }
@@ -26,17 +26,15 @@ extension KakaVoiceManagementContext {
         let id: Int64
         let name: String
         let portrait: URL?
-        let seat: Int64
-        let page: Int
+        let offset: Int64
 
-        init?(_ fields: [String: Any], page: Int) {
+        init?(_ fields: [String: Any], offset: Int64) {
             guard let id = KakaRoomFields.id(fields, keys: ["userId"]) else { return nil }
             self.id = id
-            self.page = page
+            self.offset = offset
             let name = KakaRoomFields.text(fields, "nickname", "nickName", "name")
             self.name = name.isEmpty ? "Member \(id)" : String(name.prefix(80))
             self.portrait = KakaRoomFields.url(KakaRoomFields.text(fields, "avatar", "icon"))
-            self.seat = max(-1, KakaRemoteClient.userID(fields["seatIndex"]) ?? -1)
         }
     }
 
@@ -53,11 +51,15 @@ extension KakaVoiceManagementContext {
 
     enum SeatAction: Equatable {
         case lock(Bool)
+        case mute(Bool)
+        case host(Bool)
         case removeOccupant
 
         var title: String {
             switch self {
             case .lock(let locked): return locked ? "Lock seat" : "Unlock seat"
+            case .mute(let mute): return mute ? "Mute seat" : "Unmute seat"
+            case .host(let enable): return enable ? "Make host seat" : "Clear host seat"
             case .removeOccupant: return "Remove from seat"
             }
         }
@@ -70,17 +72,17 @@ extension KakaVoiceManagementContext {
     }
 
     @MainActor
-    func seatAction(for expected: KakaRealtimeMedia.VoiceStageSeat, in store: KakaNativeStore) async throws -> SeatAction {
+    func seatActions(for expected: KakaRealtimeMedia.VoiceStageSeat, in store: KakaNativeStore) async throws -> [SeatAction] {
         let actor = try await requirePermission(in: store)
-        return try await verifiedSeatAction(for: expected, actor: actor, in: store)
+        return try await verifiedSeatActions(for: expected, actor: actor, in: store)
     }
 
     @MainActor
     func changeSeat(_ expected: KakaRealtimeMedia.VoiceStageSeat, action: SeatAction, in store: KakaNativeStore) async throws {
         let actor = try await requirePermission(in: store)
         guard let entered = state(in: store) else { throw CancellationError() }
-        let latest = try await verifiedSeatAction(for: expected, actor: actor, in: store)
-        guard latest == action else { throw ModerationFailure.seatChanged }
+        let latest = try await verifiedSeatActions(for: expected, actor: actor, in: store)
+        guard latest.contains(action) else { throw ModerationFailure.seatChanged }
         guard let room = state(in: store) else { throw CancellationError() }
         guard room.hasRoomIdentity, entered.sameRoom(as: room) else { throw Failure.layoutChanged }
         var fields: [String: Any] = ["roomId": roomID, "yxRoomId": room.messagingRoom,
@@ -90,6 +92,11 @@ extension KakaVoiceManagementContext {
         case .lock(let locked):
             operation = "voice.management.lockSeat"
             fields["operatorType"] = locked ? 8 : 9
+        case .mute(let mute):
+            operation = "voice.management.muteSeat"
+            fields["operatorType"] = mute ? 6 : 7
+        case .host(let enable):
+            operation = enable ? "voice.management.setHostSeat" : "voice.management.closeHostSeat"
         case .removeOccupant:
             guard let userID = expected.occupant else { throw ModerationFailure.seatChanged }
             operation = "voice.management.removeOccupant"
@@ -101,17 +108,27 @@ extension KakaVoiceManagementContext {
     }
 
     @MainActor
-    private func verifiedSeatAction(for expected: KakaRealtimeMedia.VoiceStageSeat, actor: MemberRole,
-                                    in store: KakaNativeStore) async throws -> SeatAction {
+    private func verifiedSeatActions(for expected: KakaRealtimeMedia.VoiceStageSeat, actor: MemberRole,
+                                    in store: KakaNativeStore) async throws -> [SeatAction] {
         let seats = try await currentSeats(in: store)
         guard let seat = seats.first(where: { $0.index == expected.index }),
-              seat.occupant == expected.occupant, seat.locked == expected.locked else {
-            throw ModerationFailure.seatChanged
+              seat.occupant == expected.occupant, seat.locked == expected.locked,
+              seat.seatMicEnabled == expected.seatMicEnabled, seat.hostSeat == expected.hostSeat,
+              seat.audioSeat, expected.audioSeat else { throw ModerationFailure.seatChanged }
+        var actions: [SeatAction] = []
+        if let userID = seat.occupant, userID != actor.userID {
+            let target = try await roomRole(for: userID, in: store)
+            guard !target.isProtected else { throw Failure.permission }
+            actions.append(.removeOccupant)
+        } else if seat.occupant == nil {
+            actions.append(.lock(!seat.locked))
         }
-        guard let userID = seat.occupant, userID != actor.userID else { return .lock(!seat.locked) }
-        let target = try await roomRole(for: userID, in: store)
-        guard !target.isProtected else { throw Failure.permission }
-        return .removeOccupant
+        if !seat.locked, let enabled = seat.seatMicEnabled { actions.append(.mute(enabled)) }
+        if actor.canAssignAdministrators, let host = seat.hostSeat, host || (!seat.locked && seat.occupant == nil) {
+            actions.append(.host(!host))
+        }
+        guard !actions.isEmpty else { throw Failure.permission }
+        return actions
     }
 
     @MainActor
@@ -123,10 +140,10 @@ extension KakaVoiceManagementContext {
     }
 
     @MainActor
-    func loadModerationPage(_ section: ModerationSection, page: Int, in store: KakaNativeStore)
-        async throws -> (members: [ModerationMember], hasMore: Bool) {
+    func loadModerationPage(_ section: ModerationSection, offset: Int64, in store: KakaNativeStore)
+        async throws -> (members: [ModerationMember], nextOffset: Int64?) {
         let manager = try await requirePermission(in: store)
-        return try await moderationPage(section, page: page, excluding: manager.userID, in: store)
+        return try await moderationPage(section, offset: offset, manager: manager, in: store)
     }
 
     @MainActor
@@ -146,7 +163,7 @@ extension KakaVoiceManagementContext {
                   in store: KakaNativeStore) async throws {
         let manager = try await requirePermission(in: store)
         guard let entered = state(in: store) else { throw CancellationError() }
-        let roster = try await moderationPage(section, page: member.page, excluding: manager.userID, in: store)
+        let roster = try await moderationPage(section, offset: member.offset, manager: manager, in: store)
         guard let latest = roster.members.first(where: { $0.id == member.id }) else {
             throw ModerationFailure.targetChanged
         }
@@ -161,20 +178,23 @@ extension KakaVoiceManagementContext {
         guard let current = state(in: store) else { throw CancellationError() }
         guard entered.hasRoomIdentity, entered.sameRoom(as: current) else { throw Failure.layoutChanged }
         let operation: String
-        var fields: [String: Any] = ["roomId": roomID, "yxRoomId": current.messagingRoom, "roomTempId": current.templateID]
+        var fields: [String: Any] = ["roomId": roomID]
         switch (section, action) {
         case (.members, .administrator(let add)):
             operation = "voice.management.administrator"
             fields["userId"] = latest.id
-            fields["operateType"] = add ? 1 : 2
+            fields["operationType"] = add ? 1 : 2
         case (.members, .kick), (.members, .block):
             operation = "voice.management.kick"
             fields["targetUserId"] = latest.id
-            fields["seatIndex"] = latest.seat > 0 ? latest.seat : -1
-            fields["banType"] = action == .block ? 1 : 0
+            let seats = try await currentSeats(in: store)
+            guard let active = state(in: store), active.sameRoom(as: current) else { throw Failure.layoutChanged }
+            fields["yxRoomId"] = current.messagingRoom
+            fields["seatIndex"] = seats.first { $0.occupant == latest.id }?.index ?? -1
+            fields["banType"] = action == .block ? 2 : 1
         case (.blocklist, .unblock):
             operation = "voice.management.unblock"
-            fields["userId"] = latest.id
+            fields["targetUserId"] = latest.id
         default:
             throw Failure.permission
         }
@@ -183,13 +203,14 @@ extension KakaVoiceManagementContext {
     }
 
     @MainActor
-    private func moderationPage(_ section: ModerationSection, page: Int, excluding user: Int64, in store: KakaNativeStore)
-        async throws -> (members: [ModerationMember], hasMore: Bool) {
+    private func moderationPage(_ section: ModerationSection, offset: Int64, manager: MemberRole, in store: KakaNativeStore)
+        async throws -> (members: [ModerationMember], nextOffset: Int64?) {
         guard state(in: store) != nil else { throw CancellationError() }
         let operation = section == .members ? "voice.management.members" : "voice.management.blocklist"
         var input: [String: Any] = ["roomId": roomID]
         if section == .members {
-            input["pageNum"] = page
+            if offset > 0 { input["offset"] = offset }
+            input["type"] = manager.value == 1 ? 1 : 0
             input["pageSize"] = 20
         }
         let source = try await store.request(operation, input)
@@ -197,9 +218,11 @@ extension KakaVoiceManagementContext {
         guard source is [[String: Any]] || source is [String: Any] else { throw KakaRemoteClient.Fault.response }
         let rows = KakaRoomFields.rows(source, keys: ["rows", "records", "list", "data", "result", "items", "viewers"])
         var seen = Set<Int64>()
-        let members = rows.compactMap { ModerationMember($0, page: page) }
-            .filter { $0.id != user && seen.insert($0.id).inserted }
-        return (members, section == .members && rows.count >= 20)
+        let members = rows.compactMap { ModerationMember($0, offset: offset) }
+            .filter { $0.id != manager.userID && seen.insert($0.id).inserted }
+        let cursor = KakaRemoteClient.userID(rows.last?["score"]) ?? 0
+        let more = section == .members && rows.count >= 20 && cursor > 0 && cursor != offset
+        return (members, more ? cursor : nil)
     }
 }
 
@@ -213,7 +236,7 @@ struct KakaVoiceRoomModeration: View {
     @State private var selected: KakaVoiceManagementContext.ModerationMember?
     @State private var actions: [KakaVoiceManagementContext.ModerationAction] = []
     @State private var confirming: KakaVoiceManagementContext.ModerationAction?
-    @State private var page = 1
+    @State private var offset: Int64 = 0
     @State private var hasMore = false
     @State private var busy = false
     @State private var feedback = ""
@@ -257,7 +280,7 @@ struct KakaVoiceRoomModeration: View {
                 } label: {
                     HStack(spacing: 10) {
                         KakaVoiceControlIdentity(name: member.name, portrait: member.portrait,
-                                                 subtitle: member.seat > 0 ? "Mic seat \(member.seat)" : nil)
+                                                 subtitle: nil)
                         Spacer(minLength: 4)
                         KakaNativeImage(asset: "line-next.png")
                             .frame(width: 18, height: 18)
@@ -282,7 +305,7 @@ struct KakaVoiceRoomModeration: View {
     private func memberActions(_ member: KakaVoiceManagementContext.ModerationMember) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             KakaVoiceControlIdentity(name: member.name, portrait: member.portrait,
-                                     subtitle: member.seat > 0 ? "Mic seat \(member.seat)" : nil)
+                                     subtitle: nil)
             if let confirming {
                 Text("\(confirming.title) for \(member.name)?").font(.subheadline.weight(.semibold))
                 KakaRoomActionGroup {
@@ -324,14 +347,14 @@ struct KakaVoiceRoomModeration: View {
         busy = true
         defer { busy = false }
         feedback = ""
-        let requested = reset ? 1 : page + 1
+        let requested = reset ? 0 : offset
         do {
-            let result = try await context.loadModerationPage(section, page: requested, in: store)
+            let result = try await context.loadModerationPage(section, offset: requested, in: store)
             if reset { members = [] }
             var seen = Set(members.map(\.id))
             members += result.members.filter { seen.insert($0.id).inserted }
-            hasMore = result.hasMore
-            page = requested
+            hasMore = result.nextOffset != nil
+            offset = result.nextOffset ?? 0
         } catch is CancellationError {
             return
         } catch {
@@ -388,6 +411,7 @@ struct KakaVoiceRoomSeatControls: View {
 
     @State private var seats: [Seat] = []
     @State private var pending: (Seat, Action)?
+    @State private var choices: (Seat, [Action])?
     @State private var busy = false
     @State private var loaded = false
     @State private var feedback = ""
@@ -411,11 +435,20 @@ struct KakaVoiceRoomSeatControls: View {
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(KakaVoiceControlSurface())
+            } else if let (seat, actions) = choices {
+                seatIdentity(seat)
+                ForEach(actions.indices, id: \.self) { index in
+                    KakaRoomButton(title: actions[index].title, asset: "line-seat.png") {
+                        pending = (seat, actions[index])
+                        choices = nil
+                    }
+                }
+                KakaRoomButton(title: "Cancel") { choices = nil }
             } else {
-                if loaded, seats.isEmpty {
+                if loaded, !seats.contains(where: { $0.audioSeat }) {
                     KakaVoiceControlNotice(message: "No mic seats available.")
                 }
-                ForEach(seats) { seat in
+                ForEach(seats.filter { $0.audioSeat }) { seat in
                     HStack(spacing: 10) {
                         seatIdentity(seat)
                         Spacer(minLength: 0)
@@ -448,7 +481,11 @@ struct KakaVoiceRoomSeatControls: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text("Seat \(seat.index)").font(.subheadline.weight(.semibold))
+                Text(seat.hostSeat == true ? "Host seat \(seat.index)" : "Seat \(seat.index)")
+                    .font(.subheadline.weight(.semibold))
+                if seat.seatMicEnabled == false {
+                    Text("Seat muted").font(.caption).foregroundStyle(KakaTheme.muted)
+                }
                 Text(occupantName(seat) ?? (seat.locked ? "Locked" : "Open"))
                     .font(.caption).foregroundStyle(KakaTheme.muted)
             }
@@ -483,8 +520,9 @@ struct KakaVoiceRoomSeatControls: View {
         defer { busy = false }
         feedback = ""
         do {
-            let action = try await context.seatAction(for: seat, in: store)
-            pending = (seat, action)
+            let actions = try await context.seatActions(for: seat, in: store)
+            if actions.count == 1, let action = actions.first { pending = (seat, action) }
+            else { choices = (seat, actions) }
         } catch is CancellationError {
             return
         } catch {

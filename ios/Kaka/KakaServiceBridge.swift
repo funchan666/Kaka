@@ -25,41 +25,54 @@ enum KakaServiceBridge {
         "getLiveRoom": Route("/nebula/studio/retrieve", ["habitatTag"]),
         "live.condition": Route("/broadcast/studio/condition", ["venueKey"]),
         "live.entryEffect": Route("/nebula/launch/flare", ["hostIdentity"]),
-        "listVoiceRooms": Route("/sapi/weidou/v1/client/party/room/list", ["pageSize", "languageCode", "version"]),
-        "voice.creation.eligibility": Route("/sapi/weidou/v1/client/party/room/getCreateRoomConditions"),
-        "voice.creation.languages": Route("/sapi/weidou/v1/client/party/room/language/list"),
-        "voice.creation.backgrounds": Route("/sapi/weidou/v1/client/party/room/getBgImages", ["pageSize", "offset"]),
-        "voice.creation.layouts": Route("/sapi/weidou/v1/client/party/room/getRoomTempList", ["type"]),
-        "voice.creation.ownedRoom": Route("/sapi/weidou/v1/client/party/room/getMyRoomAndFamilyInfo"),
-        "voice.creation.submit": Route("/sapi/weidou/v1/client/party/room/create",
+        "listVoiceRooms": Route("/_v2/party/room/list", ["pageSize", "version"],
+                               optional: ["languageCode", "queryParam", "snapshotId", "offset"]),
+        "voice.followed": Route("/_v2/party/room/followed/list", ["pageSize"], optional: ["offset"]),
+        "voice.recent": Route("/_v2/party/room/recent/list", ["pageSize"], optional: ["offset"]),
+        "voice.banners": Route("/_v2/party/room/homeBanner/list"),
+        "voice.phrases": Route("/_v2/party/room/getQuickPhrases"),
+        "voice.creation.types": Route("/_v2/party/room/getRoomTypeList"),
+        "voice.creation.eligibility": Route("/_v2/party/room/getCreateRoomConditions"),
+        "voice.creation.languages": Route("/_v2/party/room/language/list"),
+        "voice.creation.backgrounds": Route("/_v2/party/room/v2/getBgImages"),
+        "voice.creation.layouts": Route("/_v2/party/room/getRoomTempList", ["type"]),
+        "voice.creation.ownedRoom": Route("/_v2/party/room/getMyRoomAndFamilyInfo"),
+        "voice.creation.update": Route("/_v2/party/room/updateRoom",
+                                      ["roomId", "roomName", "greetingMessage", "roomLanguage"],
+                                      optional: ["roomAvatar", "roomType"]),
+        "voice.creation.submit": Route("/_v2/party/room/create",
                                       ["roomName", "greetingMessage", "roomAvatar", "roomLanguage", "roomTempId"],
-                                      optional: ["bgImgId"]),
-        "voice.management.role": Route("/sapi/weidou/v1/client/party/room/getRoomInfoCard", ["roomId", "userId"]),
-        "voice.management.announcement": Route("/sapi/weidou/v1/client/party/room/getAnnouncement", ["roomId"]),
-        "voice.management.setAnnouncement": Route("/sapi/weidou/v1/client/party/room/editAnnouncement", ["roomId", "announcement"]),
-        "voice.management.setLock": Route("/sapi/weidou/v1/client/party/room/lockRoom", ["roomId", "lockRoomFlag"], optional: ["password"]),
-        "voice.management.setSeatApproval": Route("/sapi/weidou/v1/client/party/room/updateOnSeatEnable", ["roomId", "enable"]),
-        "voice.management.setBackground": Route("/sapi/weidou/v1/client/party/room/setBgImages", ["roomId", "yxRoomId", "roomTempId", "bgImgId"]),
-        "voice.management.seatQueue": Route("/sapi/weidou/v1/client/party/seat/getQueueSeatList", ["roomId"]),
-        "voice.management.approveSeat": Route("/sapi/weidou/v1/client/party/seat/agreeSeat",
+                                      optional: ["bgImgId", "roomType"]),
+        "voice.management.role": Route("/_v2/party/room/getRoomInfoCard", ["roomId", "userId"]),
+        "voice.management.announcement": Route("/_v2/party/room/getAnnouncement", ["roomId"]),
+        "voice.management.setAnnouncement": Route("/_v2/party/room/editAnnouncement", ["roomId", "announcement"]),
+        "voice.management.setLock": Route("/_v2/party/room/lockRoom", ["roomId", "lockRoomFlag"], optional: ["password"]),
+        "voice.management.setSeatApproval": Route("/_v2/party/room/updateOnSeatEnable", ["roomId", "enable"]),
+        "voice.management.setBackground": Route("/_v2/party/room/setBgImages", ["roomId", "bgImgId"]),
+        "voice.management.seatQueue": Route("/_v2/party/seat/getQueueSeatList", ["roomId", "pageSize"]),
+        "voice.management.approveSeat": Route("/_v2/party/seat/agreeSeat",
                                              ["roomId", "yxRoomId", "roomTempId", "targetUserId", "seatIndex", "operatorType"]),
-        "voice.management.declineSeat": Route("/sapi/weidou/v1/client/party/seat/refuseQueueSeat",
-                                             ["roomId", "yxRoomId", "roomTempId", "targetUserId"]),
-        "voice.management.members": Route("/sapi/weidou/v1/client/party/room/getViewers", ["roomId", "pageNum", "pageSize"]),
-        "voice.management.blocklist": Route("/sapi/weidou/v1/client/party/room/getKickOutBlacklist", ["roomId"]),
-        "voice.management.administrator": Route("/sapi/weidou/v1/client/party/room/setAdmin",
-                                                ["roomId", "yxRoomId", "roomTempId", "userId", "operateType"]),
-        "voice.management.kick": Route("/sapi/weidou/v1/client/party/room/kickOutRoom",
-                                      ["roomId", "yxRoomId", "roomTempId", "targetUserId", "seatIndex", "banType"]),
-        "voice.management.unblock": Route("/sapi/weidou/v1/client/party/room/removeKickOutBlacklist",
-                                          ["roomId", "yxRoomId", "roomTempId", "userId"]),
-        "voice.management.lockSeat": Route("/sapi/weidou/v1/client/party/seat/lockSeat",
+        "voice.management.declineSeat": Route("/_v2/party/seat/refuseQueueSeat",
+                                             ["roomId", "yxRoomId", "targetUserId"]),
+        "voice.management.members": Route("/_v2/party/room/getViewers", ["roomId", "pageSize", "type"], optional: ["offset"]),
+        "voice.management.blocklist": Route("/_v2/party/room/getKickOutBlacklist", ["roomId"]),
+        "voice.management.administrator": Route("/_v2/party/room/setAdmin",
+                                                ["roomId", "userId", "operationType"]),
+        "voice.management.kick": Route("/_v2/party/room/kickOutRoom",
+                                      ["roomId", "yxRoomId", "targetUserId", "seatIndex", "banType"]),
+        "voice.management.unblock": Route("/_v2/party/room/removeKickOutBlacklist", ["roomId", "targetUserId"]),
+        "voice.management.muteSeat": Route("/_v2/party/seat/prohibitSeat",
                                            ["roomId", "yxRoomId", "roomTempId", "seatIndex", "operatorType"]),
-        "voice.management.removeOccupant": Route("/sapi/weidou/v1/client/party/seat/holdSeat",
+        "voice.management.setHostSeat": Route("/_v2/party/seat/setHostSeat",
+                                              ["roomId", "yxRoomId", "roomTempId", "seatIndex"]),
+        "voice.management.closeHostSeat": Route("/_v2/party/seat/closeHostSeat",
+                                                ["roomId", "yxRoomId", "roomTempId", "seatIndex"]),
+        "voice.management.lockSeat": Route("/_v2/party/seat/lockSeat",
+                                           ["roomId", "yxRoomId", "roomTempId", "seatIndex", "operatorType"]),
+        "voice.management.removeOccupant": Route("/_v2/party/seat/holdSeat",
                                                  ["roomId", "yxRoomId", "roomTempId", "seatIndex", "targetUserId", "operatorType"]),
-        "voice.invitation.candidates": Route("/sapi/weidou/v1/client/party/room/getRecommendInviteList", ["roomId"]),
-        "voice.invitation.send": Route("/sapi/weidou/v1/client/party/room/inviteUserRoom",
-                                      ["roomId", "yxRoomId", "roomTempId", "userId"]),
+        "voice.invitation.candidates": Route("/_v2/party/room/getRecommendInviteList", ["roomId", "pageSize"], optional: ["offset"]),
+        "voice.invitation.send": Route("/_v2/party/room/inviteUserRoom", ["roomId", "inviteYxAccIds"]),
         "listFollowing": Route("/r2/voyager/constellation", ["signalKind"]),
         "getHost": Route("/r2/voyager/identity-slate", ["voyagerBadge"]),
         "getHostPortrait": Route("/beacon/portrait", ["voyagerBadge"]),
@@ -73,11 +86,12 @@ enum KakaServiceBridge {
         "ranking.directory": Route("/horizon/nexus/grade", ["stageFormat", "orbitCycle"]),
         "ranking.liveRoom": Route("/nebula/broadcast/standing", ["habitatTag", "orbitGrade"]),
         "ranking.liveDuel": Route("/nebula/duel/ladder", ["cometMarker", "hostBadge"]),
-        "ranking.voice.contribution": Route("/sapi/weidou/v1/client/party/room/rank/getContributionRanks", ["roomId", "rankType"]),
-        "ranking.voice.charm": Route("/sapi/weidou/v1/client/party/room/rank/getCharmRanks", ["roomId", "rankType"]),
-        "ranking.voice.room": Route("/sapi/weidou/v1/client/party/room/rank/getRoomRanks", ["roomId", "rankType"]),
-        "ranking.voice.wealth": Route("/sapi/weidou/v1/client/party/room/rank/getUserRichRanks", ["roomId", "rankType"]),
-        "ranking.voice.family": Route("/sapi/weidou/v1/client/party/room/rank/getPartyRichRanks", ["roomId", "rankType"]),
+        "ranking.voice.honor": Route("/_v2/party/room/rank/getHonorRanks", ["roomId", "rankType"]),
+        "ranking.voice.contribution": Route("/_v2/party/room/rank/getContributionRanks", ["roomId", "rankType"]),
+        "ranking.voice.charm": Route("/_v2/party/room/rank/getCharmRanks", ["rankType"]),
+        "ranking.voice.room": Route("/_v2/party/room/rank/getRoomRanks", ["rankType"]),
+        "ranking.voice.wealth": Route("/_v2/party/room/rank/getUserRichRanks", ["rankType"]),
+        "ranking.voice.family": Route("/_v2/party/room/rank/getPartyRichRanks", ["rankType"]),
         "audience.live": Route("/v2/scan/stream/assembly", ["habitatTag"]),
         "directory.campaigns": Route("/beacon/bulletin/gallery", ["cosmicModes"]),
         "directory.peopleSuggestions": Route("/nebula/scan/suggestions", ["stageRule", "signalKind", "folioIndex", "folioScale"]),
@@ -135,12 +149,14 @@ enum KakaServiceBridge {
                 throw KakaAccountStore.Failure.invalidInput
             }
         }
-        if operation == "voice.creation.submit" {
-            guard let name = input["roomName"] as? String, KakaVoiceRoomText.valid(name, limit: 20),
+        if operation == "voice.creation.submit" || operation == "voice.creation.update" {
+            guard let cover = (input["roomAvatar"] ?? "") as? String,
+                  cover.isEmpty || KakaRoomFields.url(cover) != nil,
+                  let name = input["roomName"] as? String, KakaVoiceRoomText.valid(name, limit: 20),
                   let greeting = input["greetingMessage"] as? String, KakaVoiceRoomText.valid(greeting, limit: 60),
-                  let cover = input["roomAvatar"] as? String, cover.isEmpty || KakaRoomFields.url(cover) != nil,
-                  let language = input["roomLanguage"] as? String, language.utf8.count <= 64,
-                  let template = input["roomTempId"] as? Int64, template > 0,
+                  let language = input["roomLanguage"] as? String, !language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  language.utf8.count <= 64,
+                  let id = KakaRemoteClient.userID(input[operation == "voice.creation.submit" ? "roomTempId" : "roomId"]), id > 0,
                   input["bgImgId"].map({ ($0 as? Int64 ?? 0) > 0 }) ?? true else {
                 throw KakaAccountStore.Failure.invalidInput
             }
@@ -198,7 +214,7 @@ enum KakaServiceBridge {
                 }
             }
         case let ranking where ranking.hasPrefix("ranking.voice."):
-            guard let room = KakaRemoteClient.userID(input["roomId"]), room > 0,
+            guard input["roomId"].map({ (KakaRemoteClient.userID($0) ?? 0) > 0 }) ?? true,
                   let period = input["rankType"] as? String, ["day", "week", "month"].contains(period) else {
                 throw KakaAccountStore.Failure.invalidInput
             }
@@ -248,7 +264,10 @@ enum KakaServiceBridge {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "voice.management.setAnnouncement":
-            guard input["announcement"] is String else { throw KakaAccountStore.Failure.invalidInput }
+            guard let text = input["announcement"] as? String,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw KakaAccountStore.Failure.invalidInput
+            }
         case "voice.management.setLock":
             let locked = KakaRemoteClient.userID(input["lockRoomFlag"])
             let password = input["password"] as? String
@@ -261,51 +280,66 @@ enum KakaServiceBridge {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "voice.management.members":
-            guard let page = KakaRemoteClient.userID(input["pageNum"]), page > 0,
+            guard input["offset"].map({ (KakaRemoteClient.userID($0) ?? -1) >= 0 }) ?? true,
+                  let type = input["type"] as? Int, (0...1).contains(type),
                   KakaRemoteClient.userID(input["pageSize"]) == 20 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
-        case "voice.management.lockSeat", "voice.management.removeOccupant":
+        case "voice.management.lockSeat", "voice.management.removeOccupant", "voice.management.muteSeat",
+             "voice.management.setHostSeat", "voice.management.closeHostSeat":
             guard let chatroom = input["yxRoomId"] as? String, !chatroom.isEmpty, chatroom.utf8.count <= 128,
                   let template = KakaRemoteClient.userID(input["roomTempId"]), template > 0,
-                  let seat = KakaRemoteClient.userID(input["seatIndex"]), seat > 0,
-                  let type = KakaRemoteClient.userID(input["operatorType"]) else {
+                  let seat = KakaRemoteClient.userID(input["seatIndex"]), seat > 0 else {
+                throw KakaAccountStore.Failure.invalidInput
+            }
+            if operation == "voice.management.setHostSeat" || operation == "voice.management.closeHostSeat" { break }
+            guard let type = KakaRemoteClient.userID(input["operatorType"]) else {
                 throw KakaAccountStore.Failure.invalidInput
             }
             if operation == "voice.management.lockSeat" {
                 guard type == 8 || type == 9 else { throw KakaAccountStore.Failure.invalidInput }
+            } else if operation == "voice.management.muteSeat" {
+                guard type == 6 || type == 7 else { throw KakaAccountStore.Failure.invalidInput }
             } else {
                 guard type == 3, let user = KakaRemoteClient.userID(input["targetUserId"]), user > 0 else {
                     throw KakaAccountStore.Failure.invalidInput
                 }
             }
-        case "voice.management.setBackground", "voice.management.approveSeat", "voice.management.declineSeat",
-             "voice.management.administrator", "voice.management.kick", "voice.management.unblock", "voice.invitation.send":
-            guard let chatroom = input["yxRoomId"] as? String, !chatroom.isEmpty, chatroom.utf8.count <= 128,
-                  let template = KakaRemoteClient.userID(input["roomTempId"]), template > 0 else {
+        case "voice.invitation.send":
+            guard let accounts = input["inviteYxAccIds"] as? [String], accounts.count == 1,
+                  let account = accounts.first, (1...128).contains(account.utf8.count),
+                  account.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
                 throw KakaAccountStore.Failure.invalidInput
             }
+        case "voice.management.setBackground", "voice.management.approveSeat", "voice.management.declineSeat",
+             "voice.management.administrator", "voice.management.kick", "voice.management.unblock":
             let target: String
             switch operation {
             case "voice.management.setBackground": target = "bgImgId"
-            case "voice.management.administrator", "voice.management.unblock", "voice.invitation.send": target = "userId"
+            case "voice.management.administrator": target = "userId"
             default: target = "targetUserId"
             }
             guard let targetID = KakaRemoteClient.userID(input[target]), targetID > 0 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
+            if let chat = input["yxRoomId"] {
+                guard let id = chat as? String, (1...128).contains(id.utf8.count) else {
+                    throw KakaAccountStore.Failure.invalidInput
+                }
+            }
             if operation == "voice.management.approveSeat" {
                 guard let seat = KakaRemoteClient.userID(input["seatIndex"]), seat >= 0,
-                      KakaRemoteClient.userID(input["operatorType"]) == 1 else {
+                      let template = KakaRemoteClient.userID(input["roomTempId"]), template > 0,
+                      KakaRemoteClient.userID(input["operatorType"]) == 4 else {
                     throw KakaAccountStore.Failure.invalidInput
                 }
             } else if operation == "voice.management.administrator" {
-                guard let type = KakaRemoteClient.userID(input["operateType"]), (1...2).contains(type) else {
+                guard let type = KakaRemoteClient.userID(input["operationType"]), (1...2).contains(type) else {
                     throw KakaAccountStore.Failure.invalidInput
                 }
             } else if operation == "voice.management.kick" {
                 guard let seat = KakaRemoteClient.userID(input["seatIndex"]), seat == -1 || seat > 0,
-                      let ban = KakaRemoteClient.userID(input["banType"]), (0...1).contains(ban) else {
+                      let ban = KakaRemoteClient.userID(input["banType"]), (1...2).contains(ban) else {
                     throw KakaAccountStore.Failure.invalidInput
                 }
             }

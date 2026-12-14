@@ -45,6 +45,9 @@ actor KakaAccountStore {
         case rejected = "service-rejected"
         case expired = "service-session-expired"
         case roomPasswordRequired = "room-password-required"
+        case roomPasswordLocked = "room-password-locked"
+        case roomUnavailable = "room-unavailable"
+        case roomRestricted = "room-restricted"
         case liveRoomEnded = "live-room-ended"
 
         var code: String { rawValue }
@@ -90,11 +93,6 @@ actor KakaAccountStore {
         let task: Task<Value, Error>
     }
 
-    private struct PartyAccess: Sendable {
-        let value: String
-        let expires: Date
-    }
-
     private static let keychainService = "kaka.service-auth.v1"
     private var client: KakaRemoteClient?
     private var runtime: KakaRemoteClient.Runtime?
@@ -102,8 +100,7 @@ actor KakaAccountStore {
     private var pushRegistration: (session: UUID, token: String)?
     private var opening = false
     private var renewal: Pending<Credentials>?
-    private var exchange: Pending<PartyAccess>?
-    private var partyAccess: (session: UUID, credential: PartyAccess)?
+
 
     #if DEBUG && targetEnvironment(simulator)
     // The local launcher supplies this once, outside the project and the app bundle.
@@ -162,25 +159,26 @@ actor KakaAccountStore {
     }
 
     func call(path: String, body: Data, session: UUID) async throws -> Data {
-        // Dedicated methods own the exchange/bootstrapping routes. Business callers only receive their result.
         guard body.count <= 512 * 1024, (try? KakaRemoteClient.object(body)) != nil,
               path != "/console/unseal", !path.hasPrefix("/cipher/"),
-              !path.hasPrefix("/sapi/auth/") else { throw Failure.invalidInput }
+              (!path.hasPrefix("/_v2/") || path.hasPrefix("/_v2/party/") || path == "/_v2/discover/rtc/user-token") else { throw Failure.invalidInput }
         do {
             _ = try active(session)
             let client = try transport()
-            let data: Data
-            if path.hasPrefix("/sapi/") {
-                guard let runtime else { throw Failure.unavailable }
-                data = try await callParty(path, body: body, session: session, client: client, runtime: runtime)
-            } else {
-                data = try await authenticated(path, body: body, session: session, client: client)
-            }
+            let data = try await authenticated(path, body: body, session: session, client: client)
             _ = try active(session)
+            // Several Party mutations return a root Boolean even when the envelope succeeded.
+            if path.hasPrefix("/_v2/party/"), data == Data("false".utf8) { throw Failure.rejected }
             return try client.normalizedMedia(data, runtime: runtime)
-        } catch KakaRemoteClient.Fault.rejected(10006) where path == "/sapi/weidou/v1/client/party/room/enter" {
+        } catch KakaRemoteClient.Fault.rejected(let code) where path == "/_v2/party/room/enter" {
             _ = try active(session)
-            throw Failure.roomPasswordRequired
+            switch code {
+            case 10006: throw Failure.roomPasswordRequired
+            case 10025: throw Failure.roomPasswordLocked
+            case 10005, 10018: throw Failure.roomUnavailable
+            case 10011: throw Failure.roomRestricted
+            default: throw failure(for: KakaRemoteClient.Fault.rejected(code))
+            }
         } catch KakaRemoteClient.Fault.rejected(410) where path == "/broadcast/studio/condition" || path == "/nebula/studio/retrieve" {
             _ = try active(session)
             throw Failure.liveRoomEnded
@@ -401,51 +399,6 @@ actor KakaAccountStore {
         return updated
     }
 
-    private func callParty(_ path: String, body: Data, session: UUID,
-                           client: KakaRemoteClient, runtime: KakaRemoteClient.Runtime) async throws -> Data {
-        let token = try await partyCredential(session, client: client, runtime: runtime)
-        do {
-            return try await client.party(path, body: body, runtime: runtime, token: token)
-        } catch KakaRemoteClient.Fault.rejected(401) {
-            if partyAccess?.session == session, partyAccess?.credential.value == token { partyAccess = nil }
-            let renewed = try await partyCredential(session, client: client, runtime: runtime)
-            return try await client.party(path, body: body, runtime: runtime, token: renewed)
-        }
-    }
-
-    private func partyCredential(_ session: UUID, client: KakaRemoteClient,
-                                 runtime: KakaRemoteClient.Runtime) async throws -> String {
-        let workspace = try active(session)
-        if let partyAccess, partyAccess.session == session,
-           partyAccess.credential.expires.timeIntervalSinceNow > 45 {
-            return partyAccess.credential.value
-        }
-
-        let pending: Pending<PartyAccess>
-        if let exchange, exchange.session == session {
-            pending = exchange
-        } else {
-            let credentials = workspace.credentials
-            let body = try KakaRemoteClient.json(["token": credentials.relay ?? credentials.access])
-            let task = Task {
-                let path = "/sapi/auth/v1/client/auth/exchangeToken"
-                let result = try KakaRemoteClient.object(await client.party(path, body: body, runtime: runtime))
-                guard let token = result["tokenValue"] as? String, !token.isEmpty else {
-                    throw KakaRemoteClient.Fault.response
-                }
-                let duration = KakaRemoteClient.userID(result["tokenTimeout"]) ?? 1800
-                return PartyAccess(value: token, expires: Date().addingTimeInterval(Double(duration > 0 ? duration : 1800)))
-            }
-            pending = Pending(session: session, task: task)
-            exchange = pending
-        }
-        defer { if exchange?.attempt == pending.attempt { exchange = nil } }
-        let credential = try await pending.task.value
-        _ = try active(session)
-        partyAccess = (session, credential)
-        return credential.value
-    }
-
     private func profileName(_ profile: [String: Any]) -> String? {
         for field in ["nickname", "castMoniker"] {
             if let value = profile[field] as? String {
@@ -515,9 +468,6 @@ actor KakaAccountStore {
         runtime = nil
         renewal?.task.cancel()
         renewal = nil
-        exchange?.task.cancel()
-        exchange = nil
-        partyAccess = nil
     }
 
     private func failure(for error: Error) -> Error {

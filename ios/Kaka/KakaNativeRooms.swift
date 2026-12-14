@@ -58,9 +58,11 @@ struct KakaNativeRoom: Identifiable, Equatable {
     let exercise: String
     let style: String
     let directoryLocale: String?
+    let voiceHeat: Int64?
     let voiceLanguage: String
     let voiceRegion: String
     let locked: Bool
+    let needsPassword: Bool
     let channel: String
     private(set) var awaitingVoiceDetails = false
 
@@ -75,7 +77,7 @@ struct KakaNativeRoom: Identifiable, Equatable {
     static func parse(_ value: [String: Any], kind: Kind) -> Self? {
         let party = kind == .voice
         guard let id = KakaRoomFields.id(value, keys: party ? ["id", "roomId"] : ["habitatTag", "orbitMark"]),
-              !party || KakaRemoteClient.userID(value["roomStatus"]) != 2 else { return nil }
+              !party || ![0, 2].contains(KakaRemoteClient.userID(value["roomStatus"]) ?? 1) else { return nil }
         var hostData: [String: Any]
         if party {
             hostData = value
@@ -97,7 +99,7 @@ struct KakaNativeRoom: Identifiable, Equatable {
         let rawBPM = Int(KakaRoomFields.text(value, "bpm"))
         let viewers = Int(KakaRoomFields.text(value, "fanGather", "onlineNum", "onlineCount", "memberCount"))
         let topic = KakaRoomFields.text(value, "topic")
-        let format = KakaRoomFields.text(value, "format")
+        let format = KakaRoomFields.text(value, party ? "roomType" : "format")
         let style = KakaRoomFields.text(value, "style")
         return Self(
             kind: kind, serverID: id, title: title,
@@ -111,9 +113,12 @@ struct KakaNativeRoom: Identifiable, Equatable {
             exercise: KakaRoomFields.text(value, "exercise"),
             style: style.isEmpty ? "freestyle" : style,
             directoryLocale: KakaRoomFields.directoryLocale(value, party: party),
+            voiceHeat: party ? KakaRemoteClient.userID(value["heatValue"]) : nil,
             voiceLanguage: party ? KakaRoomFields.text(value, "roomLanguage", "languageCode") : "",
             voiceRegion: party ? KakaRoomFields.text(value, "region") : "",
-            locked: party && ["lockRoomFlag", "lockFlag", "needPassword", "isLock", "locked"].contains { KakaRoomFields.flag(value[$0]) },
+            locked: party && (KakaRemoteClient.userID(value["roomStatus"]) == 3 ||
+                ["lockRoomFlag", "lockFlag", "needPassword", "isLock", "locked"].contains { KakaRoomFields.flag(value[$0]) }),
+            needsPassword: party && KakaVoiceManagementContext.flag(value, "needPassword") == true,
             channel: KakaRoomFields.text(value, "studioRoute", "venueKey", "agoraChannelId")
         )
     }
@@ -215,6 +220,8 @@ struct KakaNativeDirectoryView: View {
     @State private var requiresManualPaging = false
     @State private var page = 0
     @State private var currentFeed: FeedScope?
+    @State private var voiceOffset: Int64?
+    @State private var voiceSnapshot: String?
     @State private var roomRequest = UUID()
     @State private var selectedSpotlightID: String?
     @State private var campaigns: [KakaDirectoryCampaign] = []
@@ -244,9 +251,22 @@ struct KakaNativeDirectoryView: View {
     private struct FeedScope: Equatable {
         let session: UUID?
         let region: Int64?
+        let voiceOperation: String
+        let language: String?
+        let query: String
     }
 
-    private var feed: FeedScope { FeedScope(session: store.session?.token, region: liveRegion?.id) }
+    private var feed: FeedScope {
+        let term = kind == .voice && searching ? searchTerm : ""
+        let usePersonalList = kind == .voice && term.isEmpty
+        let operation: String
+        if usePersonalList && filter == .following { operation = "voice.followed" }
+        else if usePersonalList && filter == .recent { operation = "voice.recent" }
+        else { operation = "listVoiceRooms" }
+        return FeedScope(session: store.session?.token, region: liveRegion?.id, voiceOperation: operation,
+                         language: operation == "listVoiceRooms" && term.isEmpty ? voiceLanguage?.code : nil,
+                         query: term)
+    }
 
     private struct PageRequest: Equatable {
         let feed: FeedScope
@@ -271,9 +291,9 @@ struct KakaNativeDirectoryView: View {
     private var loading: Bool { activeLoad != nil }
 
     private enum RoomFilter: String, Identifiable {
-        case all, onAir, new, following, recent, watched, open, locked, music, chat, openMic, freestyle, beatLab, general
+        case all, onAir, new, following, recent, watched, open, locked, music, chat, freestyle, beatLab, general
 
-        static let liveCategories: [Self] = [.music, .chat, .openMic, .freestyle, .beatLab, .general]
+        static let liveCategories: [Self] = [.music, .chat, .freestyle, .beatLab, .general]
 
         var id: Self { self }
         var name: String {
@@ -288,7 +308,6 @@ struct KakaNativeDirectoryView: View {
             case .locked: return "Locked"
             case .music: return "Music"
             case .chat: return "Chat"
-            case .openMic: return "Open mic"
             case .freestyle: return "Freestyle"
             case .beatLab: return "Beat lab"
             case .general: return "Other rooms"
@@ -300,7 +319,6 @@ struct KakaNativeDirectoryView: View {
             switch key {
             case "music", "singing", "karaoke", "live music": return .music
             case "chat", "chatting", "just chatting", "talk", "talk show": return .chat
-            case "open mic", "openmic": return .openMic
             case "freestyle", "cypher", "cipher", "freestyle rap": return .freestyle
             case "beats", "beat lab", "beatlab", "beat making", "beatmaking": return .beatLab
             default: return nil
@@ -319,13 +337,13 @@ struct KakaNativeDirectoryView: View {
     }
 
     private var personalVoiceRoom: KakaNativeRoom? {
-        guard kind == .voice, !searching, currentFeed == feed, let ownedVoiceRoom,
+        guard kind == .voice, showsDirectorySpotlight, currentFeed == feed, let ownedVoiceRoom,
               !store.isHidden(ownedVoiceRoom.id) else { return nil }
         return ownedVoiceRoom
     }
 
     private var filters: [RoomFilter] {
-        kind == .voice ? [.all, .following, .recent, .watched] : [.all, .onAir, .new, .following, .watched]
+        kind == .voice ? [.all, .following, .recent] : [.all, .onAir, .new, .following, .watched]
     }
 
     private var showsDirectorySpotlight: Bool {
@@ -336,26 +354,26 @@ struct KakaNativeDirectoryView: View {
         guard showsDirectorySpotlight else { return [] }
         return Array(visibleRooms.enumerated().filter { !$0.element.locked }.sorted {
             if ($0.element.cover != nil) != ($1.element.cover != nil) { return $0.element.cover != nil }
-            let first = $0.element.viewers ?? 0
-            let second = $1.element.viewers ?? 0
+            let first = $0.element.voiceHeat ?? Int64($0.element.viewers ?? 0)
+            let second = $1.element.voiceHeat ?? Int64($1.element.viewers ?? 0)
             return first == second ? $0.offset < $1.offset : first > second
         }.prefix(4).map(\.element))
     }
 
     private var results: [KakaNativeRoom] {
+        // Party search, follows and visits have server-defined matching and order.
+        if kind == .voice {
+            return visibleRooms.filter { matchesCategory($0) }
+        }
         let term = searchTerm
         let matching = visibleRooms.filter { room in
-            matchesCategory(room) && (voiceLanguage?.matches(room) ?? true)
-                && (term.isEmpty || [room.title, room.host?.name ?? "", room.topic, room.description, room.genre,
+            matchesCategory(room) && (term.isEmpty || [room.title, room.host?.name ?? "", room.topic, room.description, room.genre,
                                      room.directoryLocale ?? "", room.voiceLanguage, room.voiceRegion]
                     .contains { $0.localizedStandardContains(term) })
         }
         switch filter {
         case .following:
             return matching.filter { $0.host.map { store.followedIDs.contains($0.id) } ?? false }
-        case .recent:
-            let byID = Dictionary(uniqueKeysWithValues: matching.map { ($0.id, $0) })
-            return store.recentVoiceRoomIDs.compactMap { byID[$0] }
         case .watched:
             return matching.enumerated().filter { $0.element.viewers != nil }.sorted {
                 let first = $0.element.viewers ?? 0
@@ -392,6 +410,8 @@ struct KakaNativeDirectoryView: View {
             activeLoad = nil
             loadFailure = nil
             page = 0
+            voiceOffset = nil
+            voiceSnapshot = nil
             hasMore = false
             requiresManualPaging = false
             rooms = []
@@ -399,6 +419,9 @@ struct KakaNativeDirectoryView: View {
                 campaigns = []
                 campaignSelection = nil
                 openedCampaign = nil
+            }
+            if !feed.query.isEmpty {
+                do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
             }
             await load()
         }
@@ -428,7 +451,7 @@ struct KakaNativeDirectoryView: View {
                 EmptyView()
             }
         }
-        .sheet(isPresented: $showingDirectoryRankings) { KakaDirectoryRankingSheet() }
+        .sheet(isPresented: $showingDirectoryRankings) { KakaRankingSheet(voiceDirectory: kind == .voice) }
         .sheet(isPresented: $showingVoiceCreation, onDismiss: openRoomAfterCreation) {
             KakaVoiceCreation { room in
                 guard let session = store.session?.token else { return }
@@ -483,7 +506,7 @@ struct KakaNativeDirectoryView: View {
             await load()
             await loadCampaigns(force: true)
             await loadDirectoryMetadata(force: true)
-            if filter == .following { await loadFollowing() }
+            if kind == .live && filter == .following { await loadFollowing() }
         }
     }
 
@@ -497,7 +520,7 @@ struct KakaNativeDirectoryView: View {
                     featuredRooms(slides, first: first, viewport: viewport)
                 }
             }
-            if (searching || showsNewHosts), store.tab == (kind == .live ? .live : .voice), store.route == nil,
+            if kind == .live, (searching || showsNewHosts), store.tab == (kind == .live ? .live : .voice), store.route == nil,
                let session = store.session?.token {
                 let source: KakaDirectoryHostResults.Source = searching ? .search(searchTerm) : .newHosts(region: liveRegion?.id)
                 KakaDirectoryHostResults(source: source, session: session) { host in
@@ -529,7 +552,7 @@ struct KakaNativeDirectoryView: View {
         let columns = roomColumns(width: viewport.width)
         return VStack(alignment: .leading, spacing: 10) {
             if filter == .watched {
-                Text(kind == .live ? "By viewers in loaded live rooms" : "By people in loaded voice rooms")
+                Text("By viewers in loaded live rooms")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(KakaTheme.muted)
                     .accessibilityAddTraits(.isHeader)
@@ -554,15 +577,7 @@ struct KakaNativeDirectoryView: View {
                         }
                     }
                 }
-                if kind == .live {
-                    liveDirectoryFooter(columns: columns, viewportHeight: viewport.height)
-                } else if let loadFailure {
-                    Text(loadFailure.message).font(.footnote).foregroundStyle(KakaTheme.muted)
-                    directoryStateButton("Try again") { Task { await load(loadFailure.operation) } }
-                } else if filter == .following, !followingError.isEmpty {
-                    Text(followingError).font(.footnote).foregroundStyle(KakaTheme.muted)
-                    directoryStateButton("Retry following") { Task { await loadFollowing() } }
-                }
+                directoryFooter(columns: columns, viewportHeight: viewport.height)
             }
         }
     }
@@ -596,7 +611,7 @@ struct KakaNativeDirectoryView: View {
                 }
             }
             if searching { searchField }
-            secondaryFilters
+            if kind == .live || (!searching && filter == .all) { secondaryFilters }
         }
         .padding(.top, 4)
         .padding(.bottom, 5)
@@ -640,11 +655,15 @@ struct KakaNativeDirectoryView: View {
     private var directoryTools: some View {
         HStack(spacing: 0) {
             directoryTool(searching ? "line-close.png" : "line-search.png",
-                          label: searching ? "Close search" : "Search rooms or hosts",
+                          label: searching ? "Close search" : (kind == .voice ? "Search voice rooms" : "Search rooms or hosts"),
                           size: searching ? 19 : 24) {
                 searching.toggle()
                 searchFocused = searching
                 if !searching { query = "" }
+                else if kind == .voice {
+                    filter = .all
+                    clearSecondaryFilters()
+                }
             }
             directoryTool("line-ranks.png", label: "Platform rankings") {
                 searchFocused = false
@@ -675,7 +694,7 @@ struct KakaNativeDirectoryView: View {
 
     private var searchField: some View {
         HStack(spacing: 4) {
-            TextField("Search rooms or hosts", text: $query)
+            TextField(kind == .voice ? "Room name or ID" : "Search rooms or hosts", text: $query)
                 .font(.subheadline)
                 .textInputAutocapitalization(.never)
                 .disableAutocorrection(true)
@@ -697,7 +716,7 @@ struct KakaNativeDirectoryView: View {
     }
 
     private var secondaryFilters: some View {
-        let languages = kind == .voice ? KakaVoiceDirectoryData.choices(voiceLanguages, rooms: visibleRooms) : []
+        let languages = kind == .voice && filter == .all ? voiceLanguages : []
         let topics: [RoomFilter] = kind == .live ? (showsNewHosts ? [] : RoomFilter.liveCategories) : [.open] +
             ((category == .locked || visibleRooms.contains(where: \.locked)) ? [.locked] : []) +
             RoomFilter.liveCategories.filter { item in item != .general && visibleRooms.contains { liveCategory(for: $0) == item } }
@@ -733,7 +752,7 @@ struct KakaNativeDirectoryView: View {
         }
         .onChange(of: languages) { choices in
             if let code = voiceLanguage?.code {
-                voiceLanguage = choices.first { $0.code == code }
+                voiceLanguage = choices.first { $0.code == code } ?? voiceLanguage
             }
         }
         .accessibilityLabel(kind == .live ? "Live topics and locations" : "Voice room filters")
@@ -764,17 +783,22 @@ struct KakaNativeDirectoryView: View {
     }
 
     private func selectFilter(_ item: RoomFilter) {
+        if kind == .voice && searching {
+            searching = false
+            searchFocused = false
+            query = ""
+        }
         if filter != item {
             category = nil
             voiceLanguage = nil
             requiresManualPaging = false
             filter = item
         }
-        if item == .following { Task { await loadFollowing() } }
+        if kind == .live && item == .following { Task { await loadFollowing() } }
     }
 
     private var checkingFollowing: Bool {
-        filter == .following && (loadingFollowing || (!store.followingLoaded && followingError.isEmpty))
+        kind == .live && filter == .following && (loadingFollowing || (!store.followingLoaded && followingError.isEmpty))
     }
 
     private var waitingForRooms: Bool {
@@ -891,7 +915,7 @@ struct KakaNativeDirectoryView: View {
 
     private var canPageAutomatically: Bool {
         currentFeed == feed && hasMore && !requiresExplicitPaging && !loading && loadFailure == nil
-            && store.tab == .live && store.route == nil && scenePhase == .active
+            && store.tab == (kind == .live ? .live : .voice) && store.route == nil && scenePhase == .active
             && (filter != .following || (!loadingFollowing && followingError.isEmpty))
     }
 
@@ -900,9 +924,9 @@ struct KakaNativeDirectoryView: View {
     }
 
     @ViewBuilder
-    private func liveDirectoryFooter(columns: [GridItem], viewportHeight: CGFloat) -> some View {
+    private func directoryFooter(columns: [GridItem], viewportHeight: CGFloat) -> some View {
         if activeLoad == .more {
-            KakaDirectoryLoading(title: "Loading more rooms…", columns: columns)
+            KakaDirectoryLoading(title: "Loading more rooms…", columns: columns, kind: kind)
         } else if let loadFailure {
             Text(loadFailure.message).font(.footnote).foregroundStyle(KakaTheme.muted)
             directoryStateButton("Try again") { Task { await load(loadFailure.operation) } }
@@ -940,21 +964,19 @@ struct KakaNativeDirectoryView: View {
     @ViewBuilder
     private func voiceDirectoryFeedback(columns: [GridItem], width: CGFloat) -> some View {
         if waitingForRooms {
-            KakaDirectoryLoading(title: checkingFollowing && page > 0 ? "Checking followed hosts…" : "Finding voice rooms…",
+            KakaDirectoryLoading(title: "Finding voice rooms…",
                                  columns: columns, spotlightHeight: showsDirectorySpotlight && campaigns.isEmpty && page == 0 ? spotlightHeight(width) : nil,
                                  kind: .voice)
         } else if let loadFailure {
             directoryStatusPanel("Couldn’t load voice rooms", detail: loadFailure.message) {
                 directoryStateButton("Try again", prominent: true) { Task { await load(loadFailure.operation) } }
             }
-        } else if filter == .following, !followingError.isEmpty {
-            directoryStatusPanel("Couldn’t load followed hosts", detail: followingError) {
-                directoryStateButton("Try again", prominent: true) { Task { await loadFollowing() } }
-                directoryStateButton("Browse all voice rooms") { selectFilter(.all) }
-            }
         } else {
             let copy = voiceEmptyCopy
             directoryStatusPanel(copy.title, detail: copy.detail) {
+                if hasMore {
+                    directoryStateButton("Check more rooms") { Task { await load(.more) } }
+                }
                 if !searchTerm.isEmpty {
                     directoryStateButton("Clear search", prominent: true) { query = "" }
                 } else if category != nil || voiceLanguage != nil {
@@ -972,7 +994,7 @@ struct KakaNativeDirectoryView: View {
     }
 
     private var voiceEmptyCopy: (title: String, detail: String) {
-        if !searchTerm.isEmpty { return ("No matching voice rooms", "Try a different room name, host or topic.") }
+        if !searchTerm.isEmpty { return ("No matching voice rooms", "Try a room ID or the start of a room name.") }
         if let voiceLanguage { return ("No rooms for \(voiceLanguage.label)", "Try another language.") }
         if let category { return ("No \(category.name.lowercased()) rooms", "Try another room filter.") }
         switch filter {
@@ -984,9 +1006,7 @@ struct KakaNativeDirectoryView: View {
                 ? ("No voice rooms right now", "Check again for new rooms, or open Verse Lab to work on a verse.")
                 : ("No visible voice rooms", "You can review hidden rooms from your profile.")
         case .following:
-            return store.followedIDs.isEmpty
-                ? ("Find voices to follow", "Follow a host from their room to find their voice rooms here.")
-                : ("No followed voice rooms", "Rooms from hosts you follow will appear here when available.")
+            return ("No followed voice rooms", "Rooms from hosts you follow will appear here when available.")
         case .recent:
             return ("No recent rooms available", "After you join a voice room, you can find it here while it’s listed.")
         case .watched:
@@ -1103,11 +1123,16 @@ struct KakaNativeDirectoryView: View {
         let request = UUID()
         campaignRequestID = request
         do {
-            let response = try await store.request("directory.campaigns", ["cosmicModes": [2]])
+            let response: Any
+            if kind == .voice {
+                response = try await store.request("voice.banners")
+            } else {
+                response = try await store.request("directory.campaigns", ["cosmicModes": [2]])
+            }
             guard !Task.isCancelled, campaignRequestID == request, store.session?.token == session else { return }
-            let rows = KakaRoomFields.rows(response, keys: ["gridBands"])
+            let rows = KakaRoomFields.rows(response, keys: [kind == .voice ? "rows" : "gridBands"])
             var seen = Set<String>()
-            campaigns = rows.compactMap { KakaDirectoryCampaign($0) }.filter { seen.insert($0.id).inserted }
+            campaigns = rows.compactMap { KakaDirectoryCampaign($0, party: kind == .voice) }.filter { seen.insert($0.id).inserted }
             campaignSession = session
         } catch {
             // Keep the existing room spotlight when no campaign content is available.
@@ -1176,7 +1201,7 @@ struct KakaNativeDirectoryView: View {
 
     private func featuredRoomButton(_ room: KakaNativeRoom, width: CGFloat, height: CGFloat) -> some View {
         let accent = KakaTheme.accent
-        let action = room.kind == .live ? "Watch live" : room.locked ? "Password required" : "Join voice"
+        let action = room.kind == .live ? "Watch live" : room.needsPassword ? "Password required" : "Join voice"
         return Button { open(room) } label: {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 7) {
@@ -1362,6 +1387,11 @@ struct KakaNativeDirectoryView: View {
                         .foregroundStyle(KakaTheme.muted)
                         .lineLimit(1)
                         .layoutPriority(1)
+                } else if let heat = room.voiceHeat, heat > 0 {
+                    Text("\(heat.formatted()) heat")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(KakaTheme.muted)
+                        .lineLimit(1)
                 } else if category == nil, let name = roomHostName(room) {
                     Text(name)
                         .font(.caption2)
@@ -1403,7 +1433,10 @@ struct KakaNativeDirectoryView: View {
     }
 
     private func openRoomAfterCreation() {
-        guard let result = roomToOpenAfterCreation else { return }
+        guard let result = roomToOpenAfterCreation else {
+            if store.tab == .voice { Task { await loadDirectoryMetadata(force: true) } }
+            return
+        }
         roomToOpenAfterCreation = nil
         guard store.tab == .voice, store.session?.token == result.session, store.route == nil else { return }
         let room = result.room
@@ -1433,7 +1466,15 @@ struct KakaNativeDirectoryView: View {
                 if let region = target.region { input["castTerritories"] = String(region) }
                 source = try await store.request(target.region == nil ? "listLiveRooms" : "listLiveRoomsByRegion", input)
             } else {
-                source = try await store.request("listVoiceRooms", ["pageSize": 20, "languageCode": "", "version": "v2"])
+                var input: [String: Any] = ["pageSize": 20]
+                if append { input["offset"] = voiceOffset }
+                if target.voiceOperation == "listVoiceRooms" {
+                    input["version"] = "v2"
+                    if !target.query.isEmpty { input["queryParam"] = target.query }
+                    if let language = target.language { input["languageCode"] = language }
+                    if append { input["snapshotId"] = voiceSnapshot }
+                }
+                source = try await store.request(target.voiceOperation, input)
             }
             guard !Task.isCancelled, target == feed, roomRequest == request else { return }
             let values = KakaRoomFields.rows(source, keys: live
@@ -1448,12 +1489,23 @@ struct KakaNativeDirectoryView: View {
                 }
             }
             let count = (source as? [String: Any]).flatMap { Int(KakaRoomFields.text($0, "cosmicSum")) } ?? 0
-            let previousResultCount = live && append ? results.count : 0
-            hasMore = live && (!append || result.count > rooms.count)
-                && (count >= result.count && count > 0 ? count > result.count : values.count >= 10)
+            let previousResultCount = append ? results.count : 0
+            if live {
+                hasMore = (!append || result.count > rooms.count)
+                    && (count >= result.count && count > 0 ? count > result.count : values.count >= 10)
+            } else {
+                // total is the size of this page. Return the last raw score unchanged, even for hidden rooms.
+                let cursor = KakaRemoteClient.userID(values.last?["score"])
+                if !append {
+                    voiceSnapshot = values.lazy.compactMap { $0["snapshotId"] as? String }.first { !$0.isEmpty }
+                }
+                let hasSnapshot = target.voiceOperation != "listVoiceRooms" || voiceSnapshot != nil
+                hasMore = hasSnapshot && values.count >= 20 && (cursor ?? 0) > 0 && (!append || cursor != voiceOffset)
+                voiceOffset = cursor
+            }
             rooms = result
             // An unchanged grid leaves the footer in range for another automatic request.
-            requiresManualPaging = live && append && hasMore && results.count <= previousResultCount
+            requiresManualPaging = append && hasMore && results.count <= previousResultCount
             store.remember(rooms)
             page = next
         } catch {
@@ -1678,15 +1730,6 @@ enum KakaVoiceDirectoryData {
         var id: String { code }
         let code: String
         let label: String
-
-        func matches(_ room: KakaNativeRoom) -> Bool {
-            room.kind == .voice && (matches(language: room.voiceLanguage) || matches(language: room.voiceRegion))
-        }
-
-        fileprivate func matches(language value: String) -> Bool {
-            let key = KakaVoiceDirectoryData.languageKey(value)
-            return !key.isEmpty && (key == code || key == KakaVoiceDirectoryData.languageKey(label))
-        }
     }
 
     static func languages(using store: KakaNativeStore) async throws -> [Language] {
@@ -1694,25 +1737,12 @@ enum KakaVoiceDirectoryData {
         let rows = KakaRoomFields.rows(value, keys: ["rows", "records", "list", "data", "result", "items"])
         var seen: Set<String> = []
         return rows.compactMap { row in
-            let code = languageKey(KakaRoomFields.text(row, "languageCode"))
+            let code = KakaRoomFields.text(row, "languageCode")
             guard !code.isEmpty, code.utf8.count <= 64, seen.insert(code).inserted else { return nil }
             let name = KakaRoomFields.text(row, "languageName")
             let label = name.isEmpty || name.utf8.count > 128 ? code : name
             return Language(code: code, label: label)
         }
-    }
-
-    static func choices(_ catalog: [Language], rooms: [KakaNativeRoom]) -> [Language] {
-        var result = catalog
-        var seen = Set(catalog.map(\.code))
-        for room in rooms where room.kind == .voice {
-            let code = languageKey(room.voiceLanguage)
-            guard !code.isEmpty, code.utf8.count <= 64,
-                  !catalog.contains(where: { $0.matches(language: room.voiceLanguage) }),
-                  seen.insert(code).inserted else { continue }
-            result.append(Language(code: code, label: room.directoryLocale ?? room.voiceLanguage))
-        }
-        return result
     }
 
     static func ownedRoom(using store: KakaNativeStore) async throws -> KakaNativeRoom? {
@@ -1724,11 +1754,6 @@ enum KakaVoiceDirectoryData {
               let fields = value["myRoom"] as? [String: Any] else { return nil }
         if let owner = fields["ownerId"], !(owner is NSNull), KakaRemoteClient.userID(owner) != account { return nil }
         return KakaNativeRoom.parse(fields, kind: .voice)
-    }
-
-    private nonisolated static func languageKey(_ value: String) -> String {
-        let key = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return key == "all" || key == "global" ? "" : key
     }
 }
 
@@ -1765,7 +1790,16 @@ struct KakaDirectoryCampaign: Identifiable {
     let art: URL
     let destination: Destination
 
-    @MainActor init?(_ fields: [String: Any]) {
+    @MainActor init?(_ fields: [String: Any], party: Bool = false) {
+        if party {
+            guard KakaRemoteClient.userID(fields["clickType"]) != 1,
+                  let art = KakaRoomFields.url(KakaRoomFields.text(fields, "picUrl")),
+                  let destination = Self.internalDestination(KakaRoomFields.text(fields, "directUrl")) else { return nil }
+            self.art = art
+            id = KakaRoomFields.id(fields, keys: ["id"]).map(String.init) ?? art.absoluteString
+            self.destination = destination
+            return
+        }
         if let type = KakaRemoteClient.userID(fields["signalKind"]), type != 2 { return nil }
         guard let art = KakaRoomFields.url(KakaRoomFields.text(fields, "cometImage")) else { return nil }
         self.art = art
@@ -2344,7 +2378,7 @@ struct KakaNativeRoomView: View {
 
     private var runtime: KakaNativeRoomRuntime { .shared }
     private var current: KakaNativeRoom { details ?? room }
-    private var roomLocked: Bool { voiceLockOverride ?? current.locked }
+    private var roomLocked: Bool { voiceLockOverride ?? current.needsPassword }
     private var waitingForEntry: Bool { entryPending && !roomLocked }
     private var openingConnection: Bool { waitingForEntry || connecting }
     private var displayingLiveVideo: Bool { connected && media.hasReceivedLiveFrame }
@@ -2430,7 +2464,7 @@ struct KakaNativeRoomView: View {
                     KakaRankingSheet(room: current, visit: visit, duel: ranking)
                 }
             case .privateCall:
-                if let session = store.session?.token {
+                if current.kind == .live, let session = store.session?.token {
                     KakaPrivateCallSheet(room: current, session: session, ownsRoom: {
                         guard let visit else { return false }
                         return callPermitted && callUnlocked && scenePhase == .active && runtime.owns(visit)
@@ -2447,7 +2481,7 @@ struct KakaNativeRoomView: View {
                 roomOptions
             case .voiceManagement:
                 if let context = voiceManagementContext {
-                    KakaVoiceRoomManagementSheet(context: context) { voiceLockOverride = $0 }
+                    KakaVoiceRoomManagementSheet(context: context)
                 }
             case .voiceInvite:
                 if let context = voiceManagementContext { KakaVoiceRoomInviteSheet(context: context) }
@@ -3590,9 +3624,9 @@ struct KakaNativeRoomView: View {
 
     @ViewBuilder
     private func voiceSeatTile(_ position: KakaRealtimeMedia.VoiceStageSeat) -> some View {
-        if position.locked {
+        if !position.audioSeat || position.locked {
             voiceSeatBadge(position)
-                .accessibilityLabel("Seat \(position.index), locked")
+                .accessibilityLabel(position.locked ? "Seat \(position.index), locked" : "Video seat unavailable")
         } else {
             Button {
                 let operation = seat.index > 0 ? "voiceSeat.move" : "voiceSeat.take"
@@ -3893,9 +3927,8 @@ struct KakaNativeRoomView: View {
                         details = admitted
                         store.remember([admitted])
                     }
-                    if let locked = media.voiceManagementState(roomID: current.serverID, session: session)?.locked {
-                        voiceLockOverride = locked
-                    }
+                    // The server may exempt this account even when the room is locked.
+                    voiceLockOverride = false
                     store.recordVoiceRoomVisit(current)
                     observeSeat()
                 }
@@ -4863,6 +4896,7 @@ struct KakaNativeChatView: View {
     @FocusState private var focused: Bool
     @State private var visit = UUID()
     @State private var transcript: [ChatLine] = []
+    @State private var phrases: [String] = []
     @State private var revision = -1
     @State private var connected = false
     @State private var canSend = false
@@ -5019,6 +5053,15 @@ struct KakaNativeChatView: View {
         }
         .modifier(KakaRoomGiftEffectOverlay(effects: giftEffects, accepting: acceptsGiftEffects, presenting: showsGiftEffects))
         .task(id: retry) { await watch() }
+        .task(id: store.session?.token) {
+            phrases = []
+            guard showsQuickReplies, case .room(let room, _) = target, room.kind == .voice,
+                  let response = try? await store.request("voice.phrases"), !Task.isCancelled else { return }
+            var seen = Set<String>()
+            phrases = KakaRoomFields.rows(response, keys: ["rows"])
+                .map { KakaRoomFields.text($0, "content").trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && $0.count <= target.limit && seen.insert($0).inserted }
+        }
         .task(id: photoSelection?.context.id) {
             if let selection = photoSelection { await preparePhoto(selection) }
         }
@@ -5325,7 +5368,7 @@ struct KakaNativeChatView: View {
                     .allowsHitTesting(showPreview)
                     .accessibilityHidden(!showPreview)
             }
-            if showsQuickReplies, canSend, !focused, input.isEmpty, transcriptHeight >= 45 {
+            if showsQuickReplies, !phrases.isEmpty, canSend, !focused, input.isEmpty, transcriptHeight >= 45 {
                 quickReplies
             }
             liveInputDock
@@ -5377,7 +5420,7 @@ struct KakaNativeChatView: View {
     private var quickReplies: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(["Hey, everyone!", "Good to hear you", "What are we listening to?"], id: \.self) { prompt in
+                ForEach(phrases, id: \.self) { prompt in
                     Button {
                         input = prompt
                         focused = true
@@ -7218,11 +7261,6 @@ struct KakaRoomSheet<Content: View>: View {
 }
 
 @MainActor
-fileprivate struct KakaDirectoryRankingSheet: View {
-    var body: some View { KakaRankingSheet() }
-}
-
-@MainActor
 fileprivate struct KakaRoomRankingSheet: View {
     let room: KakaNativeRoom
     let visit: UUID
@@ -7236,6 +7274,7 @@ private struct KakaRankingSheet: View {
     @Environment(\.dynamicTypeSize) private var textSize
     private let room: KakaNativeRoom?
     private let visit: UUID?
+    private let voiceDirectory: Bool
     private let duel: KakaRealtimeMedia.LiveDuel.Ranking?
     @State private var selection: Selection
     @State private var entries: [Entry] = []
@@ -7245,7 +7284,7 @@ private struct KakaRankingSheet: View {
     @State private var loadError = ""
 
     private enum Board: String {
-        case wealth, charm, contribution, room, family, duelHost, duelOpponent
+        case wealth, charm, contribution, honor, room, family, duelHost, duelOpponent
 
         var title: String {
             switch self {
@@ -7253,7 +7292,8 @@ private struct KakaRankingSheet: View {
             case .charm: return "Charm"
             case .contribution: return "Contribution"
             case .room: return "Rooms"
-            case .family: return "Family"
+            case .family: return "Party wealth"
+            case .honor: return "Honor"
             case .duelHost: return "Host"
             case .duelOpponent: return "Opponent"
             }
@@ -7307,7 +7347,9 @@ private struct KakaRankingSheet: View {
         }
     }
 
-    init(room: KakaNativeRoom? = nil, visit: UUID? = nil, duel: KakaRealtimeMedia.LiveDuel.Ranking? = nil) {
+    init(room: KakaNativeRoom? = nil, visit: UUID? = nil, duel: KakaRealtimeMedia.LiveDuel.Ranking? = nil,
+         voiceDirectory: Bool = false) {
+        self.voiceDirectory = voiceDirectory
         self.room = room
         self.visit = visit
         self.duel = duel
@@ -7318,12 +7360,13 @@ private struct KakaRankingSheet: View {
 
     private var boards: [Board] {
         if duel != nil { return [.duelHost, .duelOpponent] }
-        if room?.kind == .voice { return [.contribution, .charm, .room, .wealth, .family] }
+        if voiceDirectory { return [.wealth, .charm, .room, .family] }
+        if room?.kind == .voice { return [.contribution, .honor, .charm, .room, .wealth, .family] }
         return room == nil ? [.wealth, .charm] : []
     }
 
     private var periods: [Period] { room?.kind == .live ? [.now, .day, .week] : [.day, .week, .month] }
-    private var accent: Color { room?.kind == .voice ? KakaTheme.voiceAccent : KakaTheme.liveAccent }
+    private var accent: Color { voiceDirectory || room?.kind == .voice ? KakaTheme.voiceAccent : KakaTheme.liveAccent }
 
     private var featuredEntries: [Entry] {
         guard !textSize.isAccessibilitySize else { return [] }
@@ -7539,7 +7582,8 @@ private struct KakaRankingSheet: View {
         }
         let operation: String
         let fields: [String: Any]
-        switch (duel, room?.kind) {
+        let rankingKind: KakaNativeRoom.Kind? = voiceDirectory ? .voice : room?.kind
+        switch (duel, rankingKind) {
         case (.some(let duel), .live):
             operation = "ranking.liveDuel"
             fields = ["cometMarker": duel.id, "hostBadge": requested.board == .duelOpponent ? duel.opponentID : duel.hostID]
@@ -7549,7 +7593,11 @@ private struct KakaRankingSheet: View {
                       "orbitGrade": requested.period == .day ? "today" : requested.period.rawValue]
         case (_, .voice):
             operation = "ranking.voice.\(requested.board.rawValue)"
-            fields = ["roomId": room?.serverID ?? 0, "rankType": requested.period.rawValue]
+            var input: [String: Any] = ["rankType": requested.period.rawValue]
+            if requested.board == .contribution || requested.board == .honor {
+                input["roomId"] = room?.serverID
+            }
+            fields = input
         case (_, nil):
             operation = "ranking.directory"
             fields = ["stageFormat": requested.board == .charm ? "anchor" : "wealth",
@@ -7558,11 +7606,11 @@ private struct KakaRankingSheet: View {
         do {
             let source = try await store.request(operation, fields)
             let directoryUser: Int64?
-            if room == nil { directoryUser = try await KakaAccountStore.shared.remoteUserID(session: session) }
+            if room == nil && !voiceDirectory { directoryUser = try await KakaAccountStore.shared.remoteUserID(session: session) }
             else { directoryUser = nil }
             guard !Task.isCancelled, requestID == request, requested == selection,
                   store.session?.token == session, isCurrentRoom else { return }
-            if room?.kind == .voice {
+            if voiceDirectory || room?.kind == .voice {
                 guard let contents = source as? [String: Any],
                       contents["rankList"] == nil || contents["rankList"] is NSNull || contents["rankList"] is [[String: Any]] else {
                     throw KakaRemoteClient.Fault.response

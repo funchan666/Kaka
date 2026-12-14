@@ -31,7 +31,6 @@ final class KakaRealtimeMedia: ObservableObject {
     ) ?? .high
     @Published private var voiceBackdrop: URL?
     @Published private(set) var voiceAudioEnabled = true
-    @Published private(set) var voiceMusicPlaybackFailed = false
 
     enum LiveQuality: String, CaseIterable, Identifiable {
         case high, dataSaver
@@ -76,6 +75,9 @@ final class KakaRealtimeMedia: ObservableObject {
         let portrait: URL?
         let locked: Bool
         let microphoneEnabled: Bool?
+        let audioSeat: Bool
+        let seatMicEnabled: Bool?
+        let hostSeat: Bool?
 
         var id: Int64 { index }
     }
@@ -147,7 +149,9 @@ final class KakaRealtimeMedia: ObservableObject {
         let type: Int64
         let user: Int64
         let locked: Bool
-        let permitted: Bool
+        let seatMicEnabled: Bool?
+        let hostSeat: Bool?
+        var permitted: Bool { seatMicEnabled != false }
         let microphone: Bool
         let template: Int64
         let name: String
@@ -178,7 +182,6 @@ final class KakaRealtimeMedia: ObservableObject {
     private var voiceExpressionSeats: [Seat] = []
     private var voiceStageTimestamp: TimeInterval = 0
     private var microphone = false
-    private var voiceMixing = false
     private var publicationRequested = false
     private var roomTemplate: Int64 = 0
     private var expectedVoiceTemplate: (id: Int64, deadline: TimeInterval)?
@@ -285,7 +288,7 @@ final class KakaRealtimeMedia: ObservableObject {
         seatAction = action
         defer { if seatAction == action { seatAction = nil } }
         try await writeVoiceSeat("switchRoomTemp", fields: ["roomId": roomID, "yxRoomId": current.messagingRoom,
-                                                            "roomTempId": template], admission: admission, attempt: attempt)
+                                                            "roomTempId": template, "oldTempId": previous.templateID], admission: admission, attempt: attempt)
         expectedVoiceTemplate = (template, ProcessInfo.processInfo.systemUptime + 20)
         voiceStageSeats = []
         voiceExpressionSeats = []
@@ -335,36 +338,6 @@ final class KakaRealtimeMedia: ObservableObject {
         voiceAudioEnabled = enabled
         #else
         throw Failure.unavailable
-        #endif
-    }
-
-    func canPlayVoiceMusic(roomID: Int64, session: UUID) -> Bool {
-        #if canImport(AgoraRtcKit)
-        return voiceManagementState(roomID: roomID, session: session) != nil
-            && presenceReady && microphone && ownedSeat?.permitted == true
-            && ownedSeat?.microphone == true && (ownedSeat?.index ?? 0) > 0
-        #else
-        return false
-        #endif
-    }
-
-    func playVoiceMusic(_ url: URL, roomID: Int64, session: UUID) throws {
-        #if canImport(AgoraRtcKit)
-        guard canPlayVoiceMusic(roomID: roomID, session: session), let engine else { throw Failure.seat }
-        guard engine.startAudioMixing(url.absoluteString, loopback: false, cycle: 1, startPos: 0) == 0 else {
-            throw Failure.connection
-        }
-        voiceMixing = true
-        voiceMusicPlaybackFailed = false
-        #else
-        throw Failure.unavailable
-        #endif
-    }
-
-    func stopVoiceMusic(roomID: Int64, session: UUID) {
-        #if canImport(AgoraRtcKit)
-        guard voiceManagementState(roomID: roomID, session: session) != nil else { return }
-        stopVoiceMix()
         #endif
     }
 
@@ -686,7 +659,7 @@ final class KakaRealtimeMedia: ObservableObject {
             if ownedSeat == nil {
                 if let position = try await queuePosition(admission, attempt: attempt) { return seatPayload(queuePosition: position) }
                 guard let open = rows.first(where: {
-                    $0.user == 0 && !$0.locked && (requestedSeat == nil || $0.index == requestedSeat)
+                    $0.type == 2 && $0.user == 0 && !$0.locked && (requestedSeat == nil || $0.index == requestedSeat)
                 }) else { throw Failure.seat }
                 try await changeSeat("onSeat", seat: open.index, admission: admission, attempt: attempt)
                 _ = try await refreshSeats(admission, attempt: attempt)
@@ -699,7 +672,7 @@ final class KakaRealtimeMedia: ObservableObject {
             guard ownedSeat != nil, let requestedSeat, requestedSeat > 0 else { throw Failure.seat }
             let targets = rows.filter { $0.index == requestedSeat }
             guard targets.count == 1, let target = targets.first, target.user == 0, !target.locked,
-                  target.type == 1 || target.type == 2 else { throw Failure.seat }
+                  target.type == 2 else { throw Failure.seat }
             let resume = microphone
             if resume { stopPublishing() }
             try await changeSeat("exchangeSeat", seat: target.index, extra: ["operatorType": 10, "seatType": target.type],
@@ -870,12 +843,13 @@ final class KakaRealtimeMedia: ObservableObject {
                              credential: credential, listener: listener, host: host)
         case .voice:
             let userID = try await KakaAccountStore.shared.remoteUserID(session: session)
-            var fields: [String: Any] = ["roomId": roomID, "openPath": "card"]
+            var fields: [String: Any] = ["roomId": roomID]
             if let password, !password.isEmpty { fields["password"] = password }
-            var room = try await service("/sapi/weidou/v1/client/party/room/enter", fields: fields, session: session)
+            var room = try await service("/_v2/party/room/enter", fields: fields, session: session)
             let returnedIDs = ["id", "roomId"].compactMap { KakaRemoteClient.userID(room[$0]) }.filter { $0 > 0 }
-            guard returnedIDs.allSatisfy({ $0 == roomID }) else { throw Failure.invalidRoom }
-            pendingExit = VoiceExit(session: session, roomID: roomID, seat: Int64(text(room, "inPartyRole")) ?? -1,
+            guard !returnedIDs.isEmpty, returnedIDs.allSatisfy({ $0 == roomID }) else { throw Failure.invalidRoom }
+            let ownSeat = seatRows(room).compactMap(asSeat).first { $0.user == userID }
+            pendingExit = VoiceExit(session: session, roomID: roomID, seat: ownSeat?.index ?? -1,
                                     messagingRoom: text(room, "yxRoomId"))
             try verify(attempt)
             let channel = text(room, "agoraChannelId")
@@ -889,12 +863,9 @@ final class KakaRealtimeMedia: ObservableObject {
             voiceAnnouncement = KakaRoomFields.text(room, "announcement")
             voiceMessagingRoom = text(room, "yxRoomId")
             voiceBackdrop = KakaRoomFields.url(text(room, "bigImgUrl", "bgImgUrl"))
-            let token = try await service("/nebula/relay/identity-pass", session: session)
-            let credential = text(token, "relayPass")
-            let requestedID = text(token, "starBadge")
-            guard let listener = identifier(requestedID.isEmpty ? String(userID) : requestedID), !credential.isEmpty else {
-                throw Failure.invalidRoom
-            }
+            let token = try await service("/_v2/discover/rtc/user-token", session: session)
+            let credential = text(token, "rtcToken")
+            guard let listener = identifier(text(token, "uid")), !credential.isEmpty else { throw Failure.invalidRoom }
             return Admission(mode: mode, roomID: roomID, session: session, channel: channel,
                              credential: credential, listener: listener, host: nil)
         case .privateCall:
@@ -905,7 +876,7 @@ final class KakaRealtimeMedia: ObservableObject {
     private func settlePreviousRoom(for session: UUID) async throws {
         guard let exit = pendingExit else { return }
         if exit.session == session {
-            _ = try await service("/sapi/weidou/v1/client/party/room/exitRoom",
+            _ = try await service("/_v2/party/room/exitRoom",
                                   fields: ["roomId": exit.roomID, "seatIndex": exit.seat, "yxRoomId": exit.messagingRoom],
                                   session: exit.session)
         }
@@ -913,7 +884,7 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func party(_ path: String, fields: [String: Any], admission: Admission) async throws -> Any {
-        try await document("/sapi/weidou/v1/client/party/" + path, fields: fields, session: admission.session)
+        try await document("/_v2/party/" + path, fields: fields, session: admission.session)
     }
 
     private func loadVoiceBackdrop(in room: Admission, attempt: UUID) {
@@ -980,7 +951,8 @@ final class KakaRealtimeMedia: ObservableObject {
         let type = Int64(text(fields, "seatType", "micType", "type")) ?? 2
         return Seat(index: index, type: type, user: user,
                     locked: ["true", "1"].contains(text(fields, "lockFlag", "isLocked", "locked").lowercased()),
-                    permitted: !["false", "0"].contains(text(fields, "seatMicrophoneEnabled", "seatMicEnabled").lowercased()),
+                    seatMicEnabled: KakaVoiceManagementContext.flag(fields, "seatMicrophoneEnabled", "seatMicEnabled"),
+                    hostSeat: KakaVoiceManagementContext.flag(fields, "isHostSeat"),
                     microphone: microphoneEnabled ?? true,
                     template: Int64(text(row, "roomTempId")) ?? 0,
                     name: text(fields, "nickname", "nickName", "userName", "memberName")
@@ -1025,7 +997,8 @@ final class KakaRealtimeMedia: ObservableObject {
     private func stageSeat(_ row: Seat) -> VoiceStageSeat {
         VoiceStageSeat(index: row.index, occupant: row.user > 0 ? row.user : nil,
                        name: row.name, portrait: row.portrait, locked: row.locked,
-                       microphoneEnabled: row.microphoneEnabled)
+                       microphoneEnabled: row.permitted ? row.microphoneEnabled : false,
+                       audioSeat: row.type == 2, seatMicEnabled: row.seatMicEnabled, hostSeat: row.hostSeat)
     }
 
     private func changeSeat(_ path: String, seat: Int64, extra: [String: Any] = [:], admission: Admission,
@@ -1034,6 +1007,7 @@ final class KakaRealtimeMedia: ObservableObject {
         guard roomTemplate > 0, !voiceMessagingRoom.isEmpty else { throw Failure.seat }
         var fields: [String: Any] = ["roomId": admission.roomID, "roomTempId": roomTemplate,
                                      "yxRoomId": voiceMessagingRoom, "seatIndex": seat]
+        if path == "updateMedia" { fields.removeValue(forKey: "roomTempId") }
         fields.merge(extra) { current, _ in current }
         try await writeVoiceSeat(path, fields: fields, admission: admission, attempt: attempt)
     }
@@ -1052,10 +1026,10 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func queuePosition(_ room: Admission, attempt: UUID) async throws -> Int64? {
-        let value = try await party("seat/getQueueSeatList", fields: ["roomId": room.roomID], admission: room)
+        let value = try await party("seat/getQueueSeatList", fields: ["roomId": room.roomID, "pageSize": 100], admission: room)
         try verify(attempt)
-        guard let index = Int64(text(value as? [String: Any] ?? [:], "myIndex")), index >= 0, index < Int64.max else { return nil }
-        return index + 1
+        guard let index = Int64(text(value as? [String: Any] ?? [:], "myIndex")), index > 0 else { return nil }
+        return index
     }
 
     private func seatPayload(queuePosition: Int64? = nil) -> [String: Any] {
@@ -1209,7 +1183,6 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func stopPublishing() {
-        stopVoiceMix()
         guard publicationRequested else { return }
         publicationRequested = false
         microphone = false
@@ -1218,12 +1191,6 @@ final class KakaRealtimeMedia: ObservableObject {
         engine?.enableLocalAudio(false)
         engine?.updateChannel(with: audioOptions(publishing: false))
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-    }
-
-    private func stopVoiceMix() {
-        if voiceMixing { engine?.stopAudioMixing() }
-        voiceMixing = false
-        if voiceMusicPlaybackFailed { voiceMusicPlaybackFailed = false }
     }
 
     private func finishPublish(_ result: Result<Void, Error>) {
@@ -1409,7 +1376,7 @@ final class KakaRealtimeMedia: ObservableObject {
                 options.token = token
                 if engine.updateChannelEx(with: options, connection: connection) != 0 { removeDuel() }
             }
-        case .publication, .musicFailed:
+        case .publication:
             break
         }
     }
@@ -1509,10 +1476,6 @@ final class KakaRealtimeMedia: ObservableObject {
             } else if !published && microphone {
                 stopPublishing()
             }
-        case .musicFailed:
-            guard admission.mode == .voice, voiceMixing else { return }
-            voiceMixing = false
-            voiceMusicPlaybackFailed = true
         case .expiring:
             guard connected, renewal == nil else { return }
             renewal = Task { [weak self] in
@@ -1522,12 +1485,15 @@ final class KakaRealtimeMedia: ObservableObject {
                     let token: [String: Any]
                     if admission.mode == .live {
                         token = try await service("/nebula/relay/passcode", fields: ["habitatTag": admission.roomID], session: admission.session)
+                    } else if admission.mode == .voice {
+                        token = try await service("/_v2/discover/rtc/user-token", session: admission.session)
+                        guard identifier(text(token, "uid")) == admission.listener else { throw Failure.connection }
                     } else {
                         token = try await service("/nebula/relay/identity-pass", session: admission.session)
                     }
                     try verify(attempt)
-                    let credential = text(token, "relayPass")
-                    let channel = text(token, "venueKey")
+                    let credential = text(token, admission.mode == .voice ? "rtcToken" : "relayPass")
+                    let channel = text(token, admission.mode == .voice ? "channelId" : "venueKey")
                     guard !credential.isEmpty, channel.isEmpty || channel == admission.channel,
                           engine?.renewToken(credential) == 0 else { throw Failure.connection }
                 } catch {
@@ -1540,7 +1506,7 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private enum Event: Sendable {
-        case joined(String, UInt), video(UInt, rendered: Bool), departed(UInt), failure, expiring, publication(String, Bool), musicFailed
+        case joined(String, UInt), video(UInt, rendered: Bool), departed(UInt), failure, expiring, publication(String, Bool)
     }
 
     private final class EventReceiver: NSObject, AgoraRtcEngineDelegate {
@@ -1574,11 +1540,6 @@ final class KakaRealtimeMedia: ObservableObject {
         nonisolated func rtcEngine(_ engine: AgoraRtcEngineKit, didAudioPublishStateChange channelId: String,
                        oldState: AgoraStreamPublishState, newState: AgoraStreamPublishState, elapseSinceLastState: Int32) {
             handle(.publication(channelId, newState == .published))
-        }
-
-        nonisolated func rtcEngine(_ engine: AgoraRtcEngineKit, audioMixingStateChanged state: AgoraAudioMixingStateType,
-                                   reasonCode: AgoraAudioMixingReasonCode) {
-            if state.rawValue == 714 { handle(.musicFailed) }
         }
 
         nonisolated func rtcEngine(_ engine: AgoraRtcEngineKit, tokenPrivilegeWillExpire token: String) {

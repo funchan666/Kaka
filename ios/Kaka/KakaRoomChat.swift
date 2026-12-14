@@ -1267,10 +1267,10 @@ final class KakaRoomChat {
         if let expressionCatalogLoad { return try await expressionCatalogLoad.value }
         let lease = generation
         let task = Task<[VoiceExpressionGroup], Error> {
-            let response = try await KakaAccountStore.shared.call(path: "/sapi/weidou/v1/client/party/room/getPartyRoomEmojis",
-                body: KakaRemoteClient.json(["roomId": target.serverID]), session: target.session)
+            let response = try await KakaAccountStore.shared.call(path: "/_v2/party/room/getPartyRoomEmojis",
+                body: Data("{}".utf8), session: target.session)
             let data = try JSONSerialization.jsonObject(with: response, options: [.fragmentsAllowed])
-            guard let groups = data as? [[String: Any]] else { throw KakaAccountStore.Failure.rejected }
+            guard let groups = (data as? [String: Any])?["rows"] as? [[String: Any]] else { throw KakaAccountStore.Failure.rejected }
             return groups.prefix(24).enumerated().compactMap { index, group in
                 var seen = Set<URL>()
                 let choices = (group["emojisList"] as? [[String: Any]] ?? []).prefix(100).compactMap { row -> VoiceExpression? in

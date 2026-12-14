@@ -480,7 +480,7 @@ enum KakaVoiceGifts {
 
     static func catalog(roomID: Int64, session: UUID, isAudience: @MainActor () -> Bool) async throws -> Catalog {
         guard roomID > 0, isAudience() else { throw Failure.unavailable }
-        let data = try await request("gift/getPartyRoomGift", fields: ["roomId": roomID], session: session)
+        let data = try await request("gift/getPartyRoomGift", fields: ["roomId": roomID, "apiVersion": 2, "showType": "0", "showMysteryBox": false], session: session)
         let payload = try KakaRemoteClient.object(data)
         let walletInfo = payload["info"] as? [String: Any]
         let balance: Decimal
@@ -527,7 +527,7 @@ enum KakaVoiceGifts {
 
         do {
             let data = try await request("gift/sendGift", fields: ["roomId": roomID, "giftId": offered.id,
-                                                                  "num": quantity, "yxAccidList": recipients.map(\.account)], session: session)
+                                                                  "scene": "PARTY_ROOM", "num": quantity, "yxAccidList": recipients.map(\.account)], session: session)
             let payload = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
             if payload is NSNull { return .sent(balance: nil) }
             guard let receipt = payload as? [String: Any] else { return .uncertain }
@@ -545,15 +545,19 @@ enum KakaVoiceGifts {
 
     private static func categories(_ payload: [String: Any]) -> [Category] {
         var seen = Set<Int64>()
-        return (payload["giftInfoDtoList"] as? [[String: Any]] ?? []).prefix(40).enumerated().compactMap { id, group in
+        let tabs = payload["tabs"] as? [[String: Any]] ?? []
+        let groups = tabs.isEmpty ? (payload["giftInfoDtoList"] as? [[String: Any]] ?? []) : tabs
+        return groups.prefix(40).enumerated().compactMap { id, group in
             let code = KakaLiveGifts.first(group, ["tabCode", "category"])
             let title = KakaLiveGifts.first(group, ["tabName"])
             guard KakaLiveGifts.ordinary(code), KakaLiveGifts.ordinary(title) else { return nil }
-            let gifts: [Gift] = (group["giftVoList"] as? [[String: Any]] ?? []).prefix(100).compactMap { entry in
+            let items = group["gifts"] as? [[String: Any]] ?? group["giftVoList"] as? [[String: Any]] ?? []
+            let gifts: [Gift] = items.prefix(100).compactMap { entry in
                 let category = KakaLiveGifts.first(entry, ["category"])
                 let name = KakaLiveGifts.first(entry, ["giftName", "name"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let giftID = KakaLiveGifts.identifier(entry, ["giftId", "id"]), !name.isEmpty,
                       let price = KakaLiveGifts.number(entry["giftPrice"] ?? entry["price"] ?? entry["diamond"]),
+                      (KakaRemoteClient.userID(entry["mysteryBoxConfigId"]) ?? 0) == 0,
                       KakaLiveGifts.ordinary(category), KakaLiveGifts.flag(entry["guardianOnly"]) != true,
                       (KakaRemoteClient.userID(entry["guardianLevel"]) ?? 0) == 0,
                       KakaLiveGifts.flag(entry["vaild"]) != false, KakaLiveGifts.flag(entry["unlock"]) != false,
@@ -571,7 +575,7 @@ enum KakaVoiceGifts {
     }
 
     private static func request(_ action: String, fields: [String: Any], session: UUID) async throws -> Data {
-        try await KakaAccountStore.shared.call(path: "/sapi/weidou/v1/client/party/" + action,
+        try await KakaAccountStore.shared.call(path: "/_v2/party/" + action,
                                                body: KakaRemoteClient.json(fields), session: session)
     }
 }

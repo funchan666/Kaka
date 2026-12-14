@@ -54,31 +54,24 @@ struct KakaRemoteClient: Sendable {
     }
 
     struct Runtime: Sendable {
-        let partyOrigin: URL
         let rtcAppID: String
         let messagingAppKey: String?
         let messagingNoticeAccount: String?
         fileprivate let socket: URL?
         fileprivate let socketKey: String?
-        fileprivate let partyCipher: AES
         fileprivate let media: MediaDirectory?
 
         init(startup: [String: Any], fallbackSocketKey: String?) throws {
             guard let plan = startup["liveConsolePlan"] as? [String: Any],
-                  let address = plan["relayEndpoint"] as? String, let origin = URL(string: address),
-                  KakaRemoteClient.isHTTPS(origin), origin.query == nil,
-                  let rtcAppID = plan["relayAppTag"] as? String, !rtcAppID.isEmpty,
-                  let key = plan["cipherSecret"] as? String, let iv = plan["cipherVector"] as? String else {
+                  let rtcAppID = plan["relayAppTag"] as? String, !rtcAppID.isEmpty else {
                 throw Fault.response
             }
-            self.partyOrigin = origin
             self.rtcAppID = rtcAppID
             messagingAppKey = plan["consoleCipher"] as? String
             let notice = (plan["bulletinLedger"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             messagingNoticeAccount = notice.flatMap { (1...128).contains($0.utf8.count) ? $0 : nil }
             socket = (plan["relayAddress"] as? String).flatMap(URL.init(string:))
             socketKey = plan["socketAesKey"] as? String ?? fallbackSocketKey
-            partyCipher = try AES(key: key, iv: iv)
             media = MediaDirectory(startup["studioDomain"])
         }
     }
@@ -221,6 +214,17 @@ struct KakaRemoteClient: Sendable {
     func gateway(_ path: String, body: Data, bearer: String? = nil, renewalHint: String? = nil,
                  pushToken: String? = nil) async throws -> Data {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        let url = try Self.endpoint(base: configuration.origin, path: path)
+        if path.hasPrefix("/_v2/") {
+            guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
+            var fields = [
+                "Content-Type": "application/json;charset=UTF-8",
+                "appId": configuration.appId, "deviceNo": device, "appVersion": version,
+                "language": "en", "Authorization": "Bearer " + bearer
+            ]
+            fields["pushToken"] = pushToken
+            return try await send(url, body: body, headers: fields, cipher: cipher, success: [0])
+        }
         var headers = [
             "Content-Type": "application/json;charset=UTF-8",
             "appId": configuration.appId,
@@ -232,23 +236,8 @@ struct KakaRemoteClient: Sendable {
         if let bearer { headers["Authorization"] = "Bearer " + bearer }
         if let renewalHint { headers["X-Orbit-Renewal"] = renewalHint }
         if let pushToken { headers["X-Signal-Pulse"] = pushToken }
-        let url = try Self.endpoint(base: configuration.origin, path: path)
         let encrypted = try cipher.encrypt(body).map { String(format: "%02x", $0) }.joined()
         return try await send(url, body: Data(encrypted.utf8), headers: headers, cipher: cipher, success: [0])
-    }
-
-    func party(_ path: String, body: Data, runtime: Runtime, token: String? = nil) async throws -> Data {
-        guard path.hasPrefix("/sapi/") else { throw Fault.invalidBody }
-        var headers = [
-            "Content-Type": "text/plain;charset=UTF-8",
-            "appid": configuration.appId,
-            "deviceNo": device,
-            "appVersion": "1.0"
-        ]
-        if let token { headers["auth_token"] = token }
-        let url = try Self.endpoint(base: runtime.partyOrigin, path: path, replacePath: true)
-        let encrypted = try runtime.partyCipher.encrypt(body).base64EncodedData()
-        return try await send(url, body: encrypted, headers: headers, cipher: runtime.partyCipher, success: [0, 200])
     }
 
     func normalizedMedia(_ data: Data, runtime: Runtime?) throws -> Data {
@@ -294,12 +283,12 @@ struct KakaRemoteClient: Sendable {
             url.user == nil && url.password == nil && url.fragment == nil
     }
 
-    private static func endpoint(base: URL, path: String, replacePath: Bool = false) throws -> URL {
+    private static func endpoint(base: URL, path: String) throws -> URL {
         guard path.range(of: #"^/[-_A-Za-z0-9]+(?:/[-_A-Za-z0-9]+)*$"#, options: .regularExpression) != nil,
               var uri = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw Fault.invalidBody }
         let basePath = uri.percentEncodedPath
         let prefix = basePath.hasSuffix("/") ? String(basePath.dropLast()) : basePath
-        uri.percentEncodedPath = (replacePath ? "" : prefix) + path
+        uri.percentEncodedPath = prefix + path
         guard let url = uri.url else { throw Fault.configuration }
         return url
     }

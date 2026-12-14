@@ -98,7 +98,7 @@ struct KakaVoiceManagementContext: Equatable {
     @MainActor
     func backgrounds(in store: KakaNativeStore) async throws -> [KakaVoiceCreation.Background] {
         try await requirePermission(in: store)
-        let result = try await store.request("voice.creation.backgrounds", ["pageSize": 100, "offset": 0])
+        let result = try await store.request("voice.creation.backgrounds")
         guard state(in: store) != nil else { throw CancellationError() }
         guard result is [String: Any] || result is [[String: Any]] else { throw KakaRemoteClient.Fault.response }
         return KakaVoiceCreation.backgrounds(KakaRoomFields.rows(result, keys: ["rows", "records", "list", "data", "result", "items"]))
@@ -113,11 +113,12 @@ struct KakaVoiceManagementContext: Equatable {
     @MainActor
     private func queue(in store: KakaNativeStore) async throws -> [SeatRequest] {
         guard state(in: store) != nil else { throw CancellationError() }
-        let result = try await store.request("voice.management.seatQueue", ["roomId": roomID])
+        let result = try await store.request("voice.management.seatQueue", ["roomId": roomID, "pageSize": 100])
         guard state(in: store) != nil else { throw CancellationError() }
         guard result is [String: Any] || result is [[String: Any]] else { throw KakaRemoteClient.Fault.response }
         var seen = Set<Int64>()
         return KakaRoomFields.rows(result, keys: ["rows", "records", "list", "data", "result", "items", "seats", "roomSeatList", "seatList"])
+            .filter { KakaRemoteClient.userID($0["seatType"]) != 1 }
             .compactMap(SeatRequest.init)
             .filter { seen.insert($0.id).inserted }
     }
@@ -143,8 +144,6 @@ struct KakaVoiceManagementContext: Equatable {
             guard state.hasRoomIdentity else { throw Failure.layoutChanged }
             operation = "voice.management.setBackground"
             fields["bgImgId"] = background.id
-            fields["yxRoomId"] = state.messagingRoom
-            fields["roomTempId"] = state.templateID
         case .seatRequest(let request, let approve):
             let pending = try await queue(in: store)
             guard let latest = pending.first(where: { $0.id == request.id }), latest.seat == request.seat else {
@@ -155,10 +154,10 @@ struct KakaVoiceManagementContext: Equatable {
             operation = approve ? "voice.management.approveSeat" : "voice.management.declineSeat"
             fields["targetUserId"] = latest.id
             fields["yxRoomId"] = state.messagingRoom
-            fields["roomTempId"] = state.templateID
             if approve {
+                fields["roomTempId"] = state.templateID
                 fields["seatIndex"] = latest.seat
-                fields["operatorType"] = 1
+                fields["operatorType"] = 4
             }
         }
         _ = try await store.request(operation, fields)
@@ -180,7 +179,7 @@ struct KakaVoiceManagementContext: Equatable {
     }
 
     static func validPassword(_ password: String) -> Bool {
-        password.count == 4 && password.allSatisfy(\.isNumber)
+        password.utf8.count == 4 && password.utf8.allSatisfy { (48...57).contains($0) }
     }
 
     static func flag(_ fields: [String: Any], _ keys: String...) -> Bool? {
@@ -295,7 +294,6 @@ struct KakaVoiceRoomManagementSheet: View {
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.dynamicTypeSize) private var textSize
     let context: KakaVoiceManagementContext
-    let onLockChange: (Bool) -> Void
 
     @State private var roomSettings: KakaRealtimeMedia.VoiceManagementState?
     @State private var announcement = ""
@@ -368,7 +366,7 @@ struct KakaVoiceRoomManagementSheet: View {
             KakaRoomButton(title: "Save announcement", asset: "line-check.png") {
                 Task { await apply(.announcement(announcement), success: "Announcement saved.") }
             }
-            .disabled(writing || announcement == savedAnnouncement)
+            .disabled(writing || announcement == savedAnnouncement || announcement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(14)
         .modifier(KakaVoiceControlSurface())
@@ -557,9 +555,7 @@ struct KakaVoiceRoomManagementSheet: View {
             roomSettings = state
             switch change {
             case .announcement(let value): savedAnnouncement = value
-            case .lock(let locked, _):
-                password = ""
-                onLockChange(locked)
+            case .lock: password = ""
             case .seatApproval, .background: break
             case .seatRequest(let request, _):
                 seatRequests?.removeAll { $0.id == request.id }
@@ -576,10 +572,12 @@ struct KakaVoiceRoomManagementSheet: View {
 extension KakaVoiceManagementContext {
     struct InviteCandidate: Identifiable {
         let id: Int64
+        let offset: Int64
         let name: String
         let portrait: URL?
 
-        init?(_ fields: [String: Any]) {
+        init?(_ fields: [String: Any], offset: Int64) {
+            self.offset = offset
             guard let id = KakaRoomFields.id(fields, keys: ["userId"]) else { return nil }
             self.id = id
             let label = KakaRoomFields.text(fields, "nickname", "nickName", "name")
@@ -593,29 +591,39 @@ extension KakaVoiceManagementContext {
     }
 
     @MainActor
-    func invitationCandidates(in store: KakaNativeStore) async throws -> [InviteCandidate] {
+    func invitationCandidates(offset: Int64, in store: KakaNativeStore) async throws
+        -> (members: [InviteCandidate], next: Int64?) {
         guard state(in: store) != nil else { throw CancellationError() }
         let currentUser = try await KakaAccountStore.shared.remoteUserID(session: session)
         guard state(in: store) != nil else { throw CancellationError() }
-        let result = try await store.request("voice.invitation.candidates", ["roomId": roomID])
+        var fields: [String: Any] = ["roomId": roomID, "pageSize": 20]
+        if offset > 0 { fields["offset"] = offset }
+        let result = try await store.request("voice.invitation.candidates", fields)
         guard state(in: store) != nil else { throw CancellationError() }
-        if result is NSNull { return [] }
+        if result is NSNull { return ([], nil) }
         guard result is [String: Any] || result is [[String: Any]] else { throw KakaRemoteClient.Fault.response }
         let rows = KakaRoomFields.rows(result, keys: ["rows", "records", "list", "data", "result", "items", "viewers"])
         var seen = Set<Int64>()
-        return rows.compactMap(InviteCandidate.init).filter { $0.id != currentUser && seen.insert($0.id).inserted }
+        let members = rows.compactMap { InviteCandidate($0, offset: offset) }
+            .filter { $0.id != currentUser && seen.insert($0.id).inserted }
+        let cursor = KakaRemoteClient.userID(rows.last?["score"]) ?? 0
+        return (members, rows.count == 20 && cursor > 0 && cursor != offset ? cursor : nil)
     }
 
     @MainActor
     func invite(_ candidate: InviteCandidate, in store: KakaNativeStore) async throws {
         guard let entered = state(in: store) else { throw CancellationError() }
         guard entered.hasRoomIdentity else { throw Failure.layoutChanged }
-        let current = try await invitationCandidates(in: store)
-        guard current.contains(where: { $0.id == candidate.id }) else { throw InvitationUnavailable() }
+        let current = try await invitationCandidates(offset: candidate.offset, in: store)
+        guard current.members.contains(where: { $0.id == candidate.id }) else { throw InvitationUnavailable() }
         guard let room = state(in: store) else { throw CancellationError() }
         guard entered.sameRoom(as: room) else { throw Failure.layoutChanged }
-        _ = try await store.request("voice.invitation.send", ["roomId": roomID, "yxRoomId": room.messagingRoom,
-                                                             "roomTempId": room.templateID, "userId": candidate.id])
+        // The recommendation list only carries a user ID. Resolve the actual NIM account before sending.
+        let value = try await store.request("voice.management.role", ["roomId": roomID, "userId": candidate.id])
+        guard let card = value as? [String: Any], KakaRemoteClient.userID(card["userId"]) == candidate.id,
+              let account = card["yxAccid"] as? String, !account.isEmpty,
+              let latest = state(in: store), room.sameRoom(as: latest) else { throw InvitationUnavailable() }
+        _ = try await store.request("voice.invitation.send", ["roomId": roomID, "inviteYxAccIds": [account]])
         guard state(in: store) != nil else { throw CancellationError() }
     }
 }
@@ -627,6 +635,7 @@ struct KakaVoiceRoomInviteSheet: View {
     let context: KakaVoiceManagementContext
 
     @State private var candidates: [Candidate] = []
+    @State private var nextOffset: Int64?
     @State private var pending: Candidate?
     @State private var sent = Set<Int64>()
     @State private var loaded = false
@@ -672,6 +681,9 @@ struct KakaVoiceRoomInviteSheet: View {
                     .padding(10)
                     .modifier(KakaVoiceControlSurface())
                 }
+                if let nextOffset {
+                    KakaRoomButton(title: "Show more") { Task { await load(offset: nextOffset) } }
+                }
                 KakaRoomButton(title: "Refresh suggestions") { Task { await load() } }
             }
         }
@@ -679,12 +691,16 @@ struct KakaVoiceRoomInviteSheet: View {
         .task { await load() }
     }
 
-    private func load() async {
+    private func load(offset: Int64 = 0) async {
         loading = true
         defer { loading = false }
         feedback = ""
         do {
-            candidates = try await context.invitationCandidates(in: store)
+            let page = try await context.invitationCandidates(offset: offset, in: store)
+            if offset == 0 { candidates = [] }
+            var seen = Set(candidates.map(\.id))
+            candidates += page.members.filter { seen.insert($0.id).inserted }
+            nextOffset = page.next
             loaded = true
         } catch is CancellationError {
             return

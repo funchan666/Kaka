@@ -28,8 +28,11 @@ struct KakaVoiceCreation: View {
     @State private var eligibility: Eligibility?
     @State private var layouts: [Layout] = []
     @State private var languages: [Language] = []
+    @State private var roomTypes: [String] = []
+    @State private var selectedType: String?
     @State private var backgrounds: [Background] = []
     @State private var ownedRoom: KakaNativeRoom?
+    @State private var editingRoom = false
     @State private var selectedLayout: Int64?
     @State private var selectedLanguage = ""
     @State private var selectedBackground: Int64?
@@ -90,7 +93,7 @@ struct KakaVoiceCreation: View {
     }
 
     var body: some View {
-        KakaRoomSheet(title: "Create a voice room", locked: creating || verifying) {
+        KakaRoomSheet(title: ownedRoom == nil ? "Create a voice room" : "My voice room", locked: creating || verifying) {
             if let ownedRoom {
                 Button { onOpen(ownedRoom) } label: {
                     HStack(spacing: 12) {
@@ -114,10 +117,28 @@ struct KakaVoiceCreation: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(creating || verifying)
+                if unconfirmedCreation == nil {
+                    KakaRoomButton(title: editingRoom ? "Cancel editing" : "Edit room", asset: "line-sliders.png") {
+                        editingRoom.toggle()
+                        error = ""
+                        name = ownedRoom.title
+                        greeting = ownedRoom.description
+                        selectedLanguage = ownedRoom.voiceLanguage
+                        selectedType = roomTypes.first { $0 == ownedRoom.format }
+                        profileCover = ownedRoom.cover
+                        uploadedCover = nil
+                        coverData = nil
+                    }
+                    .disabled(creating || verifying || pickingCover)
+                }
             }
 
             if let eligibility {
-                if !eligibility.allowed {
+                if editingRoom {
+                    form(eligibility)
+                } else if ownedRoom != nil {
+                    EmptyView()
+                } else if !eligibility.allowed {
                     Text(eligibility.minimumLevel > 0 ? "Hosting unlocks at level \(eligibility.minimumLevel)." : "Room hosting is unavailable for this account.")
                         .font(.subheadline)
                         .foregroundStyle(KakaTheme.muted)
@@ -140,12 +161,12 @@ struct KakaVoiceCreation: View {
                     .foregroundStyle(KakaTheme.liveAccent)
                     .accessibilityAddTraits(.updatesFrequently)
             }
-            if !pinsAction, eligibility?.allowed == true {
+            if !pinsAction, showsSubmit {
                 submitAction
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if pinsAction, eligibility?.allowed == true {
+            if pinsAction, showsSubmit {
                 submitAction
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
@@ -162,6 +183,10 @@ struct KakaVoiceCreation: View {
         .onChange(of: greeting) { if $0.count > 60 { greeting = String($0.prefix(60)) } }
     }
 
+    private var showsSubmit: Bool {
+        unconfirmedCreation != nil || editingRoom || (ownedRoom == nil && eligibility?.allowed == true)
+    }
+
     private var pinsAction: Bool { !textSize.isAccessibilitySize && verticalSize != .compact }
 
     private func form(_ eligibility: Eligibility) -> some View {
@@ -170,8 +195,23 @@ struct KakaVoiceCreation: View {
             roomField("Room name", prompt: "Name your room", text: $name, limit: 20)
             roomField("Welcome message", prompt: "Say hello to guests", text: $greeting, limit: 60)
             if !languages.isEmpty { languageChoices }
-            layoutChoices(eligibility)
-            if !backgrounds.isEmpty { backgroundChoices }
+            if !roomTypes.isEmpty {
+                heading("Room type")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(roomTypes, id: \.self) { type in
+                            KakaRoomButton(title: type, selected: selectedType == type) {
+                                selectedType = selectedType == type ? nil : type
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                }
+            }
+            if !editingRoom {
+                layoutChoices(eligibility)
+                if !backgrounds.isEmpty { backgroundChoices }
+            }
         }
         .disabled(creating || verifying)
     }
@@ -191,11 +231,12 @@ struct KakaVoiceCreation: View {
 
     private var submitAction: some View {
         let checking = unconfirmedCreation != nil
-        let enabled = checking ? !creating && !verifying : canCreate
+        let enabled = checking ? !creating && !verifying : canSubmit
+        let actionTitle = editingRoom ? (creating ? "Saving…" : "Save changes") : (creating ? "Creating…" : "Create room")
         return Button {
             Task {
                 if checking { await verifyCreation() }
-                else { await create() }
+                else { await submit() }
             }
         } label: {
             HStack(spacing: 9) {
@@ -204,7 +245,7 @@ struct KakaVoiceCreation: View {
                     .frame(width: 22, height: 22)
                     .opacity(creating || verifying ? 0.6 : 1)
                     .accessibilityHidden(true)
-                Text(checking ? (verifying ? "Checking…" : "Check my room") : (creating ? "Creating…" : "Create room"))
+                Text(checking ? (verifying ? "Checking…" : "Check my room") : actionTitle)
                     .font(.headline)
             }
             .multilineTextAlignment(.center)
@@ -261,7 +302,6 @@ struct KakaVoiceCreation: View {
             heading("Language")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    KakaRoomButton(title: "All languages", selected: selectedLanguage.isEmpty) { selectedLanguage = "" }
                     ForEach(languages) { language in
                         KakaRoomButton(title: language.name, selected: selectedLanguage == language.id) {
                             selectedLanguage = language.id
@@ -370,10 +410,14 @@ struct KakaVoiceCreation: View {
         }
     }
 
-    private var canCreate: Bool {
-        guard !pickingCover, !creating, unconfirmedCreation == nil, let eligibility, eligibility.allowed,
-              let selectedLayout, layouts.contains(where: { $0.id == selectedLayout && eligibility.unlocks($0) }) else { return false }
-        return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !greeting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var canSubmit: Bool {
+        guard !pickingCover, !creating, !verifying, unconfirmedCreation == nil,
+              languages.contains(where: { $0.id == selectedLanguage }),
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !greeting.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if editingRoom { return ownedRoom != nil }
+        guard ownedRoom == nil, let eligibility, eligibility.allowed, let selectedLayout else { return false }
+        return layouts.contains { $0.id == selectedLayout && eligibility.unlocks($0) }
     }
 
     private func load() async {
@@ -384,12 +428,14 @@ struct KakaVoiceCreation: View {
         do {
             async let conditions = KakaServiceBridge.perform(operation: "voice.creation.eligibility", input: [:], session: token)
             async let templates = KakaServiceBridge.perform(operation: "voice.creation.layouts", input: ["type": 1], session: token)
+            async let typeOptions = try? KakaServiceBridge.perform(operation: "voice.creation.types", input: [:], session: token)
             async let languageOptions = KakaServiceBridge.perform(operation: "voice.creation.languages", input: [:], session: token)
-            async let scenery = KakaServiceBridge.perform(operation: "voice.creation.backgrounds", input: ["pageSize": 100, "offset": 0], session: token)
+            async let scenery = KakaServiceBridge.perform(operation: "voice.creation.backgrounds", input: [:], session: token)
             async let profile = KakaServiceBridge.perform(operation: "profile.read", input: [:], session: token)
             async let currentRoom = try? fetchOwnedRoom(session: token)
             let options = try await (conditions, templates, languageOptions, scenery, profile)
             let previous = await currentRoom
+            let types = await typeOptions
             let account = try await KakaAccountStore.shared.remoteUserID(session: token)
             guard !Task.isCancelled, store.session?.token == token else { return }
             let condition = try KakaRemoteClient.object(options.0)
@@ -408,6 +454,16 @@ struct KakaVoiceCreation: View {
             eligibility = entry
             layouts = allowedLayouts
             languages = Self.languages(languageRows)
+            guard !languages.isEmpty else { throw CreationFailure.options }
+            if !languages.contains(where: { $0.id == selectedLanguage }) {
+                selectedLanguage = languages.first?.id ?? ""
+            }
+            var seen = Set<String>()
+            let rawTypes = types.flatMap { try? Self.rows($0) } ?? []
+            roomTypes = rawTypes.filter { KakaRemoteClient.userID($0["status"]) != 0 }
+                .map { KakaRoomFields.text($0, "code") }
+                .filter { !$0.isEmpty && seen.insert($0).inserted }
+            if let selectedType, !roomTypes.contains(selectedType) { self.selectedType = nil }
             backgrounds = Self.backgrounds(backgroundRows)
             ownedRoom = previous
             selectedLayout = allowedLayouts.first(where: entry.unlocks)?.id
@@ -436,8 +492,8 @@ struct KakaVoiceCreation: View {
         }
     }
 
-    private func create() async {
-        guard canCreate, let token = store.session?.token, let selectedLayout else { return }
+    private func submit() async {
+        guard canSubmit, let token = store.session?.token else { return }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let welcome = greeting.trimmingCharacters(in: .whitespacesAndNewlines)
         guard KakaVoiceRoomText.valid(title, limit: 20), KakaVoiceRoomText.valid(welcome, limit: 60) else {
@@ -456,8 +512,28 @@ struct KakaVoiceCreation: View {
             }
             let cover = uploadedCover ?? profileCover?.absoluteString ?? ""
             guard !Task.isCancelled, store.session?.token == token else { return }
+            if editingRoom, let ownedRoom {
+                guard let latest = try await fetchOwnedRoom(session: token), latest.id == ownedRoom.id,
+                      latest.host?.id == account, store.session?.token == token else { throw CreationFailure.options }
+                var update: [String: Any] = ["roomId": latest.serverID, "roomName": title,
+                                             "greetingMessage": welcome, "roomLanguage": selectedLanguage]
+                if let uploadedCover { update["roomAvatar"] = uploadedCover }
+                if let selectedType { update["roomType"] = selectedType }
+                guard try await store.request("voice.creation.update", update) as? Bool == true else {
+                    throw KakaAccountStore.Failure.rejected
+                }
+                guard let refreshed = try await fetchOwnedRoom(session: token), refreshed.id == ownedRoom.id,
+                      store.session?.token == token else { throw CreationFailure.options }
+                self.ownedRoom = refreshed
+                store.remember([refreshed])
+                editingRoom = false
+                store.notify(uploadedCover == nil ? "Room updated." : "Room updated. Cover submitted for review.")
+                return
+            }
+            guard !editingRoom, let selectedLayout else { return }
             var fields: [String: Any] = ["roomName": title, "greetingMessage": welcome, "roomAvatar": cover,
                                          "roomLanguage": selectedLanguage, "roomTempId": selectedLayout]
+            if let selectedType { fields["roomType"] = selectedType }
             if let selectedBackground { fields["bgImgId"] = selectedBackground }
             sentCreationRequest = true
             let result = try await store.request("voice.creation.submit", fields) as? [String: Any] ?? [:]
