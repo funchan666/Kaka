@@ -220,7 +220,6 @@ struct KakaVoiceRoomModeration: View {
 
     var body: some View {
         KakaRoomSheet(title: selected?.name ?? "Manage members", locked: busy) {
-            if selected == nil { KakaVoiceControlArtwork(asset: "stage-people.png") }
             if busy { KakaRhythmProgress(title: "Updating room members") }
             if !feedback.isEmpty {
                 KakaVoiceControlNotice(message: feedback)
@@ -260,7 +259,7 @@ struct KakaVoiceRoomModeration: View {
                         KakaVoiceControlIdentity(name: member.name, portrait: member.portrait,
                                                  subtitle: member.seat > 0 ? "Mic seat \(member.seat)" : nil)
                         Spacer(minLength: 4)
-                        KakaNativeImage(asset: "action-forward.png")
+                        KakaNativeImage(asset: "line-next.png")
                             .frame(width: 18, height: 18)
                             .accessibilityHidden(true)
                     }
@@ -314,9 +313,9 @@ struct KakaVoiceRoomModeration: View {
 
     private func actionArtwork(_ action: KakaVoiceManagementContext.ModerationAction) -> String {
         switch action {
-        case .administrator: return "action-ranks.png"
-        case .kick, .block: return "action-stop.png"
-        case .unblock: return "action-check.png"
+        case .administrator: return "line-ranks.png"
+        case .kick, .block: return "line-stop.png"
+        case .unblock: return "line-check.png"
         }
     }
 
@@ -395,7 +394,6 @@ struct KakaVoiceRoomSeatControls: View {
 
     var body: some View {
         KakaRoomSheet(title: "Manage mic seats", locked: busy) {
-            if pending == nil { KakaVoiceControlArtwork(asset: "action-seat.png") }
             if busy { KakaRhythmProgress(title: "Updating mic seats") }
             if !feedback.isEmpty {
                 KakaVoiceControlNotice(message: feedback)
@@ -405,7 +403,7 @@ struct KakaVoiceRoomSeatControls: View {
                     Text("\(action.title) \(seat.index)?").font(.headline)
                     seatIdentity(seat)
                     KakaRoomActionGroup {
-                        KakaRoomButton(title: action.title, asset: "action-seat.png") { Task { await commit(seat, action: action) } }
+                        KakaRoomButton(title: action.title, asset: "line-seat.png") { Task { await commit(seat, action: action) } }
                         KakaRoomButton(title: "Cancel") { pending = nil }
                     }
                     .disabled(busy)
@@ -421,7 +419,7 @@ struct KakaVoiceRoomSeatControls: View {
                     HStack(spacing: 10) {
                         seatIdentity(seat)
                         Spacer(minLength: 0)
-                        KakaStageIconButton(title: "Manage seat \(seat.index)", artwork: "action-tune.png",
+                        KakaStageIconButton(title: "Manage seat \(seat.index)", artwork: "line-sliders.png",
                                             accent: KakaTheme.voiceAccent) {
                             Task { await select(seat) }
                         }
@@ -440,17 +438,13 @@ struct KakaVoiceRoomSeatControls: View {
     private func seatIdentity(_ seat: Seat) -> some View {
         HStack(spacing: 10) {
             if let portrait = seat.portrait {
-                KakaNativeImage(asset: "member-mark.jpg", remote: portrait)
-                    .scaledToFill()
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .accessibilityHidden(true)
+                KakaPortrait(url: portrait, size: 44)
             } else {
-                KakaNativeImage(asset: "action-seat.png")
+                KakaNativeImage(asset: "line-seat.png")
                     .scaledToFit()
                     .frame(width: 25, height: 25)
                     .frame(width: 44, height: 44)
-                    .modifier(KakaGlass(radius: 12, tint: KakaTheme.voiceAccent.opacity(0.15)))
+                    .foregroundStyle(KakaTheme.accent)
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {

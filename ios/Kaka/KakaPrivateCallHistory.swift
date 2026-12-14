@@ -19,25 +19,25 @@ struct KakaPrivateCallHistoryScreen: View {
 
     var body: some View {
         KakaRoomSheet(title: "Video calls", locked: false) {
-            KakaPrivateCallCover {
-                VStack(alignment: .leading, spacing: 7) {
-                    KakaNativeImage(asset: "room-watch.png")
+            if showsEmptyHistory {
+                VStack(spacing: 8) {
+                    KakaNativeImage(asset: "line-video.png")
                         .scaledToFit()
-                        .frame(width: 35, height: 35)
+                        .frame(width: 32, height: 32)
+                        .foregroundStyle(KakaTheme.muted)
                         .accessibilityHidden(true)
-                    Text(showsEmptyHistory ? "No video calls yet" : "Recent calls")
-                        .font(.title2.weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                    if showsEmptyHistory {
-                        Text("Completed and missed calls appear here.")
-                            .font(.subheadline)
-                            .foregroundStyle(KakaTheme.muted)
-                    } else if loadedSession == store.session?.token, let total, !records.isEmpty {
-                        Text("\(records.count) of \(total) calls")
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(KakaTheme.muted)
-                    }
+                    Text("No video calls yet").font(.headline)
+                    Text("Completed and missed calls appear here.")
+                        .font(.subheadline)
+                        .foregroundStyle(KakaTheme.muted)
+                        .multilineTextAlignment(.center)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
+            } else if loadedSession == store.session?.token, let total, !records.isEmpty {
+                Text("\(records.count) of \(total) calls")
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(KakaTheme.muted)
             }
             if loadedSession != store.session?.token || (loading && records.isEmpty) {
                 KakaRhythmProgress(title: "Loading calls")
@@ -50,8 +50,6 @@ struct KakaPrivateCallHistoryScreen: View {
                             if record.id != records.last?.id { Divider().overlay(KakaTheme.line) }
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 if loading {
                     KakaRhythmProgress(title: "Loading calls")
@@ -63,9 +61,9 @@ struct KakaPrivateCallHistoryScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(15)
                     .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    KakaCallAction(title: "Try again", artwork: "action-forward.png") { Task { await load() } }
+                    KakaCallAction(title: "Try again", artwork: "line-next.png") { Task { await load() } }
                 } else if canLoadMore {
-                    KakaCallAction(title: "Load earlier calls", artwork: "action-forward.png") {
+                    KakaCallAction(title: "Load earlier calls", artwork: "line-next.png") {
                         Task { await load() }
                     }
                 }
@@ -77,11 +75,7 @@ struct KakaPrivateCallHistoryScreen: View {
 
     private func recordRow(_ record: Record) -> some View {
         HStack(alignment: .top, spacing: 11) {
-            KakaNativeImage(asset: "member-mark.jpg", remote: record.portrait)
-                .scaledToFill()
-                .frame(width: 48, height: 48)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
+            KakaPortrait(url: record.portrait, size: 48)
             VStack(alignment: .leading, spacing: 5) {
                 Text(record.name)
                     .font(.headline)

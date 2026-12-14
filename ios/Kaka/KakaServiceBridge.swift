@@ -113,6 +113,13 @@ enum KakaServiceBridge {
                   input["roomID"] == nil || input["roomID"] is NSNull || ((input["roomID"] as? String)?.utf8.count ?? Int.max) <= 64 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
+            #if DEBUG && targetEnvironment(simulator)
+            // Never retry a failed gateway request with a personal provider key.
+            if configuration["versePath", default: ""].isEmpty {
+                let verse = KakaGroqVerse(topic: topic, style: style, bpm: bpm, length: length, scheme: scheme)
+                return try await KakaAccountStore.shared.personalVerse(verse, session: session)
+            }
+            #endif
             guard let path = configuration["versePath"], path.hasPrefix("/kaka/"),
                   path.dropFirst().split(separator: "/").allSatisfy({
                       !$0.isEmpty && $0.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil

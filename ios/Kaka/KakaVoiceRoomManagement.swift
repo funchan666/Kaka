@@ -206,7 +206,7 @@ struct KakaVoiceManagementOption: View {
     var body: some View {
         Group {
             if authorizedContext == context, context.state(in: store) != nil {
-                KakaRoomButton(title: "Room settings", asset: "action-tune.png", action: action)
+                KakaRoomButton(title: "Room settings", asset: "line-sliders.png", action: action)
             }
         }
         .task(id: context.visit) {
@@ -220,37 +220,13 @@ struct KakaVoiceManagementOption: View {
     }
 }
 
-struct KakaVoiceControlArtwork: View {
-    let asset: String
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            KakaNativeImage(asset: "room-control-cover.jpg")
-                .scaledToFill()
-                .frame(height: 104)
-                .frame(maxWidth: .infinity)
-                .clipped()
-            KakaNativeImage(asset: asset)
-                .scaledToFit()
-                .frame(width: 34, height: 34)
-                .frame(width: 54, height: 54)
-                .modifier(KakaGlass(radius: 17, tint: KakaTheme.voiceAccent.opacity(0.18)))
-                .padding(.leading, 16)
-        }
-        .modifier(KakaVoiceControlSurface(radius: 20))
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-}
-
 struct KakaVoiceControlSurface: ViewModifier {
-    var radius: CGFloat = 16
-
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return content.background(KakaTheme.surface, in: shape)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(KakaTheme.line).allowsHitTesting(false))
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                KakaTheme.line.frame(height: 0.5).allowsHitTesting(false)
+            }
     }
 }
 
@@ -275,11 +251,7 @@ struct KakaVoiceControlIdentity: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            KakaNativeImage(asset: "member-mark.jpg", remote: portrait)
-                .scaledToFill()
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .accessibilityHidden(true)
+            KakaPortrait(url: portrait, size: 44)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.subheadline.weight(.semibold))
                 if let subtitle { Text(subtitle).font(.caption).foregroundStyle(KakaTheme.muted) }
@@ -301,16 +273,16 @@ private struct KakaVoiceControlDestination: View {
                 KakaNativeImage(asset: asset)
                     .scaledToFit()
                     .frame(width: 25, height: 25)
-                    .frame(width: 42, height: 42)
-                    .modifier(KakaGlass(radius: 12, tint: KakaTheme.voiceAccent.opacity(0.13)))
+                    .foregroundStyle(KakaTheme.accent)
                     .accessibilityHidden(true)
                 Text(title).font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
-                KakaNativeImage(asset: "action-forward.png")
+                KakaNativeImage(asset: "line-next.png")
                     .frame(width: 17, height: 17)
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 8)
+            .frame(minHeight: 44)
             .padding(.horizontal, 12)
             .contentShape(Rectangle())
         }
@@ -343,7 +315,6 @@ struct KakaVoiceRoomManagementSheet: View {
 
     var body: some View {
         KakaRoomSheet(title: "Room settings", locked: writing) {
-            KakaVoiceControlArtwork(asset: "action-tune.png")
             if !feedback.isEmpty {
                 KakaVoiceControlNotice(message: feedback)
             }
@@ -359,7 +330,7 @@ struct KakaVoiceRoomManagementSheet: View {
                     backgroundControls
                 }
             } else {
-                KakaRoomButton(title: "Try again", asset: "action-forward.png") { Task { await load() } }
+                KakaRoomButton(title: "Try again", asset: "line-next.png") { Task { await load() } }
             }
         }
         .interactiveDismissDisabled(writing)
@@ -375,11 +346,11 @@ struct KakaVoiceRoomManagementSheet: View {
 
     private var managementDestinations: some View {
         VStack(spacing: 0) {
-            KakaVoiceControlDestination(title: "Manage mic seats", asset: "action-seat.png") { managementPanel = .seats }
+            KakaVoiceControlDestination(title: "Manage mic seats", asset: "line-seat.png") { managementPanel = .seats }
             Divider().background(KakaTheme.line).padding(.horizontal, 12)
-            KakaVoiceControlDestination(title: "Manage members", asset: "stage-people.png") { managementPanel = .members }
+            KakaVoiceControlDestination(title: "Manage members", asset: "line-people.png") { managementPanel = .members }
             Divider().background(KakaTheme.line).padding(.horizontal, 12)
-            KakaVoiceControlDestination(title: "Mic seat layout", asset: "stage-tools.png") { managementPanel = .layouts }
+            KakaVoiceControlDestination(title: "Mic seat layout", asset: "line-more.png") { managementPanel = .layouts }
         }
         .modifier(KakaVoiceControlSurface())
         .disabled(writing)
@@ -394,7 +365,7 @@ struct KakaVoiceRoomManagementSheet: View {
                 .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityLabel("Room announcement")
                 .disabled(writing)
-            KakaRoomButton(title: "Save announcement", asset: "action-check.png") {
+            KakaRoomButton(title: "Save announcement", asset: "line-check.png") {
                 Task { await apply(.announcement(announcement), success: "Announcement saved.") }
             }
             .disabled(writing || announcement == savedAnnouncement)
@@ -453,11 +424,7 @@ struct KakaVoiceRoomManagementSheet: View {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(spacing: 8) {
                             if let portrait = request.portrait {
-                                KakaNativeImage(asset: "member-mark.jpg", remote: portrait)
-                                    .scaledToFill()
-                                    .frame(width: 36, height: 36)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .accessibilityHidden(true)
+                                KakaPortrait(url: portrait, size: 36)
                             }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(request.name).font(.subheadline.weight(.semibold))
@@ -482,12 +449,12 @@ struct KakaVoiceRoomManagementSheet: View {
 
     @ViewBuilder
     private func seatQueueActions(_ request: KakaVoiceManagementContext.SeatRequest) -> some View {
-        KakaRoomButton(title: "Approve", asset: "action-check.png") {
+        KakaRoomButton(title: "Approve", asset: "line-check.png") {
             Task { await apply(.seatRequest(request, approve: true), success: "Seat request approved.") }
         }
         .disabled(writing || request.seat < 0)
         .accessibilityLabel("Approve seat request from \(request.name)")
-        KakaRoomButton(title: "Decline", asset: "action-close.png") {
+        KakaRoomButton(title: "Decline", asset: "line-close.png") {
             Task { await apply(.seatRequest(request, approve: false), success: "Seat request declined.") }
         }
         .disabled(writing)
@@ -508,7 +475,7 @@ struct KakaVoiceRoomManagementSheet: View {
                             Task { await apply(.background(background), success: "Background updated.") }
                         } label: {
                             HStack(spacing: 10) {
-                                KakaNativeImage(asset: "voice-deck.jpg", remote: background.image)
+                                KakaNativeImage(asset: "line-voice.png", remote: background.image)
                                     .scaledToFill()
                                     .frame(width: 72, height: 45)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -669,7 +636,6 @@ struct KakaVoiceRoomInviteSheet: View {
 
     var body: some View {
         KakaRoomSheet(title: "Invite people", locked: sending) {
-            if pending == nil { KakaVoiceControlArtwork(asset: "stage-people.png") }
             if !feedback.isEmpty {
                 KakaVoiceControlNotice(message: feedback)
             }
@@ -678,7 +644,7 @@ struct KakaVoiceRoomInviteSheet: View {
                     KakaVoiceControlIdentity(name: pending.name, portrait: pending.portrait, subtitle: "Send a voice room invitation?")
                     if sending { KakaRhythmProgress(title: "Sending invitation") }
                     KakaRoomActionGroup {
-                        KakaRoomButton(title: "Send invitation", asset: "stage-message.png") { Task { await send(pending) } }
+                        KakaRoomButton(title: "Send invitation", asset: "line-chat.png") { Task { await send(pending) } }
                         KakaRoomButton(title: "Cancel") { self.pending = nil }
                     }
                     .disabled(sending)
@@ -697,7 +663,7 @@ struct KakaVoiceRoomInviteSheet: View {
                         KakaVoiceControlIdentity(name: candidate.name, portrait: candidate.portrait, subtitle: invited ? "Invited" : nil)
                         Spacer(minLength: 0)
                         KakaStageIconButton(title: invited ? "\(candidate.name) invited" : "Invite \(candidate.name)",
-                                            artwork: invited ? "action-check.png" : "stage-message.png", accent: KakaTheme.voiceAccent) {
+                                            artwork: invited ? "line-check.png" : "line-chat.png", accent: KakaTheme.voiceAccent) {
                             feedback = ""
                             pending = candidate
                         }
@@ -811,7 +777,6 @@ private struct KakaVoiceRoomLayoutSheet: View {
 
     var body: some View {
         KakaRoomSheet(title: "Mic seat layout", locked: changing) {
-            if pending == nil { KakaVoiceControlArtwork(asset: "stage-tools.png") }
             if !feedback.isEmpty {
                 KakaVoiceControlNotice(message: feedback)
             }
@@ -820,7 +785,7 @@ private struct KakaVoiceRoomLayoutSheet: View {
                 KakaVoiceControlNotice(message: "Changing the layout can move or close occupied mic seats.")
                 if changing { KakaRhythmProgress(title: "Switching mic layout") }
                 KakaRoomActionGroup {
-                    KakaRoomButton(title: "Switch layout", asset: "action-check.png") { Task { await apply(pending) } }
+                    KakaRoomButton(title: "Switch layout", asset: "line-check.png") { Task { await apply(pending) } }
                     KakaRoomButton(title: "Cancel") { self.pending = nil }
                 }
                 .disabled(changing)
@@ -848,7 +813,7 @@ private struct KakaVoiceRoomLayoutSheet: View {
         let isLocked = template.minimumLevel > options.level
         return HStack(spacing: 10) {
             HStack(spacing: 9) {
-                KakaNativeImage(asset: "room-control-cover.jpg", remote: template.image)
+                KakaNativeImage(asset: "line-voice.png", remote: template.image)
                     .scaledToFill().frame(width: 62, height: 48)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .accessibilityHidden(true)
@@ -866,7 +831,7 @@ private struct KakaVoiceRoomLayoutSheet: View {
             }
             Spacer(minLength: 0)
             KakaStageIconButton(title: isCurrent ? "\(template.name), current layout" : "Select \(template.name)",
-                                artwork: isCurrent ? "action-check.png" : "action-forward.png", accent: KakaTheme.voiceAccent) {
+                                artwork: isCurrent ? "line-check.png" : "line-next.png", accent: KakaTheme.voiceAccent) {
                 feedback = ""
                 pending = template
             }

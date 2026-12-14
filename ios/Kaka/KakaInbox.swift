@@ -16,7 +16,7 @@ struct KakaInbox: View {
 
     var body: some View {
         KakaRoomSheet(title: "Messages", locked: false) {
-            inboxCover
+            inboxSummary
             if !feedback.isEmpty {
                 Text(feedback)
                     .font(.subheadline)
@@ -27,7 +27,7 @@ struct KakaInbox: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
             if !rows.isEmpty {
-                LazyVStack(alignment: .leading, spacing: 8) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { row in conversation(row) }
                 }
             }
@@ -52,55 +52,35 @@ struct KakaInbox: View {
         }
     }
 
-    private var inboxCover: some View {
+    @ViewBuilder
+    private var inboxSummary: some View {
         let unread = rows.filter { $0.unread > 0 }.count
-        let title = ready && !loading && rows.isEmpty && nextOffset == nil && feedback.isEmpty
-            ? "No messages yet" : "Recent conversations"
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            if unread > 0 {
-                Text(unread == 1 ? "1 unread conversation" : "\(unread.formatted()) unread conversations")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(KakaTheme.accent)
+        if ready && !loading && rows.isEmpty && nextOffset == nil && feedback.isEmpty {
+            VStack(spacing: 10) {
+                KakaNativeImage(asset: "line-chat.png")
+                    .scaledToFit()
+                    .frame(width: 32, height: 32)
+                    .foregroundStyle(KakaTheme.muted)
+                    .accessibilityHidden(true)
+                Text("No messages yet").font(.headline)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
+        } else if unread > 0 {
+            Text(unread == 1 ? "1 unread conversation" : "\(unread.formatted()) unread conversations")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(KakaTheme.accent)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
-        .background {
-            GeometryReader { artwork in
-                KakaNativeImage(asset: "room-chat-cover.jpg")
-                    .scaledToFill()
-                    .frame(width: artwork.size.width, height: artwork.size.height, alignment: .trailing)
-                    .clipped()
-                    .overlay {
-                        LinearGradient(colors: [KakaTheme.base, KakaTheme.base.opacity(0.64), KakaTheme.base.opacity(0.18)],
-                                       startPoint: .leading, endPoint: .trailing)
-                    }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(KakaTheme.line).allowsHitTesting(false) }
     }
 
     private func conversation(_ row: KakaRoomChat.InboxRow) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        return Button {
+        Button {
             guard openingTask == nil else { return }
             openingTask = Task { await open(row) }
         } label: {
             HStack(alignment: .center, spacing: 12) {
                 if !textSize.isAccessibilitySize {
-                    KakaNativeImage(asset: "member-mark.jpg", remote: row.portrait)
-                        .scaledToFill()
-                        .frame(width: 46, height: 46)
-                        .clipShape(RoundedRectangle(cornerRadius: 11))
-                        .accessibilityHidden(true)
+                    KakaPortrait(url: row.portrait, size: 46)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.name)
@@ -143,10 +123,13 @@ struct KakaInbox: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 51, alignment: .leading)
-            .padding(9)
-            .background(KakaTheme.surface, in: shape)
-            .overlay { shape.strokeBorder(KakaTheme.line).allowsHitTesting(false) }
-            .contentShape(shape)
+            .padding(.vertical, 11)
+            .overlay(alignment: .bottom) {
+                KakaTheme.line.frame(height: 0.5)
+                    .padding(.leading, textSize.isAccessibilitySize ? 0 : 58)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(opening != nil)

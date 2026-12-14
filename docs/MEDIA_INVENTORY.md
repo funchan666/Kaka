@@ -1,10 +1,12 @@
 # 原生应用素材
 
-iOS 主屏幕图标使用用户提供的原图。账号入口照片中的人物为虚构场景。项目的生成提示与素材来源记录保存在 [image-prompts.json](../assets/brand/image-prompts.json) 和 [original-asset-plan.json](../assets/brand/original-asset-plan.json)。
+iOS 主屏幕图标使用用户提供的原图。SwiftUI 继续使用资源目录中的 KakaBrand 与 StartupRhythm 启动图像，日常操作使用 [controls](../ios/Kaka/images/controls) 中的 32 枚 `line-*.png`。每枚为 280 × 280 像素透明图，依前景色着色。远程头像、封面和礼物保留原色，缺图时改用对应的小图标。
 
-## 随包图片
+两张原创图集与[生成提示词和切片顺序](../assets/navigation/line-icons.json)保存在 [assets/navigation](../assets/navigation)。Xcode 通过 App Artwork 文件夹引用收录切片。
 
-SwiftUI 从 [images](../ios/Kaka/images) 读取下列图片。Xcode 将目录以 `images` 的名称复制进应用。
+## 历史资源
+
+下表记录旧版用途。日常页面已停用旧版插图与立体按钮，原文件仍在工作区。App Artwork 只收录 controls 子目录，资产目录中的旧资源单独保留。旧版生成记录见 [image-prompts.json](../assets/brand/image-prompts.json) 和 [original-asset-plan.json](../assets/brand/original-asset-plan.json)。
 
 | 图片 | 尺寸 | 用途 |
 | --- | --- | --- |

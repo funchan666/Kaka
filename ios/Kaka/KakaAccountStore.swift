@@ -105,6 +105,33 @@ actor KakaAccountStore {
     private var exchange: Pending<PartyAccess>?
     private var partyAccess: (session: UUID, credential: PartyAccess)?
 
+    #if DEBUG && targetEnvironment(simulator)
+    // The local launcher supplies this once, outside the project and the app bundle.
+    private var pendingVerseKey: Data? = {
+        guard let raw = getenv("KAKA_VERSE_IMPORT") else { return nil }
+        defer { unsetenv("KAKA_VERSE_IMPORT") }
+        let key = String(cString: raw)
+        guard key.range(of: #"^gsk_[A-Za-z0-9_-]{30,200}$"#, options: .regularExpression) != nil else { return nil }
+        return Data(key.utf8)
+    }()
+
+    func personalVerse(_ verse: KakaGroqVerse, session: UUID) async throws -> Data {
+        let account = "groq.verse." + (try localID(session)).uuidString
+        if let imported = pendingVerseKey {
+            try writeKeychain(imported, account: account)
+            pendingVerseKey = nil
+        }
+        guard let data = try readKeychain(account),
+              let key = String(data: data, encoding: .utf8) else {
+            throw KakaGroqVerse.Issue.missingKey
+        }
+        let response = try await transport().generateVerse(verse, key: key)
+        _ = try active(session)
+        try Task.checkCancellation()
+        return response
+    }
+    #endif
+
     func perform(_ request: Request) async throws -> Response {
         do {
             switch request {
@@ -480,6 +507,9 @@ actor KakaAccountStore {
     private func expire(_ token: UUID) throws {
         guard try loadWorkspace()?.token == token else { return }
         try writeKeychain(nil, account: "session")
+        #if DEBUG && targetEnvironment(simulator)
+        pendingVerseKey = nil
+        #endif
         verifiedSession = nil
         if pushRegistration?.session == token { pushRegistration = nil }
         runtime = nil

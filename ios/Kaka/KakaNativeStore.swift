@@ -437,49 +437,49 @@ final class KakaNativeStore: ObservableObject {
 }
 
 enum KakaTheme {
-    static let base = Color(red: 0.063, green: 0.043, blue: 0.102)
-    static let surface = Color(red: 0.118, green: 0.086, blue: 0.169)
-    static let ink = Color(red: 0.986, green: 0.983, blue: 1)
-    static let muted = Color(red: 0.793, green: 0.751, blue: 0.853)
-    static let accent = Color(red: 0.847, green: 0.753, blue: 1)
-    static let liveAccent = Color(red: 0.99, green: 0.68, blue: 0.53)
-    static let voiceAccent = Color(red: 0.48, green: 0.89, blue: 0.92)
-    static let actionFill = Color(red: 0.443, green: 0.231, blue: 0.796)
-    static let line = accent.opacity(0.16)
+    static let base = Color(red: 0.055, green: 0.059, blue: 0.071)
+    static let surface = Color(red: 0.106, green: 0.110, blue: 0.129)
+    static let control = Color(red: 0.155, green: 0.16, blue: 0.184)
+    static let ink = Color(red: 0.97, green: 0.97, blue: 0.98)
+    static let muted = Color(red: 0.68, green: 0.69, blue: 0.74)
+    static let accent = Color(red: 0.73, green: 0.70, blue: 1)
+    static let liveAccent = Color(red: 1, green: 0.51, blue: 0.57)
+    static let voiceAccent = accent
+    static let line = Color.white.opacity(0.12)
 }
 
-struct KakaGlass: ViewModifier {
-    var interactive = false
-    var radius: CGFloat = 20
-    var tint: Color? = nil
-    var clear = false
+struct KakaControlSurface: ViewModifier {
+    var fill = KakaTheme.control
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    @ViewBuilder
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if reduceTransparency {
-            content.background(KakaTheme.surface, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 1).allowsHitTesting(false))
-        } else if #available(iOS 26.0, *) {
-            let material: Glass = clear ? .clear : .regular
-            content.glassEffect(material.tint(tint).interactive(interactive), in: shape)
-        } else {
-            content.background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.24), lineWidth: 1).allowsHitTesting(false))
-        }
+        content.background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
 struct KakaNativeImage: View {
     let asset: String
-    var remote: URL? = nil
+    private let remote: URL?
+    private let isMedia: Bool
+
+    init(asset: String) {
+        self.asset = asset
+        remote = nil
+        isMedia = false
+    }
+
+    init(asset: String, remote: URL?) {
+        self.asset = asset
+        self.remote = remote
+        isMedia = true
+    }
+
+    static func canDisplay(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host != nil && url.user == nil && url.password == nil
+    }
 
     @ViewBuilder
     var body: some View {
-        if let remote, remote.scheme?.lowercased() == "https", remote.host != nil,
-           remote.user == nil, remote.password == nil {
+        if let remote, Self.canDisplay(remote) {
             AsyncImage(url: remote) { phase in
                 if let image = phase.image { image.resizable() }
                 else { local }
@@ -491,10 +491,18 @@ struct KakaNativeImage: View {
 
     @ViewBuilder
     private var local: some View {
-        if let image = Self.bundled(asset) {
-            Image(uiImage: image).resizable()
-        } else if let image = UIImage(named: asset) {
-            Image(uiImage: image).resizable()
+        if let image = Self.bundled(asset) ?? UIImage(named: asset) {
+            let glyph = Image(uiImage: image).renderingMode(.template).resizable()
+            if isMedia {
+                KakaTheme.surface.overlay {
+                    glyph.scaledToFit()
+                        .frame(maxWidth: 32, maxHeight: 32)
+                        .padding(3)
+                        .foregroundStyle(KakaTheme.muted)
+                }
+            } else {
+                glyph.flipsForRightToLeftLayoutDirection(asset == "line-next.png")
+            }
         } else {
             KakaTheme.surface
         }
@@ -504,10 +512,23 @@ struct KakaNativeImage: View {
 
     private static func bundled(_ name: String) -> UIImage? {
         if let cached = cache.object(forKey: name as NSString) { return cached }
-        guard let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "images"),
+        guard let url = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "controls"),
               let image = UIImage(contentsOfFile: url.path) else { return nil }
         cache.setObject(image, forKey: name as NSString)
         return image
+    }
+}
+
+struct KakaPortrait: View {
+    let url: URL?
+    let size: CGFloat
+
+    var body: some View {
+        KakaNativeImage(asset: "line-profile.png", remote: url)
+            .scaledToFill()
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
     }
 }
 
@@ -545,7 +566,7 @@ struct KakaNativePolicyView: View {
                         .buttonStyle(.plain)
                         .padding(.horizontal, 18)
                         .frame(minHeight: 44)
-                        .modifier(KakaGlass(interactive: true, radius: 22))
+                        .contentShape(Rectangle())
                 }
                 Text(policy.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                 if let url = policy.published {

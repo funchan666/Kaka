@@ -211,6 +211,13 @@ struct KakaRemoteClient: Sendable {
         network = URLSession(configuration: ephemeral, delegate: DirectConnection(), delegateQueue: nil)
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    func generateVerse(_ verse: KakaGroqVerse, key: String) async throws -> Data {
+        // Reuse the redirect-blocking ephemeral session, never Kaka's identity headers.
+        try await verse.generate(using: network, key: key)
+    }
+    #endif
+
     func gateway(_ path: String, body: Data, bearer: String? = nil, renewalHint: String? = nil,
                  pushToken: String? = nil) async throws -> Data {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"

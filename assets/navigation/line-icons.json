@@ -1,0 +1,130 @@
+{
+  "generator": "host-native imagegen",
+  "output_directory": "ios/Kaka/images/controls",
+  "tile_size": 280,
+  "order": "row-major",
+  "sources": [
+    {
+      "atlas": "line-icons-1-original.png",
+      "outputs": [
+        "line-live.png",
+        "line-voice.png",
+        "line-write.png",
+        "line-profile.png",
+        "line-search.png",
+        "line-ranks.png",
+        "line-create.png",
+        "line-sliders.png",
+        "line-gift.png",
+        "line-chat.png",
+        "line-people.png",
+        "line-follow.png",
+        "line-wallet.png",
+        "line-help.png",
+        "line-bookmark.png",
+        "line-mic.png"
+      ],
+      "prompt": {
+        "type": "logo-brand",
+        "goal": "One square transparent PNG sprite atlas for Kaka live audio social app. Exactly 16 original UI glyphs on a completely transparent field.",
+        "style": {
+          "rendering": "Ultra flat bold monoline pictograms. Consistent thick uniform rounded strokes with generous open negative space, simple modern friendly geometry for display at 22pt. Crisp ink only.",
+          "color_palette": "one solid color, pure black ink, everything else alpha zero. All counters/holes are transparent."
+        },
+        "layout": {
+          "grid": "4 columns by 4 rows, evenly spaced on a strict invisible grid, each symbol centered in its equal square tile at x/y centers 12.5%,37.5%,62.5%,87.5%. Each glyph fills 60% of its tile, ample breathing room.",
+          "background": "transparent",
+          "label_below": false
+        },
+        "rows_left_to_right": [
+          [
+            "rounded TV with central play triangle",
+            "chat bubble with three vertical sound waves inside",
+            "slanted writing pencil on a sheet",
+            "person portrait outline"
+          ],
+          [
+            "magnifying glass",
+            "trophy cup with handles",
+            "plus in a circle",
+            "sliders for settings"
+          ],
+          [
+            "wrapped gift box with bow",
+            "chat bubble with two dots",
+            "two people group",
+            "heart with small plus"
+          ],
+          [
+            "wallet",
+            "question mark in a circle",
+            "bookmark ribbon",
+            "microphone with stand"
+          ]
+        ],
+        "avoid": "no text, no captions, no framing, no background tiles, no grid lines, no shadows or lighting, no gradients or 3D, no stock designs."
+      }
+    },
+    {
+      "atlas": "line-icons-2-original.png",
+      "outputs": [
+        "line-photo.png",
+        "line-minimize.png",
+        "line-video.png",
+        "line-share.png",
+        "line-trash.png",
+        "line-pencil.png",
+        "line-close.png",
+        "line-check.png",
+        "line-info.png",
+        "line-play.png",
+        "line-stop.png",
+        "line-next.png",
+        "line-more.png",
+        "line-signal.png",
+        "line-seat.png",
+        "line-send.png"
+      ],
+      "prompt": {
+        "type": "logo-brand",
+        "goal": "One square transparent PNG sprite atlas for Kaka live audio social app. Exactly 16 original UI glyphs on a completely transparent field.",
+        "style": {
+          "rendering": "Ultra flat bold monoline pictograms. Consistent thick uniform rounded strokes with generous open negative space, simple modern friendly geometry for display at 22pt. Crisp ink only.",
+          "color_palette": "one solid color, pure black ink, everything else alpha zero. All counters/holes are transparent."
+        },
+        "layout": {
+          "grid": "4 columns by 4 rows, evenly spaced on a strict invisible grid, each symbol centered in its equal square tile at x/y centers 12.5%,37.5%,62.5%,87.5%. Each glyph fills 60% of its tile, ample breathing room.",
+          "background": "transparent",
+          "label_below": false
+        },
+        "rows_left_to_right": [
+          [
+            "small photograph with mountain and sun",
+            "picture-in-picture window with inset miniature screen",
+            "video camera",
+            "share arrow curving to right"
+          ],
+          [
+            "trash bin",
+            "slanted pencil",
+            "simple X close mark with no circle",
+            "unframed checkmark"
+          ],
+          [
+            "information i in circle",
+            "solid filled right pointing play triangle",
+            "solid filled stop square",
+            "unframed right-pointing chevron"
+          ],
+          [
+            "horizontal three filled dots",
+            "three vertical audio bars of differing heights",
+            "armchair seat",
+            "folded paper plane for send"
+          ]
+        ],
+        "avoid": "No text labels, captions, framing, background tiles, grid lines, shadows or lighting, gradients or 3D, stock designs."
+      }
+    }
+  ]
+}

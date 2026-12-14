@@ -20,6 +20,7 @@ struct KakaNativeApp: View {
             }
         }
         .environmentObject(store)
+        .tint(KakaTheme.accent)
         .preferredColorScheme(.dark)
         .task {
             if store.restoring { await store.restore() }
@@ -114,9 +115,7 @@ private struct KakaWorkspaceView: View {
     }
 
     private let tabs: [KakaNativeTab] = [.live, .voice, .write, .profile]
-    private let dockItemHeight: CGFloat = 48
-    private let dockInnerPadding: CGFloat = 5
-    private let dockOuterPadding: CGFloat = 4
+    private let dockItemHeight: CGFloat = 54
 
     private var routedLiveRoom: KakaNativeRoom? {
         guard case .room(let room)? = store.route, room.kind == .live else { return nil }
@@ -141,7 +140,6 @@ private struct KakaWorkspaceView: View {
                         }
                     }
                 }
-                .background { workspaceBackdrop }
                 .safeAreaInset(edge: .bottom, spacing: 0) { dock }
                 .allowsHitTesting(store.route == nil)
                 .accessibilityHidden(store.route != nil)
@@ -182,7 +180,7 @@ private struct KakaWorkspaceView: View {
                     .foregroundColor(KakaTheme.ink)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .modifier(KakaGlass(radius: 18))
+                    .modifier(KakaControlSurface())
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .allowsHitTesting(false)
@@ -201,7 +199,7 @@ private struct KakaWorkspaceView: View {
                 .foregroundStyle(KakaTheme.ink)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .modifier(KakaGlass(radius: 18))
+                .modifier(KakaControlSurface())
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .allowsHitTesting(false)
@@ -360,7 +358,7 @@ private struct KakaWorkspaceView: View {
     private func livePlayer(_ room: KakaNativeRoom, viewport: CGSize) -> some View {
         let minimized = routedLiveRoom == nil
         let horizontalInset: CGFloat = 12
-        let dockSpace = dockItemHeight + 2 * (dockInnerPadding + dockOuterPadding)
+        let dockSpace = dockItemHeight
         let roomAboveDock = viewport.height - dockSpace >= 112
         let bottomInset = (store.route == nil && roomAboveDock ? dockSpace : 0) + 8
         let miniWidth = min(210, max(164, viewport.width * 0.38), max(0, viewport.width - 2 * horizontalInset))
@@ -391,27 +389,6 @@ private struct KakaWorkspaceView: View {
         if routedLiveRoom?.id == room.id { store.back() }
     }
 
-    private var workspaceBackdrop: some View {
-        GeometryReader { geometry in
-            let height = min(184, geometry.size.height * 0.42)
-            Image("WorkspaceStudioLight")
-                .resizable()
-                .scaledToFill()
-                .frame(width: geometry.size.width, height: height, alignment: .top)
-                .clipped()
-                .overlay {
-                    LinearGradient(stops: [
-                        .init(color: KakaTheme.base.opacity(0.52), location: 0),
-                        .init(color: KakaTheme.base.opacity(0.67), location: 0.38),
-                        .init(color: KakaTheme.base, location: 0.94),
-                    ], startPoint: .top, endPoint: .bottom)
-                }
-        }
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
     @ViewBuilder
     private func tabContent(_ tab: KakaNativeTab) -> some View {
         switch tab {
@@ -434,9 +411,7 @@ private struct KakaWorkspaceView: View {
 
     private var backBar: some View {
         HStack {
-            Button("Back") { store.back() }
-                .buttonStyle(KakaEntryButtonStyle())
-                .accessibilityLabel("Go back")
+            KakaBackButton { store.back() }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
@@ -451,17 +426,15 @@ private struct KakaWorkspaceView: View {
                 Button {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { store.select(tab) }
                 } label: {
-                    Image(image)
-                        .resizable()
-                        .renderingMode(.original)
+                    KakaNativeImage(asset: image)
                         .scaledToFit()
                         .frame(width: 28, height: 28)
+                        .foregroundStyle(selected ? KakaTheme.accent : KakaTheme.muted)
                         .frame(minWidth: 44, maxWidth: .infinity, minHeight: dockItemHeight)
-                        .background {
+                        .overlay(alignment: .top) {
                             if selected {
-                                Capsule()
-                                    .fill(KakaTheme.accent.opacity(0.22))
-                                    .overlay(Capsule().strokeBorder(KakaTheme.ink.opacity(0.15), lineWidth: 1))
+                                KakaTheme.accent
+                                    .frame(width: 28, height: 2)
                                     .matchedGeometryEffect(id: "selected-tab", in: dockSelection)
                                     .allowsHitTesting(false)
                                     .accessibilityHidden(true)
@@ -474,20 +447,36 @@ private struct KakaWorkspaceView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(dockInnerPadding)
-        .frame(maxWidth: 312)
-        .modifier(KakaGlass(radius: 31))
-        .padding(.horizontal, 12)
-        .padding(.vertical, dockOuterPadding)
+        .frame(maxWidth: 540)
+        .frame(maxWidth: .infinity)
+        .background(KakaTheme.base.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { KakaTheme.line.frame(height: 0.5).allowsHitTesting(false) }
     }
 
     private func dockLabel(for tab: KakaNativeTab) -> (String, String) {
         switch tab {
-        case .live: return ("Live", "Dock-stage")
-        case .voice: return ("Voice", "Dock-voice")
-        case .write: return ("Write", "Dock-notebook")
-        case .profile: return ("Profile", "Dock-crate")
+        case .live: return ("Live", "line-live.png")
+        case .voice: return ("Voice", "line-voice.png")
+        case .write: return ("Write", "line-write.png")
+        case .profile: return ("Profile", "line-profile.png")
         }
+    }
+}
+
+private struct KakaBackButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            KakaNativeImage(asset: "line-next.png")
+                .rotationEffect(.degrees(180))
+                .frame(width: 21, height: 21)
+                .foregroundStyle(KakaTheme.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Go back")
     }
 }
 
@@ -517,7 +506,7 @@ private struct KakaStartupView: View {
                             .scaledToFit()
                             .frame(width: side, height: side)
                             .accessibilityHidden(true)
-                        KakaRhythmProgress(title: "Loading Kaka")
+                        KakaRhythmProgress(title: "Loading Kaka", matchesLaunchScreen: true)
                             .scaleEffect(min(1, side / 64))
                             .offset(y: side / 2 + 26)
                     }
@@ -533,6 +522,7 @@ private struct KakaStartupView: View {
 struct KakaRhythmProgress: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let title: String
+    var matchesLaunchScreen = false
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 0.16, paused: reduceMotion)) { context in
@@ -540,7 +530,9 @@ struct KakaRhythmProgress: View {
             HStack(spacing: 0) {
                 ForEach(0..<4) { index in
                     Image("StartupRhythm")
+                        .renderingMode(matchesLaunchScreen ? .original : .template)
                         .resizable()
+                        .foregroundStyle(KakaTheme.accent)
                         .scaledToFit()
                         .frame(width: 64, height: 24)
                         .offset(x: CGFloat(24 - index * 16))
@@ -557,14 +549,6 @@ struct KakaRhythmProgress: View {
 
 private enum KakaEntryPage: Equatable {
     case welcome, login, register
-
-    var artwork: String {
-        switch self {
-        case .welcome: return "entry-cypher-portrait.jpg"
-        case .login: return "entry-reunion.jpg"
-        case .register: return "entry-writing-table.jpg"
-        }
-    }
 
     var title: String { self == .register ? "Create account" : "Log in" }
 }
@@ -585,21 +569,18 @@ private struct KakaEntryView: View {
 
     var body: some View {
         ZStack {
-            artwork
-                .ignoresSafeArea()
-
             GeometryReader { geometry in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if page == .welcome {
-                            welcome
-                                .frame(maxWidth: 460, alignment: .leading)
-                        } else {
-                            Button("Back") { go(.welcome) }
-                                .buttonStyle(KakaEntryButtonStyle())
-                                .accessibilityLabel("Back to welcome")
                             Spacer(minLength: 12)
+                            welcome.frame(maxWidth: 420, alignment: .leading)
+                            Spacer(minLength: 24)
+                        } else {
+                            KakaBackButton { go(.welcome) }
+                                .accessibilityLabel("Back to welcome")
                             form.frame(maxWidth: 436)
+                            Spacer(minLength: 12)
                         }
                     }
                     .padding(.horizontal, geometry.size.width < 300 ? 12 : 22)
@@ -622,48 +603,27 @@ private struct KakaEntryView: View {
                 .foregroundColor(KakaTheme.ink)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 14)
-                .modifier(KakaGlass(radius: 24))
+                .modifier(KakaControlSurface())
                 .padding(16)
             }
         }
         .sheet(item: $policy) { KakaNativePolicyView(policy: $0) }
     }
 
-    private var artwork: some View {
-        GeometryReader { geometry in
-            KakaNativeImage(asset: page.artwork)
-                .scaledToFill()
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
-                .overlay {
-                    LinearGradient(
-                        stops: [
-                            .init(color: KakaTheme.base.opacity(0.19), location: 0),
-                            .init(color: .clear, location: 0.28),
-                            .init(color: KakaTheme.base.opacity(0.8), location: 0.78),
-                            .init(color: KakaTheme.base, location: 1),
-                        ],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Pull up a chair.")
-                .font(.system(.largeTitle, design: .rounded).weight(.bold))
+            Text("Kaka")
+                .font(.system(.largeTitle, design: .rounded).weight(.heavy))
+                .foregroundStyle(KakaTheme.accent)
                 .accessibilityAddTraits(.isHeader)
-            Text("Explore rap rooms, follow hosts, and write your next verse.")
+            Text("Watch live, join a voice room or write your next verse.")
                 .font(.body)
                 .foregroundColor(KakaTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             authError
             Button("Create account") { go(.register) }
                 .buttonStyle(KakaEntryButtonStyle(expands: true))
-                .padding(.top, 4)
+                .padding(.top, 16)
             Button("Log in") { go(.login) }
                 .buttonStyle(KakaEntryLinkStyle())
                 .frame(maxWidth: .infinity)
@@ -674,7 +634,7 @@ private struct KakaEntryView: View {
     private var form: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(page.title)
-                .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                .font(.title.weight(.bold))
                 .accessibilityAddTraits(.isHeader)
             fields
 
@@ -684,11 +644,10 @@ private struct KakaEntryView: View {
                     .foregroundColor(KakaTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            consent
             authError
-
             Button(page.title, action: submit)
                 .buttonStyle(KakaEntryButtonStyle(expands: true))
-            consent
             Button(page == .register ? "Log in instead" : "Create an account instead") {
                 go(page == .register ? .login : .register)
             }
@@ -696,8 +655,6 @@ private struct KakaEntryView: View {
             .frame(maxWidth: .infinity)
         }
         .foregroundColor(KakaTheme.ink)
-        .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     @ViewBuilder
@@ -759,7 +716,7 @@ private struct KakaEntryView: View {
             }
         }
         .padding(.horizontal, 12)
-        .background(KakaTheme.base.opacity(0.34), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
@@ -772,10 +729,32 @@ private struct KakaEntryView: View {
 
     private var consent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button(accepted ? "Agreed to terms and privacy" : "Agree to terms and privacy") { accepted.toggle() }
-                .buttonStyle(KakaEntryButtonStyle())
-                .accessibilityLabel("Agree to the Terms of Use and Privacy Policy")
-                .accessibilityAddTraits(accepted ? .isSelected : [])
+            Button { accepted.toggle() } label: {
+                HStack(spacing: 10) {
+                    KakaNativeImage(asset: "line-check.png")
+                        .frame(width: 15, height: 15)
+                        .foregroundStyle(KakaTheme.base)
+                        .opacity(accepted ? 1 : 0)
+                        .frame(width: 21, height: 21)
+                        .background(accepted ? KakaTheme.accent : KakaTheme.control,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 5)
+                                .strokeBorder(accepted ? KakaTheme.accent : KakaTheme.muted)
+                        }
+                        .accessibilityHidden(true)
+                    Text("I agree to the terms and privacy policy")
+                        .font(.subheadline)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Agree to the Terms of Use and Privacy Policy")
+            .accessibilityValue(accepted ? "Checked" : "Unchecked")
+            .accessibilityAddTraits(accepted ? .isSelected : [])
             if dynamicType.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 0) { policyLinks }
             } else {
@@ -846,12 +825,12 @@ private struct KakaEntryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundColor(KakaTheme.ink)
+            .foregroundStyle(expands ? KakaTheme.base : KakaTheme.ink)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 15)
             .padding(.vertical, 8)
             .frame(maxWidth: expands ? .infinity : nil, minHeight: expands ? 50 : 44)
-            .modifier(KakaGlass(interactive: true, radius: 25))
+            .modifier(KakaControlSurface(fill: expands ? KakaTheme.accent : KakaTheme.control))
             .opacity(configuration.isPressed ? 0.82 : 1)
     }
 }

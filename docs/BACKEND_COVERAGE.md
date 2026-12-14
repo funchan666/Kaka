@@ -24,7 +24,7 @@ SAPI 单独处理票据交换、语音房和房内操作。RTC、RTM 与 NIM 分
 | 钱包、充值、补单 | `/r2/voyager/brief` 的 `starGems` 是余额。充值依次使用 `/r2/treasury/fuel-catalog`、`/r2/treasury/forge-ticket`、StoreKit、`/r2/treasury/confirm/lunar-acquire`、`/r2/treasury/ticket-phase`。 | Kaka 原生 StoreKit 读取实际价格、保存订单归属、核验回执和查询到账。余额只读真实账户值。商户需在 Kaka 的 App Store Connect 应用配置对应的产品，后端也须验证 Kaka bundle 的回执。 |
 | 礼物 | 直播礼物使用 `/comet/offering/fourth-array`、`/nebula/cheer/transmit`，语音礼物使用 `gift/getPartyRoomGift`、`gift/sendGift`。私聊和视频通话使用 `/comet/offering/third-array`、`/horizon/comms/tribute` 和 `/voyager/tribute`。礼物墙和心愿单来自 `/r2/voyager/identity-slate` 和 `/nebula/fan/requests`。 | 普通及 PK 直播、语音房、私聊和直播间拨出的视频通话可送礼。接听后仅在 `/voyager/dock` 核实为普通视频或直播私聊视频并匹配对端时可送礼。动画支持 GIF、APNG、普通 MP4/MOV、基础 VAP、VAPX 同源静态图片，以及 SVGA 2.x 和旧版 SVGA ZIP 的包内位图、遮罩与常用矢量及裁剪路径，包括椭圆弧。动态资料替换与旋转遮罩保留 VAP 底片。SVGA 音轨与外部素材未接入，真实礼物样本播放待验证。私聊及视频送礼仅在服务端确认扣款后播放。 |
 | VIP、签到、等级 | VIP 是账户字段 `cosmicPrivilege`、`starElite` 或有效 `stardustExpiry`，没有找到单独购买或激活接口。签到 `/beacon/arrival/brief` 和 `/beacon/arrival/execute`，等级 `/r2/voyager/rank-brief`。 | Wallet & rewards 包含签到和等级查询。服务端的资格与返回结果决定能否领取。参考的商城、背包、邀请入口是空分支，不构成业务契约。 |
-| AI 写词 | `Runtime/Remote/GroqAssistantService.swift` 从包内私有配置读 bearer key，直接调用 Groq，示例能力为简介、回复建议、翻译。服务端网关没有写词接口。 | 已接好 `verse.generate` 的英语请求、词谱校验和错误状态。仍需部署带认证及额度控制的同网关代理，返回 Kaka 词谱结构。 |
+| AI 写词 | 参考包中的 Groq 示例用于简介、回复建议和翻译，未提供写词网关协议。 | `verse.generate` 优先使用已配置的 `versePath`。没有该配置时，Debug 模拟器支持[本机密钥导入](../README.md#本机写词)，通过 Groq 生成结构化歌词。真机和 Release 仍需可用的认证网关。 |
 | 设置与客服 | FAQ `/r2/voyager/liaison/anomalies`，在线客服 `/r2/voyager/liaison/console` 后进入 NIM 会话。通知分类、缓存维护、语言选择在参考工程本地。 | Profile 和活动入口的 Help center 均可查看 FAQ、复制内容或打开服务端确认的页面，以及向服务端指定的客服账号发送文字。账号设置可打开系统通知权限和通话记录。协议链接应对应 Kaka 的实际运营主体和数据处理。 |
 
 ## 配置与依赖

@@ -91,11 +91,10 @@ struct KakaVoiceCreation: View {
 
     var body: some View {
         KakaRoomSheet(title: "Create a voice room", locked: creating || verifying) {
-            introduction
             if let ownedRoom {
                 Button { onOpen(ownedRoom) } label: {
                     HStack(spacing: 12) {
-                        KakaNativeImage(asset: "room-listen.png")
+                        KakaNativeImage(asset: "line-voice.png")
                             .scaledToFit()
                             .frame(width: 26, height: 26)
                             .accessibilityHidden(true)
@@ -104,7 +103,7 @@ struct KakaVoiceCreation: View {
                             Text(ownedRoom.title).font(.caption).foregroundStyle(KakaTheme.muted)
                         }
                         Spacer(minLength: 4)
-                        KakaNativeImage(asset: "action-forward.png")
+                        KakaNativeImage(asset: "line-next.png")
                             .scaledToFit()
                             .frame(width: 16, height: 16)
                             .accessibilityHidden(true)
@@ -165,29 +164,6 @@ struct KakaVoiceCreation: View {
 
     private var pinsAction: Bool { !textSize.isAccessibilitySize && verticalSize != .compact }
 
-    private var introduction: some View {
-        let shape = RoundedRectangle(cornerRadius: 22)
-        return Text("Choose what guests see when they join.")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(KakaTheme.ink)
-            .frame(maxWidth: .infinity, minHeight: 150, alignment: .bottomLeading)
-            .padding(16)
-            .background {
-                GeometryReader { geometry in
-                    KakaNativeImage(asset: "room-creation-cover.jpg")
-                        .scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                }
-                .overlay(alignment: .bottom) {
-                    LinearGradient(colors: [.clear, KakaTheme.base.opacity(0.9)], startPoint: .top, endPoint: .bottom)
-                }
-                .accessibilityHidden(true)
-            }
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(KakaTheme.accent.opacity(0.22)).allowsHitTesting(false))
-    }
-
     private func form(_ eligibility: Eligibility) -> some View {
         VStack(alignment: .leading, spacing: 20) {
             coverField
@@ -223,7 +199,7 @@ struct KakaVoiceCreation: View {
             }
         } label: {
             HStack(spacing: 9) {
-                KakaNativeImage(asset: checking ? "action-search.png" : "room-listen.png")
+                KakaNativeImage(asset: checking ? "line-search.png" : "line-voice.png")
                     .scaledToFit()
                     .frame(width: 22, height: 22)
                     .opacity(creating || verifying ? 0.6 : 1)
@@ -235,8 +211,8 @@ struct KakaVoiceCreation: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(enabled ? KakaTheme.actionFill : KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(KakaTheme.line).allowsHitTesting(false))
+            .foregroundStyle(enabled ? KakaTheme.base : KakaTheme.muted)
+            .modifier(KakaControlSurface(fill: enabled ? KakaTheme.accent : KakaTheme.control))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -249,8 +225,14 @@ struct KakaVoiceCreation: View {
                 Group {
                     if let coverData, let image = UIImage(data: coverData) {
                         Image(uiImage: image).resizable()
+                    } else if let profileCover {
+                        KakaNativeImage(asset: "line-profile.png", remote: profileCover)
                     } else {
-                        KakaNativeImage(asset: "voice-deck.jpg", remote: profileCover)
+                        KakaTheme.surface.overlay {
+                            KakaNativeImage(asset: "line-voice.png").scaledToFit()
+                                .frame(width: 28, height: 28)
+                                .foregroundStyle(KakaTheme.muted)
+                        }
                     }
                 }
                 .scaledToFill()
@@ -258,21 +240,19 @@ struct KakaVoiceCreation: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    KakaRoomButton(title: pickingCover ? "Opening photos…" : "Choose cover", asset: "action-edit.png") {
+                    KakaRoomButton(title: pickingCover ? "Opening photos…" : "Choose cover", asset: "line-photo.png") {
                         Task { await chooseCover() }
                     }
                     .disabled(pickingCover)
                     if coverData != nil {
-                        KakaRoomButton(title: "Remove cover", asset: "action-delete.png") {
+                        KakaRoomButton(title: "Remove cover", asset: "line-trash.png") {
                             coverData = nil
                             uploadedCover = nil
                         }
                     }
                 }
             }
-            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
         }
     }
 
@@ -299,6 +279,7 @@ struct KakaVoiceCreation: View {
             if layouts.isEmpty {
                 Text("No voice layouts are available.").font(.subheadline).foregroundStyle(KakaTheme.muted)
             } else {
+                let showsPreview = layouts.contains { $0.image != nil }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(layouts) { layout in
@@ -306,7 +287,8 @@ struct KakaVoiceCreation: View {
                             let detail: String? = available
                                 ? (layout.seats > 0 ? "\(layout.seats) seats" : nil)
                                 : "Unlocks at level \(layout.minimumLevel)"
-                            option(name: layout.name, detail: detail, image: layout.image, selected: selectedLayout == layout.id) {
+                            option(name: layout.name, detail: detail, image: layout.image,
+                                   showsPreview: showsPreview, selected: selectedLayout == layout.id) {
                                 selectedLayout = layout.id
                             }
                             .disabled(!available)
@@ -335,27 +317,34 @@ struct KakaVoiceCreation: View {
         }
     }
 
-    private func option(name: String, detail: String?, image: URL?, selected: Bool, choose: @escaping () -> Void) -> some View {
+    private func option(name: String, detail: String?, image: URL?, showsPreview: Bool = true,
+                        selected: Bool, choose: @escaping () -> Void) -> some View {
         let width: CGFloat = textSize.isAccessibilitySize ? 178 : 128
         let shape = RoundedRectangle(cornerRadius: 14)
         return Button(action: choose) {
             VStack(alignment: .leading, spacing: 7) {
-                KakaNativeImage(asset: "room-creation-cover.jpg", remote: image)
-                    .scaledToFill()
-                    .frame(width: width, height: 72)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(alignment: .topTrailing) {
-                        if selected {
-                            KakaNativeImage(asset: "action-check.png")
-                                .scaledToFit()
-                                .frame(width: 16, height: 16)
-                                .frame(width: 25, height: 25)
-                                .background(KakaTheme.base.opacity(0.85), in: Circle())
-                                .padding(5)
+                if showsPreview {
+                    Group {
+                        if let image {
+                            KakaNativeImage(asset: "line-voice.png", remote: image).scaledToFill()
+                        } else {
+                            KakaTheme.base
                         }
                     }
+                    .frame(width: width, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                     .accessibilityHidden(true)
-                Text(name).font(.subheadline.weight(.semibold))
+                }
+                HStack(spacing: 6) {
+                    Text(name).font(.subheadline.weight(.semibold))
+                    if selected {
+                        KakaNativeImage(asset: "line-check.png")
+                            .scaledToFit()
+                            .frame(width: 16, height: 16)
+                            .foregroundStyle(KakaTheme.accent)
+                            .accessibilityHidden(true)
+                    }
+                }
                 if let detail { Text(detail).font(.caption).foregroundStyle(KakaTheme.muted) }
             }
             .multilineTextAlignment(.leading)
@@ -363,7 +352,7 @@ struct KakaVoiceCreation: View {
             .frame(minHeight: 44)
             .padding(8)
             .background(KakaTheme.surface, in: shape)
-            .overlay(shape.strokeBorder(selected ? KakaTheme.voiceAccent : KakaTheme.line).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(selected ? KakaTheme.voiceAccent : .clear).allowsHitTesting(false))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

@@ -187,7 +187,7 @@ struct KakaVoiceRoomMusicSheet: View {
 
     var body: some View {
         KakaRoomSheet(title: "Room music", locked: busy) {
-            nowPlaying
+            if settings != nil { nowPlaying }
             if let settings, canManage { musicActions(settings) }
             if busy { KakaRhythmProgress(title: settings == nil ? "Loading room music" : "Updating room music") }
             if !feedback.isEmpty {
@@ -209,7 +209,6 @@ struct KakaVoiceRoomMusicSheet: View {
     private var nowPlaying: some View {
         let playing = settings?.enabled == true && settings?.playing == true
         let title = settings?.title ?? ""
-        let shape = RoundedRectangle(cornerRadius: 22)
         return VStack(alignment: .leading, spacing: 6) {
             if let settings {
                 Text(playing ? "Now playing" : settings.enabled ? "On standby" : "Music off")
@@ -223,20 +222,8 @@ struct KakaVoiceRoomMusicSheet: View {
                 }
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 154, alignment: .bottomLeading)
-        .background {
-            GeometryReader { geometry in
-                KakaNativeImage(asset: "room-music-cover.jpg")
-                    .scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-            }
-            .overlay(LinearGradient(colors: [.clear, KakaTheme.base.opacity(0.94)], startPoint: .top, endPoint: .bottom))
-            .accessibilityHidden(true)
-        }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(KakaTheme.accent.opacity(0.24)).allowsHitTesting(false))
+        .padding(.vertical, 10)
+        .modifier(KakaVoiceControlSurface())
         .accessibilityElement(children: .combine)
     }
 
@@ -244,11 +231,11 @@ struct KakaVoiceRoomMusicSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             KakaRoomActionGroup {
                 KakaRoomButton(title: settings.enabled ? "Turn music off" : "Enable music",
-                               asset: settings.enabled ? "action-stop.png" : "action-play.png",
+                               asset: settings.enabled ? "line-stop.png" : "line-play.png",
                                selected: !settings.enabled) {
                     Task { await update(.enabled(!settings.enabled)) }
                 }
-                KakaRoomButton(title: "Import track", asset: "action-create.png") { importing = true }
+                KakaRoomButton(title: "Import track", asset: "line-create.png") { importing = true }
             }
             .disabled(busy)
             if settings.enabled, !music.canPublish {
@@ -290,14 +277,12 @@ struct KakaVoiceRoomMusicSheet: View {
 
     private func trackRow(_ track: KakaVoiceRoomMusic.Track) -> some View {
         let active = settings?.current == track.id && settings?.enabled == true && settings?.playing == true
-        let shape = RoundedRectangle(cornerRadius: 14)
         return KakaRoomActionGroup {
             HStack(spacing: 10) {
-                KakaNativeImage(asset: active ? "stage-signal.png" : "room-listen.png")
+                KakaNativeImage(asset: active ? "line-signal.png" : "line-voice.png")
                     .scaledToFit()
                     .frame(width: 22, height: 22)
-                    .frame(width: 39, height: 39)
-                    .background(KakaTheme.voiceAccent.opacity(active ? 0.18 : 0.06), in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundStyle(active ? KakaTheme.accent : KakaTheme.muted)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(track.name).font(.subheadline.weight(.semibold))
@@ -314,14 +299,14 @@ struct KakaVoiceRoomMusicSheet: View {
             }
             HStack(spacing: 4) {
                 if canManage, settings?.enabled == true, track.url != nil {
-                    KakaStageIconButton(title: "Play \(track.name)", artwork: "action-play.png", accent: KakaTheme.voiceAccent) {
+                    KakaStageIconButton(title: "Play \(track.name)", artwork: "line-play.png", accent: KakaTheme.voiceAccent) {
                         Task { await update(.play(track)) }
                     }
                     .disabled(!music.canPublish || busy)
                     .opacity(!music.canPublish || busy ? 0.5 : 1)
                 }
                 KakaStageIconButton(title: track.liked ? "Remove like from \(track.name)" : "Like \(track.name)",
-                                    artwork: track.liked ? "action-check.png" : "stage-follow.png",
+                                    artwork: track.liked ? "line-check.png" : "line-follow.png",
                                     accent: track.liked ? KakaTheme.accent : nil) {
                     Task { await update(.liked(track, !track.liked)) }
                 }
@@ -329,10 +314,8 @@ struct KakaVoiceRoomMusicSheet: View {
                 .disabled(busy)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(KakaTheme.surface, in: shape)
-        .overlay(shape.strokeBorder(active ? KakaTheme.voiceAccent.opacity(0.55) : KakaTheme.line).allowsHitTesting(false))
+        .padding(.vertical, 6)
+        .modifier(KakaVoiceControlSurface())
     }
 
     private func feedbackRow(_ message: String) -> some View {
