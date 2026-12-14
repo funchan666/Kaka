@@ -6,8 +6,7 @@ actor KakaAccountStore {
 
     enum Request: Sendable {
         case session
-        case register(name: String, email: String, password: String)
-        case login(email: String, password: String)
+        case deviceLogin
         case signOut(UUID)
         case delete(UUID)
         case read(UUID)
@@ -17,7 +16,8 @@ actor KakaAccountStore {
     struct Session: Sendable {
         let token: UUID
         let name: String
-        let email: String
+        let userID: Int64
+        let email: String?
     }
 
     struct RoomMessagingIdentity: Sendable {
@@ -35,7 +35,6 @@ actor KakaAccountStore {
 
     enum Failure: String, Error {
         case invalidInput = "auth-input"
-        case duplicate = "auth-duplicate"
         case authRejected = "auth-rejected"
         case sessionChanged = "session-changed"
         case storage = "storage-error"
@@ -49,6 +48,8 @@ actor KakaAccountStore {
         case roomUnavailable = "room-unavailable"
         case roomRestricted = "room-restricted"
         case liveRoomEnded = "live-room-ended"
+        case verseBusy = "verse-busy"
+        case verseUnavailable = "verse-unavailable"
 
         var code: String { rawValue }
     }
@@ -61,30 +62,37 @@ actor KakaAccountStore {
         let messagingToken: String?
         let messagingAccount: String?
 
-        init(_ document: [String: Any], replacing previous: Self? = nil) throws {
-            guard let access = document["encorePass"] as? String, !access.isEmpty,
-                  let refresh = document["renewalPass"] as? String ?? previous?.refresh, !refresh.isEmpty,
-                  let user = KakaRemoteClient.userID(document["voyagerBadge"]) ?? previous?.userID, user > 0 else {
+        init(_ document: [String: Any], replacing previous: Self? = nil, v2: Bool = false) throws {
+            func field(_ key: String) -> String? {
+                guard let text = document[key] as? String, !text.isEmpty else { return nil }
+                return text
+            }
+            let identifier = KakaRemoteClient.userID(document[v2 ? "userId" : "voyagerBadge"])
+            guard let access = field(v2 ? "accessToken" : "encorePass"),
+                  let refresh = field(v2 ? "refreshToken" : "renewalPass") ?? (v2 ? nil : previous?.refresh),
+                  let user = identifier ?? (v2 ? nil : previous?.userID), user > 0 else {
                 throw KakaRemoteClient.Fault.response
             }
             if let previous, previous.userID != user { throw Failure.sessionChanged }
             self.userID = user
             self.access = access
             self.refresh = refresh
-            self.relay = document["relicPass"] as? String ?? previous?.relay
-            messagingToken = document["transitPass"] as? String ?? previous?.messagingToken
-            messagingAccount = document["relayCode"] as? String ?? previous?.messagingAccount
+            // A v2 token refresh omits both IM fields and the Party heartbeat token.
+            relay = field(v2 ? "legacyToken" : "relicPass") ?? previous?.relay
+            messagingToken = field(v2 ? "imToken" : "transitPass") ?? previous?.messagingToken
+            messagingAccount = field(v2 ? "yxAccid" : "relayCode") ?? previous?.messagingAccount
         }
     }
 
     private struct Workspace: Codable, Sendable {
         let scope: String
         let token: UUID
-        let email: String
+        // Only pre-existing email sessions have this field. Keep their renewal path until logout.
+        let email: String?
         var name: String
         var credentials: Credentials
 
-        var session: Session { Session(token: token, name: name, email: email) }
+        var session: Session { Session(token: token, name: name, userID: credentials.userID, email: email) }
     }
 
     private struct Pending<Value: Sendable> {
@@ -101,45 +109,13 @@ actor KakaAccountStore {
     private var opening = false
     private var renewal: Pending<Credentials>?
 
-
-    #if DEBUG && targetEnvironment(simulator)
-    // The local launcher supplies this once, outside the project and the app bundle.
-    private var pendingVerseKey: Data? = {
-        guard let raw = getenv("KAKA_VERSE_IMPORT") else { return nil }
-        defer { unsetenv("KAKA_VERSE_IMPORT") }
-        let key = String(cString: raw)
-        guard key.range(of: #"^gsk_[A-Za-z0-9_-]{30,200}$"#, options: .regularExpression) != nil else { return nil }
-        return Data(key.utf8)
-    }()
-
-    func personalVerse(_ verse: KakaGroqVerse, session: UUID) async throws -> Data {
-        let account = "groq.verse." + (try localID(session)).uuidString
-        if let imported = pendingVerseKey {
-            try writeKeychain(imported, account: account)
-            pendingVerseKey = nil
-        }
-        guard let data = try readKeychain(account),
-              let key = String(data: data, encoding: .utf8) else {
-            throw KakaGroqVerse.Issue.missingKey
-        }
-        let response = try await transport().generateVerse(verse, key: key)
-        _ = try active(session)
-        try Task.checkCancellation()
-        return response
-    }
-    #endif
-
     func perform(_ request: Request) async throws -> Response {
         do {
             switch request {
             case .session:
                 return .session(try await restore())
-            case .register(let name, let email, let password):
-                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard (1...24).contains(trimmed.utf16.count), password.count >= 8 else { throw Failure.invalidInput }
-                return .session(try await signIn(email: email, password: password, proposedName: trimmed))
-            case .login(let email, let password):
-                return .session(try await signIn(email: email, password: password))
+            case .deviceLogin:
+                return .session(try await signInOnDevice())
             case .signOut(let session):
                 try await signOut(session)
                 return .session(nil)
@@ -159,17 +135,25 @@ actor KakaAccountStore {
     }
 
     func call(path: String, body: Data, session: UUID) async throws -> Data {
+        let viewerPaths = ["/_v2/discover/rtc/user-token", "/_v2/discover/live/pk/detail", "/_v2/discover/live/rtc/token"]
         guard body.count <= 512 * 1024, (try? KakaRemoteClient.object(body)) != nil,
               path != "/console/unseal", !path.hasPrefix("/cipher/"),
-              (!path.hasPrefix("/_v2/") || path.hasPrefix("/_v2/party/") || path == "/_v2/discover/rtc/user-token") else { throw Failure.invalidInput }
+              !path.hasPrefix("/_v2/") || path.hasPrefix("/_v2/party/") ||
+                viewerPaths.contains(path) || path == KakaServiceBridge.verseEndpoint else {
+            throw Failure.invalidInput
+        }
         do {
             _ = try active(session)
             let client = try transport()
             let data = try await authenticated(path, body: body, session: session, client: client)
             _ = try active(session)
+            if path == KakaServiceBridge.verseEndpoint { return data }
             // Several Party mutations return a root Boolean even when the envelope succeeded.
             if path.hasPrefix("/_v2/party/"), data == Data("false".utf8) { throw Failure.rejected }
             return try client.normalizedMedia(data, runtime: runtime)
+        } catch KakaRemoteClient.Fault.rejected(let code) where path == KakaServiceBridge.verseEndpoint {
+            _ = try active(session)
+            throw code == 429 ? Failure.verseBusy : Failure.verseUnavailable
         } catch KakaRemoteClient.Fault.rejected(let code) where path == "/_v2/party/room/enter" {
             _ = try active(session)
             switch code {
@@ -237,43 +221,35 @@ actor KakaAccountStore {
         }
     }
 
-    private func signIn(email: String, password: String, proposedName: String? = nil) async throws -> Session {
-        let email = email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard email.utf8.count <= 254,
-              email.range(of: #"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$"#, options: .regularExpression) != nil,
-              (6...64).contains(password.count), !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw Failure.invalidInput
-        }
+    private func signInOnDevice() async throws -> Session {
         guard !opening else { throw Failure.sessionChanged }
         let client = try transport()
-        guard try loadWorkspace()?.scope != client.configuration.scope else { throw Failure.sessionChanged }
+        if let stored = try loadWorkspace(), stored.scope == client.configuration.scope {
+            // A previous login may have succeeded before local draft loading failed.
+            guard stored.token == verifiedSession else { throw Failure.sessionChanged }
+            return stored.session
+        }
         opening = true
         defer { opening = false }
 
         let runtime = try await bootstrap(client).runtime
-        let body = try KakaRemoteClient.json(["fanAddress": email, "cipherKey": password])
         let login: Data
         do {
-            login = try await client.gateway("/cipher/signal/launch", body: body)
+            login = try await client.signInOnDevice()
         } catch let fault as KakaRemoteClient.Fault {
             if case .rejected(let code) = fault, code != 429 && code < 500 {
                 throw Failure.authRejected
             }
             throw fault
         }
-        let account = try KakaRemoteClient.object(login)
-        let credentials = try Credentials(account)
-        let existingAccount = account["onboarded"] as? Bool
+        let credentials = try Credentials(KakaRemoteClient.object(login), v2: true)
         let empty = try KakaRemoteClient.json([String: String]())
-        var profile = try KakaRemoteClient.object(await client.gateway("/r2/voyager/brief", body: empty, bearer: credentials.access))
+        let profile = try KakaRemoteClient.object(
+            await client.gateway("/r2/voyager/brief", body: empty, bearer: credentials.access)
+        )
         try verifyProfile(profile, expectedUser: credentials.userID)
-        if let proposedName, existingAccount == false || (existingAccount == nil && profileName(profile) == nil) {
-            let changes = try KakaRemoteClient.json(["nickname": proposedName])
-            _ = try await client.gateway("/r2/voyager/refresh", body: changes, bearer: credentials.access)
-            profile = try KakaRemoteClient.object(await client.gateway("/r2/voyager/brief", body: empty, bearer: credentials.access))
-            try verifyProfile(profile, expectedUser: credentials.userID)
-        }
-        let workspace = Workspace(scope: client.configuration.scope, token: UUID(), email: email,
+        try Task.checkCancellation()
+        let workspace = Workspace(scope: client.configuration.scope, token: UUID(), email: nil,
                                   name: profileName(profile) ?? "New artist", credentials: credentials)
         try saveWorkspace(workspace)
         self.runtime = runtime
@@ -291,7 +267,7 @@ actor KakaAccountStore {
         defer { opening = false }
 
         do {
-            let boot = try await bootstrap(client, previous: stored.credentials)
+            let boot = try await bootstrap(client, previous: stored.email == nil ? nil : stored.credentials)
             var workspace = try matchingWorkspace(stored.token, client: client)
             if let rotated = boot.credentials {
                 workspace.credentials = rotated
@@ -340,7 +316,8 @@ actor KakaAccountStore {
         try expire(session)
         let body = try KakaRemoteClient.json([String: String]())
         // The device still signs out if it loses connectivity during server revocation.
-        _ = try? await client.gateway("/cipher/exit", body: body, bearer: workspace.credentials.access)
+        let path = workspace.email == nil ? "/_v2/auth/logout" : "/cipher/exit"
+        _ = try? await client.gateway(path, body: body, bearer: workspace.credentials.access)
     }
 
     private func authenticated(_ path: String, body: Data, session: UUID, client: KakaRemoteClient) async throws -> Data {
@@ -375,10 +352,13 @@ actor KakaAccountStore {
             pending = renewal
         } else {
             let original = current.credentials
-            let body = try KakaRemoteClient.json(["renewalPass": original.refresh])
+            let v2 = current.email == nil
+            let path = v2 ? "/_v2/auth/token/refresh" : "/cipher/pass/renew"
+            let key = v2 ? "refreshToken" : "renewalPass"
+            let body = try KakaRemoteClient.json([key: original.refresh])
             let task = Task {
-                let content = try await client.gateway("/cipher/pass/renew", body: body)
-                return try Credentials(KakaRemoteClient.object(content), replacing: original)
+                let content = try await client.gateway(path, body: body)
+                return try Credentials(KakaRemoteClient.object(content), replacing: original, v2: v2)
             }
             pending = Pending(session: current.token, task: task)
             renewal = pending
@@ -460,9 +440,6 @@ actor KakaAccountStore {
     private func expire(_ token: UUID) throws {
         guard try loadWorkspace()?.token == token else { return }
         try writeKeychain(nil, account: "session")
-        #if DEBUG && targetEnvironment(simulator)
-        pendingVerseKey = nil
-        #endif
         verifiedSession = nil
         if pushRegistration?.session == token { pushRegistration = nil }
         runtime = nil

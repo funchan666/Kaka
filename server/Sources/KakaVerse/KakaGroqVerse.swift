@@ -1,30 +1,27 @@
-#if DEBUG && targetEnvironment(simulator)
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
-/// Personal development builds only. Deliberately excludes room IDs and Kaka credentials.
-struct KakaGroqVerse: Sendable {
+struct KakaGroqVerse: Decodable, Sendable {
     let topic: String
     let style: String
     let bpm: Int
     let length: Int
     let scheme: String
 
-    enum Issue: LocalizedError {
-        case missingKey, rejectedKey, busy, incomplete, unavailable
+    enum Issue: Error {
+        case busy, incomplete, unavailable
+    }
 
-        var errorDescription: String? {
-            switch self {
-            case .missingKey: return "Run EnableKakaGroq.command on your Mac to enable writing in this simulator."
-            case .rejectedKey: return "Groq rejected the writing key. Check its access and expiration."
-            case .busy: return "The writing limit has been reached. Try again later."
-            case .incomplete: return "The verse was incomplete. Try a different topic."
-            case .unavailable: return "Couldn’t generate a verse right now. Try again later."
-            }
-        }
+    var isValid: Bool {
+        !topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        topic.utf16.count <= 32 && ["story", "freestyle", "punch"].contains(style) &&
+        (60...180).contains(bpm) && [4, 8, 16].contains(length) && ["AABB", "ABAB"].contains(scheme)
     }
 
     func generate(using network: URLSession, key: String) async throws -> Data {
-        guard let endpoint = URL(string: "https://api.groq.com/openai/v1/chat/completions") else {
+        guard isValid, let endpoint = URL(string: "https://api.groq.com/openai/v1/chat/completions") else {
             throw Issue.unavailable
         }
         var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
@@ -37,7 +34,6 @@ struct KakaGroqVerse: Sendable {
         try Task.checkCancellation()
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200: return try score(from: data)
-        case 401, 403: throw Issue.rejectedKey
         case 429: throw Issue.busy
         default: throw Issue.unavailable
         }
@@ -83,17 +79,17 @@ struct KakaGroqVerse: Sendable {
             "response_format": format,
             "messages": [["role": "system", "content": instructions], ["role": "user", "content": topic]]
         ]
-        return try KakaRemoteClient.json(payload)
+        return try JSONSerialization.data(withJSONObject: payload)
     }
 
     private func score(from data: Data) throws -> Data {
         guard data.count <= 256 * 1024,
-              let result = try? KakaRemoteClient.object(data),
+              let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choice = (result["choices"] as? [[String: Any]])?.first,
               choice["finish_reason"] as? String == "stop",
               let message = choice["message"] as? [String: Any],
               let content = message["content"] as? String,
-              let rows = try? KakaRemoteClient.object(Data(content.utf8)),
+              let rows = try JSONSerialization.jsonObject(with: Data(content.utf8)) as? [String: Any],
               rows.count == length else { throw Issue.incomplete }
 
         let bars = try zip(names, rhymes).map { name, rhyme -> [String: String] in
@@ -106,7 +102,6 @@ struct KakaGroqVerse: Sendable {
             }
             return ["section": section, "text": line, "rhyme": rhyme, "cue": cue]
         }
-        return try KakaRemoteClient.json(["bars": bars])
+        return try JSONSerialization.data(withJSONObject: ["code": 0, "result": ["bars": bars]])
     }
 }
-#endif

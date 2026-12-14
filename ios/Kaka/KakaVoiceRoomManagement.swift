@@ -110,17 +110,45 @@ struct KakaVoiceManagementContext: Equatable {
         return try await queue(in: store)
     }
 
+    struct QueuePage {
+        let requests: [SeatRequest]
+        let firstUser: Int64?
+        let myIndex: Int?
+        let nextOffset: Int?
+    }
+
+    @MainActor
+    static func queuePage(roomID: Int64, session: UUID, offset: Int) async throws -> QueuePage {
+        let size = 100
+        let data = try await KakaServiceBridge.perform(operation: "voice.management.seatQueue",
+            input: ["roomId": roomID, "pageSize": size, "offset": offset], session: session)
+        let result = try KakaRemoteClient.object(data)
+        let rows = result["records"] as? [[String: Any]] ?? []
+        let total = KakaRemoteClient.userID(result["totalNum"]) ?? 0
+        let index = KakaRemoteClient.userID(result["myIndex"]) ?? -1
+        let end = offset + rows.count
+        // myIndex is one-based within this page. Use raw row counts before excluding video seats.
+        return QueuePage(requests: rows.filter { KakaRemoteClient.userID($0["seatType"]) == 2 }.compactMap(SeatRequest.init),
+                         firstUser: KakaRemoteClient.userID(rows.first?["userId"]),
+                         myIndex: index > 0 && index <= Int64(rows.count) ? Int(index) : nil,
+                         nextOffset: rows.count == size && Int64(end) < total ? end : nil)
+    }
+
     @MainActor
     private func queue(in store: KakaNativeStore) async throws -> [SeatRequest] {
-        guard state(in: store) != nil else { throw CancellationError() }
-        let result = try await store.request("voice.management.seatQueue", ["roomId": roomID, "pageSize": 100])
-        guard state(in: store) != nil else { throw CancellationError() }
-        guard result is [String: Any] || result is [[String: Any]] else { throw KakaRemoteClient.Fault.response }
+        var requests: [SeatRequest] = []
         var seen = Set<Int64>()
-        return KakaRoomFields.rows(result, keys: ["rows", "records", "list", "data", "result", "items", "seats", "roomSeatList", "seatList"])
-            .filter { KakaRemoteClient.userID($0["seatType"]) != 1 }
-            .compactMap(SeatRequest.init)
-            .filter { seen.insert($0.id).inserted }
+        var pageStarts = Set<Int64>()
+        var offset = 0
+        while true {
+            guard state(in: store) != nil else { throw CancellationError() }
+            let page = try await Self.queuePage(roomID: roomID, session: session, offset: offset)
+            guard state(in: store) != nil else { throw CancellationError() }
+            requests += page.requests.filter { seen.insert($0.id).inserted }
+            guard let next = page.nextOffset, let first = page.firstUser, pageStarts.insert(first).inserted else { break }
+            offset = next
+        }
+        return requests
     }
 
     @MainActor

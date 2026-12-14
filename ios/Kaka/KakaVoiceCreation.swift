@@ -451,10 +451,11 @@ struct KakaVoiceCreation: View {
             let allowedLayouts = Self.layouts(try Self.rows(options.1))
             let languageRows = try Self.rows(options.2)
             let backgroundRows = try Self.rows(options.3)
+            let availableLanguages = Self.languages(languageRows)
+            guard !availableLanguages.isEmpty else { throw CreationFailure.options }
             eligibility = entry
             layouts = allowedLayouts
-            languages = Self.languages(languageRows)
-            guard !languages.isEmpty else { throw CreationFailure.options }
+            languages = availableLanguages
             if !languages.contains(where: { $0.id == selectedLanguage }) {
                 selectedLanguage = languages.first?.id ?? ""
             }

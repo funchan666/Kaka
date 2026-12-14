@@ -18,6 +18,8 @@ enum KakaServiceBridge {
         }
     }
 
+    nonisolated static let verseEndpoint = "/_v2/kaka/verse/generate"
+
     private static let routes: [String: Route] = [
         "listLiveRooms": Route("/nebula/broadcast/reels", ["stagePage", "folioScale", "desertSector"]),
         "listLiveRoomsByRegion": Route("/nebula/stream/reservoir", ["stagePage", "folioScale", "desertSector", "castTerritories"]),
@@ -49,7 +51,7 @@ enum KakaServiceBridge {
         "voice.management.setLock": Route("/_v2/party/room/lockRoom", ["roomId", "lockRoomFlag"], optional: ["password"]),
         "voice.management.setSeatApproval": Route("/_v2/party/room/updateOnSeatEnable", ["roomId", "enable"]),
         "voice.management.setBackground": Route("/_v2/party/room/setBgImages", ["roomId", "bgImgId"]),
-        "voice.management.seatQueue": Route("/_v2/party/seat/getQueueSeatList", ["roomId", "pageSize"]),
+        "voice.management.seatQueue": Route("/_v2/party/seat/getQueueSeatList", ["roomId", "pageSize", "offset"]),
         "voice.management.approveSeat": Route("/_v2/party/seat/agreeSeat",
                                              ["roomId", "yxRoomId", "roomTempId", "targetUserId", "seatIndex", "operatorType"]),
         "voice.management.declineSeat": Route("/_v2/party/seat/refuseQueueSeat",
@@ -85,7 +87,6 @@ enum KakaServiceBridge {
         "gift.backpack": Route("/comet/satchel/inventory", ["horizon", "folio", "folioScale"]),
         "ranking.directory": Route("/horizon/nexus/grade", ["stageFormat", "orbitCycle"]),
         "ranking.liveRoom": Route("/nebula/broadcast/standing", ["habitatTag", "orbitGrade"]),
-        "ranking.liveDuel": Route("/nebula/duel/ladder", ["cometMarker", "hostBadge"]),
         "ranking.voice.honor": Route("/_v2/party/room/rank/getHonorRanks", ["roomId", "rankType"]),
         "ranking.voice.contribution": Route("/_v2/party/room/rank/getContributionRanks", ["roomId", "rankType"]),
         "ranking.voice.charm": Route("/_v2/party/room/rank/getCharmRanks", ["rankType"]),
@@ -123,22 +124,10 @@ enum KakaServiceBridge {
                   topic.utf16.count <= 32, let style = input["style"] as? String,
                   ["story", "freestyle", "punch"].contains(style), let bpm = input["bpm"] as? Int,
                   (60...180).contains(bpm), let length = input["length"] as? Int, [4, 8, 16].contains(length),
-                  let scheme = input["scheme"] as? String, ["AABB", "ABAB"].contains(scheme),
-                  input["roomID"] == nil || input["roomID"] is NSNull || ((input["roomID"] as? String)?.utf8.count ?? Int.max) <= 64 else {
+                  let scheme = input["scheme"] as? String, ["AABB", "ABAB"].contains(scheme) else {
                 throw KakaAccountStore.Failure.invalidInput
             }
-            #if DEBUG && targetEnvironment(simulator)
-            // Never retry a failed gateway request with a personal provider key.
-            if configuration["versePath", default: ""].isEmpty {
-                let verse = KakaGroqVerse(topic: topic, style: style, bpm: bpm, length: length, scheme: scheme)
-                return try await KakaAccountStore.shared.personalVerse(verse, session: session)
-            }
-            #endif
-            guard let path = configuration["versePath"], path.hasPrefix("/kaka/"),
-                  path.dropFirst().split(separator: "/").allSatisfy({
-                      !$0.isEmpty && $0.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
-                  }) else { throw KakaAccountStore.Failure.unavailable }
-            route = Route(path, ["topic", "style", "bpm", "length", "scheme"], optional: ["roomID"])
+            route = Route(verseEndpoint, ["topic", "style", "bpm", "length", "scheme"])
         } else {
             route = routes[operation]
         }
@@ -197,11 +186,6 @@ enum KakaServiceBridge {
         case "ranking.directory":
             guard let board = input["stageFormat"] as? String, ["wealth", "anchor"].contains(board),
                   let period = input["orbitCycle"] as? String, ["day", "week", "month"].contains(period) else {
-                throw KakaAccountStore.Failure.invalidInput
-            }
-        case "ranking.liveDuel":
-            guard let duel = input["cometMarker"] as? String, KakaRealtimeMedia.LiveDuel.Ranking.validID(duel),
-                  let host = KakaRemoteClient.userID(input["hostBadge"]), host > 0 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "ranking.liveRoom", "audience.live", "live.wishlist":
@@ -277,6 +261,11 @@ enum KakaServiceBridge {
             }
         case "voice.management.setSeatApproval":
             guard let enabled = KakaRemoteClient.userID(input["enable"]), (0...1).contains(enabled) else {
+                throw KakaAccountStore.Failure.invalidInput
+            }
+        case "voice.management.seatQueue":
+            guard let offset = KakaRemoteClient.userID(input["offset"]), offset >= 0,
+                  let size = KakaRemoteClient.userID(input["pageSize"]), (1...100).contains(size) else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "voice.management.members":

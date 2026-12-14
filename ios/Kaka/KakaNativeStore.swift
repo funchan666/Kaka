@@ -67,33 +67,17 @@ final class KakaNativeStore: ObservableObject {
         }
     }
 
-    func authenticate(email: String, password: String, name: String?, accepted: Bool) async {
-        guard !busy, session == nil else { return }
+    func signInOnDevice(accepted: Bool) async {
+        guard !busy, !restoring, session == nil else { return }
         error = nil
-        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stageName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard accepted else {
+        guard accepted, KakaNativePolicy.terms.published != nil, KakaNativePolicy.privacy.published != nil else {
             error = "Agree to the Terms of Use and Privacy Policy to continue."
             return
         }
-        guard address.utf8.count <= 254,
-              address.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil,
-              ((stageName == nil ? 6 : 8)...64).contains(password.count), password.utf8.count <= 512,
-              stageName.map({ (1...24).contains($0.utf16.count) && $0.utf8.count <= 96 }) ?? true else {
-            error = "Check your account details and try again."
-            return
-        }
-
         busy = true
         defer { busy = false }
-        let request: KakaAccountStore.Request
-        if let stageName {
-            request = .register(name: stageName, email: address, password: password)
-        } else {
-            request = .login(email: address, password: password)
-        }
         do {
-            guard case .session(let account?) = try await KakaAccountStore.shared.perform(request) else {
+            guard case .session(let account?) = try await KakaAccountStore.shared.perform(.deviceLogin) else {
                 throw KakaAccountStore.Failure.authRejected
             }
             try await activate(account)
@@ -405,9 +389,10 @@ final class KakaNativeStore: ObservableObject {
     }
 
     private static let messages = [
+        "verse-busy": "You’ve reached the writing limit. Please try again in a minute.",
+        "verse-unavailable": "Couldn’t generate a verse right now. Please try again later.",
         "auth-input": "Check your account details and try again.",
-        "auth-duplicate": "An account already uses this email. Log in to continue.",
-        "auth-rejected": "That email or password was rejected. Check your details and try again.",
+        "auth-rejected": "Couldn’t sign in on this device. Please try again.",
         "service-unconfigured": "The service connection has not been configured.",
         "service-network": "Couldn’t reach the service. Check your connection and try again.",
         "service-unavailable": "This service isn’t available right now.",

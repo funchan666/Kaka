@@ -581,6 +581,12 @@ struct KakaNativeNotebookView: View {
                     draftVerseButton
                 }
             }
+            if !compact {
+                Text("Groq uses your topic and verse settings to draft lyrics.")
+                    .font(.footnote)
+                    .foregroundStyle(KakaTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -760,9 +766,8 @@ struct KakaNativeNotebookView: View {
         let scheme = scheme
         let length = length
         let roomID = sourceRoomID
-        let source: Any = roomID.map { $0 as Any } ?? NSNull()
         let request: [String: Any] = ["topic": title, "style": style, "bpm": bpm, "length": length,
-                                     "scheme": scheme, "roomID": source]
+                                      "scheme": scheme]
         let attempt = UUID()
         generation = attempt
         generating = title
@@ -1401,14 +1406,14 @@ private struct KakaStudioAccountView: View {
     var body: some View {
         KakaStudioSheet(title: "Account settings") {
             if let session = store.session {
-                Text(session.email).font(.subheadline).foregroundStyle(KakaTheme.muted)
+                Text(verbatim: session.email ?? "ID \(session.userID)").font(.subheadline).foregroundStyle(KakaTheme.muted)
             }
             KakaStudioRow(title: "Terms of Use", icon: nil) { selectedPolicy = .terms }
             KakaStudioRow(title: "Privacy Policy", icon: nil) { selectedPolicy = .privacy }
             KakaStudioRow(title: acceptsCalls ? "Incoming video calls on" : "Incoming video calls off", icon: nil) {
                 acceptsCalls.toggle()
             }
-            .accessibilityHint("Changes whether this device shows incoming calls")
+            .accessibilityHint("Controls incoming calls while Kaka is open")
             KakaStudioRow(title: notifications.settingsTitle, icon: nil) {
                 if let token = store.session?.token { Task { await notifications.openSettings(session: token) } }
             }
@@ -1419,7 +1424,9 @@ private struct KakaStudioAccountView: View {
             KakaStudioRow(title: "Call history", icon: nil) { showingCallHistory = true }
             if !error.isEmpty { Text(error).foregroundStyle(KakaStudioCopy.error) }
             KakaStudioButton(title: "Sign out") {
-                decision = KakaStudioDecision(title: "Sign out?", detail: "Your drafts will be available when you sign back in.",
+                decision = KakaStudioDecision(title: "Sign out?", detail: store.session?.email == nil
+                    ? "Your drafts stay on this device for this account."
+                    : "You’re using an older email account. One-tap login may open a different account, and this app no longer offers email login.",
                                               button: "Sign out") { Task { await leave(deleting: false) } }
             }
             .disabled(busy)
@@ -1522,7 +1529,7 @@ struct KakaStudioHelpView: View {
                 KakaStudioGiftBackpackView()
             case .page(let url):
                 KakaCampaignPage(target: url)
-            case .external:
+            case .external, .voiceRoom:
                 EmptyView()
             }
         }

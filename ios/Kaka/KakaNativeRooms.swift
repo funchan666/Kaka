@@ -58,6 +58,7 @@ struct KakaNativeRoom: Identifiable, Equatable {
     let exercise: String
     let style: String
     let directoryLocale: String?
+    let listedInDuel: Bool
     let voiceHeat: Int64?
     let voiceLanguage: String
     let voiceRegion: String
@@ -113,6 +114,7 @@ struct KakaNativeRoom: Identifiable, Equatable {
             exercise: KakaRoomFields.text(value, "exercise"),
             style: style.isEmpty ? "freestyle" : style,
             directoryLocale: KakaRoomFields.directoryLocale(value, party: party),
+            listedInDuel: !party && (KakaRemoteClient.userID(value["pkStatus"] ?? value["beaconCondition"]) ?? 0) > 0,
             voiceHeat: party ? KakaRemoteClient.userID(value["heatValue"]) : nil,
             voiceLanguage: party ? KakaRoomFields.text(value, "roomLanguage", "languageCode") : "",
             voiceRegion: party ? KakaRoomFields.text(value, "region") : "",
@@ -280,7 +282,7 @@ struct KakaNativeDirectoryView: View {
         let enabled: Bool
     }
 
-    private enum LivePagePreference: PreferenceKey {
+    private enum DirectoryPagePreference: PreferenceKey {
         static let defaultValue: PageRequest? = nil
 
         static func reduce(value: inout PageRequest?, nextValue: () -> PageRequest?) {
@@ -447,7 +449,7 @@ struct KakaNativeDirectoryView: View {
                 KakaStudioGiftBackpackView()
             case .page(let target):
                 KakaCampaignPage(target: target)
-            case .external:
+            case .external, .voiceRoom:
                 EmptyView()
             }
         }
@@ -492,7 +494,7 @@ struct KakaNativeDirectoryView: View {
             .id(Self.contentTop)
         }
         .coordinateSpace(name: Self.scrollSpace)
-        .onPreferenceChange(LivePagePreference.self) { request in
+        .onPreferenceChange(DirectoryPagePreference.self) { request in
             guard let request else { return }
             Task { @MainActor in
                 guard request.feed == feed, request.filter == filter, request.page == page,
@@ -557,7 +559,8 @@ struct KakaNativeDirectoryView: View {
                     .foregroundStyle(KakaTheme.muted)
                     .accessibilityAddTraits(.isHeader)
             } else if !searchTerm.isEmpty, !shownRooms.isEmpty {
-                Text("\(shownRooms.count) \(shownRooms.count == 1 ? "match" : "matches") in loaded rooms")
+                let matches = "\(shownRooms.count) \(shownRooms.count == 1 ? "match" : "matches")"
+                Text(kind == .voice ? matches : "\(matches) in loaded rooms")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(KakaTheme.muted)
             }
@@ -717,9 +720,16 @@ struct KakaNativeDirectoryView: View {
 
     private var secondaryFilters: some View {
         let languages = kind == .voice && filter == .all ? voiceLanguages : []
-        let topics: [RoomFilter] = kind == .live ? (showsNewHosts ? [] : RoomFilter.liveCategories) : [.open] +
-            ((category == .locked || visibleRooms.contains(where: \.locked)) ? [.locked] : []) +
-            RoomFilter.liveCategories.filter { item in item != .general && visibleRooms.contains { liveCategory(for: $0) == item } }
+        let topics: [RoomFilter]
+        if kind == .live {
+            topics = showsNewHosts ? [] : RoomFilter.liveCategories
+        } else {
+            let visible = visibleRooms
+            let availability: [RoomFilter] = category == .locked || visible.contains(where: \.locked) ? [.open, .locked] : [.open]
+            topics = availability + RoomFilter.liveCategories.filter { item in
+                item != .general && (item == category || visible.contains { liveCategory(for: $0) == item })
+            }
+        }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 filterChip(kind == .live ? "Global" : "All", selected: category == nil && voiceLanguage == nil && liveRegion == nil) {
@@ -946,7 +956,7 @@ struct KakaNativeDirectoryView: View {
                     let isNearBottom = frame.height > 0 && frame.maxY >= 0 && frame.minY <= viewportHeight + prefetchDistance
                     let request = isNearBottom
                         ? PageRequest(feed: feed, filter: filter, page: page) : nil
-                    Color.clear.preference(key: LivePagePreference.self, value: request)
+                    Color.clear.preference(key: DirectoryPagePreference.self, value: request)
                 }
                 .frame(height: 1)
                 .allowsHitTesting(false)
@@ -1009,8 +1019,6 @@ struct KakaNativeDirectoryView: View {
             return ("No followed voice rooms", "Rooms from hosts you follow will appear here when available.")
         case .recent:
             return ("No recent rooms available", "After you join a voice room, you can find it here while it’s listed.")
-        case .watched:
-            return ("No rooms ranked yet", "Rooms appear here when they report how many people are inside.")
         default:
             return ("No rooms in this category", "Browse all voice rooms to see the rest of the lineup.")
         }
@@ -1084,11 +1092,16 @@ struct KakaNativeDirectoryView: View {
 
     private func campaignTile(_ campaign: KakaDirectoryCampaign, size: CGSize) -> some View {
         Button {
-            if case .external(let url) = campaign.destination {
+            switch campaign.destination {
+            case .voiceRoom(let id):
+                guard kind == .voice, campaignSession == store.session?.token,
+                      let room = KakaNativeRoom.voiceInvitation(roomID: id), !store.isHidden(room.id) else { return }
+                open(room)
+            case .external(let url):
                 openURL(url) { accepted in
                     if !accepted { Task { @MainActor in store.notify("Couldn’t open the campaign link.") } }
                 }
-            } else {
+            default:
                 openedCampaign = campaign
             }
         } label: {
@@ -1132,7 +1145,10 @@ struct KakaNativeDirectoryView: View {
             guard !Task.isCancelled, campaignRequestID == request, store.session?.token == session else { return }
             let rows = KakaRoomFields.rows(response, keys: [kind == .voice ? "rows" : "gridBands"])
             var seen = Set<String>()
-            campaigns = rows.compactMap { KakaDirectoryCampaign($0, party: kind == .voice) }.filter { seen.insert($0.id).inserted }
+            campaigns = rows.compactMap { KakaDirectoryCampaign($0, party: kind == .voice) }.filter { item in
+                if case .voiceRoom(let id) = item.destination, store.isHidden("party-\(id)") { return false }
+                return seen.insert(item.id).inserted
+            }
             campaignSession = session
         } catch {
             // Keep the existing room spotlight when no campaign content is available.
@@ -1201,7 +1217,7 @@ struct KakaNativeDirectoryView: View {
 
     private func featuredRoomButton(_ room: KakaNativeRoom, width: CGFloat, height: CGFloat) -> some View {
         let accent = KakaTheme.accent
-        let action = room.kind == .live ? "Watch live" : room.needsPassword ? "Password required" : "Join voice"
+        let action = room.kind == .live ? (room.listedInDuel ? "Watch PK" : "Watch live") : (room.needsPassword ? "Password required" : "Join voice")
         return Button { open(room) } label: {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 7) {
@@ -1239,7 +1255,7 @@ struct KakaNativeDirectoryView: View {
         .accessibilityValue(roomCardDescription(room) ?? "")
     }
 
-    private func liveStatusBadge(viewers: Int?, viewportHeight: CGFloat) -> some View {
+    private func liveStatusBadge(_ room: KakaNativeRoom, viewportHeight: CGFloat) -> some View {
         HStack(spacing: 5) {
             GeometryReader { geometry in
                 let frame = geometry.frame(in: CoordinateSpace.named(Self.scrollSpace))
@@ -1252,8 +1268,9 @@ struct KakaNativeDirectoryView: View {
                 }
             }
             .frame(width: 12, height: 12)
-            Text("LIVE").font(.caption2.weight(.bold))
-            if let viewers, viewers > 0 {
+            Text(room.listedInDuel ? "PK" : "LIVE").font(.caption2.weight(.bold))
+                .foregroundStyle(room.listedInDuel ? KakaTheme.liveAccent : KakaTheme.ink)
+            if let viewers = room.viewers, viewers > 0 {
                 Text(viewers.formatted()).font(.caption2.monospacedDigit().weight(.medium))
             }
         }
@@ -1273,7 +1290,7 @@ struct KakaNativeDirectoryView: View {
                                   ratio: KakaLiveCardLayout.galleryRatio(for: textSize),
                                   cropAlignment: KakaLiveCardLayout.coverAlignment)
                 .overlay(alignment: .topLeading) {
-                    liveStatusBadge(viewers: room.viewers, viewportHeight: viewportHeight)
+                    liveStatusBadge(room, viewportHeight: viewportHeight)
                         .padding(8)
                 }
 
@@ -1299,7 +1316,7 @@ struct KakaNativeDirectoryView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(KakaRoomCardPressStyle())
-        .accessibilityLabel("Watch \(room.title) live")
+        .accessibilityLabel(room.listedInDuel ? "Watch \(room.title) in PK" : "Watch \(room.title) live")
         .accessibilityValue([description, room.viewers.map { "\($0.formatted()) watching" }]
             .compactMap { $0 }.joined(separator: ", "))
     }
@@ -1764,9 +1781,11 @@ struct KakaDirectoryCampaign: Identifiable {
         case backpack
         case page(URL)
         case external(URL)
+        case voiceRoom(Int64)
 
         var id: String {
             switch self {
+            case .voiceRoom(let id): return "party-\(id)"
             case .wallet: return "wallet"
             case .support: return "support"
             case .backpack: return "backpack"
@@ -1777,6 +1796,7 @@ struct KakaDirectoryCampaign: Identifiable {
 
         var accessibilityLabel: String {
             switch self {
+            case .voiceRoom: return "Join voice room"
             case .wallet: return "Open wallet and rewards"
             case .support: return "Open help center"
             case .backpack: return "Open gift backpack"
@@ -1793,11 +1813,17 @@ struct KakaDirectoryCampaign: Identifiable {
     @MainActor init?(_ fields: [String: Any], party: Bool = false) {
         if party {
             guard KakaRemoteClient.userID(fields["clickType"]) != 1,
-                  let art = KakaRoomFields.url(KakaRoomFields.text(fields, "picUrl")),
-                  let destination = Self.internalDestination(KakaRoomFields.text(fields, "directUrl")) else { return nil }
+                  let art = KakaRoomFields.url(KakaRoomFields.text(fields, "picUrl")) else { return nil }
+            let link = KakaRoomFields.text(fields, "directUrl")
+            if let destination = Self.internalDestination(link) {
+                self.destination = destination
+            } else if link.isEmpty, let roomID = KakaRoomFields.id(fields, keys: ["partyRoomId"]) {
+                self.destination = .voiceRoom(roomID)
+            } else {
+                return nil
+            }
             self.art = art
             id = KakaRoomFields.id(fields, keys: ["id"]).map(String.init) ?? art.absoluteString
-            self.destination = destination
             return
         }
         if let type = KakaRemoteClient.userID(fields["signalKind"]), type != 2 { return nil }
@@ -2351,7 +2377,7 @@ struct KakaNativeRoomView: View {
     }
 
     private enum RoomSheet: String, Identifiable {
-        case notes, report, gifts, voiceGifts, giftWall, wishlist, ranking, duelRanking, privateCall, hide, options, people, hostProfile, messageHost, info, share, voiceManagement, voiceInvite, voiceMusic, voiceExpressions
+        case notes, report, gifts, voiceGifts, giftWall, wishlist, ranking, privateCall, hide, options, people, hostProfile, messageHost, info, share, voiceManagement, voiceInvite, voiceMusic, voiceExpressions
         var id: Self { self }
     }
 
@@ -2459,10 +2485,6 @@ struct KakaNativeRoomView: View {
                 if let visit { KakaLiveWishlistSheet(room: current, visit: visit) }
             case .ranking:
                 if let visit { KakaRoomRankingSheet(room: current, visit: visit) }
-            case .duelRanking:
-                if let visit, let ranking = media.duel?.ranking {
-                    KakaRankingSheet(room: current, visit: visit, duel: ranking)
-                }
             case .privateCall:
                 if current.kind == .live, let session = store.session?.token {
                     KakaPrivateCallSheet(room: current, session: session, ownsRoom: {
@@ -2512,9 +2534,6 @@ struct KakaNativeRoomView: View {
         }
         .onChange(of: activeSheet) { sheet in
             if sheet == nil, hideAfterConfirm { store.back() }
-        }
-        .onChange(of: media.duel?.ranking) { _ in
-            if activeSheet == .duelRanking { activeSheet = nil }
         }
         .onChange(of: media.voiceLayoutRevision) { _ in
             guard room.kind == .voice, connected, let visit, runtime.owns(visit) else { return }
@@ -2573,23 +2592,32 @@ struct KakaNativeRoomView: View {
         }
     }
 
+    private struct LiveViewport: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = nextValue() ?? value
+        }
+    }
+
     private var liveStage: some View {
         GeometryReader { geometry in
             let height = geometry.size.height
             let compact = textSize >= .xxxLarge || geometry.size.width < 370
-            let showsCallShortcut = height >= 390 && callPermitted && callUnlocked
-            let reservedHeight: CGFloat = compact || !displayingLiveVideo ? 330 : 252
+            let inPK = connected && media.duel != nil
+            let showsCallShortcut = height >= (inPK ? 590 : 390) && callPermitted && callUnlocked
+            let reservedHeight: CGFloat = inPK ? (compact ? 520 : 455) : (compact || !displayingLiveVideo ? 330 : 252)
             let chatHeight = min(158, height * 0.24, max(0, height - reservedHeight))
             VStack(spacing: 8) {
                 liveHeader(compact: compact)
-                if let duel = media.duel { duelScore(duel) }
+                if connected, let duel = media.duel { duelScore(duel) }
                 liveSwitchRegion
+                    .anchorPreference(key: LiveViewport.self, value: .bounds) { $0 }
                 if !displayingLiveVideo {
                     liveConnectionStatus(compact: height < 330)
                     Spacer(minLength: 4)
                 }
                 if let visit, connected {
-                    let announcement = height >= 430 ? liveAnnouncement : nil
+                    let announcement = height >= (inPK ? 680 : 430) ? liveAnnouncement : nil
                     if announcement != nil || showsCallShortcut {
                         HStack(alignment: .bottom, spacing: 8) {
                             if let announcement { liveAnnouncementCard(announcement) }
@@ -2621,7 +2649,7 @@ struct KakaNativeRoomView: View {
             .accessibilityHidden(isMinimized || cleanLiveView)
         }
         .foregroundStyle(KakaTheme.ink)
-        .background { liveCanvas }
+        .backgroundPreferenceValue(LiveViewport.self) { viewport in liveCanvas(viewport) }
         .overlay(alignment: .topTrailing) {
             if cleanLiveView {
                 KakaRoomButton(title: "Show controls") { prefersCleanLiveView = false }
@@ -2655,7 +2683,7 @@ struct KakaNativeRoomView: View {
             Button { onRestore?() } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Spacer(minLength: 0)
-                    Text(displayingLiveVideo ? "Live" : "Open live room")
+                    Text(media.duel != nil ? "PK" : (displayingLiveVideo ? "Live" : "Open live room"))
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(KakaTheme.liveAccent)
                     Text(current.title)
@@ -2669,6 +2697,7 @@ struct KakaNativeRoomView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Restore live room, \(current.title)")
+            .accessibilityValue(media.duel == nil ? "" : "PK")
             roomCloseButton(label: "Close mini player", action: exitRoom)
                 .padding(3)
         }
@@ -2698,8 +2727,21 @@ struct KakaNativeRoomView: View {
         .accessibilityLabel("Room announcement. \(announcement)")
     }
 
-    private var liveCanvas: some View {
+    private func liveVideoRect(in geometry: GeometryProxy, viewport: Anchor<CGRect>?) -> CGRect {
+        let bounds = CGRect(origin: .zero, size: geometry.size)
+        guard connected, media.duel != nil, !isMinimized else { return bounds }
+        // Resolve the space between the header and chat in the renderer's own coordinates.
+        let slot = viewport.map { geometry[$0].intersection(bounds) } ?? bounds
+        let area = cleanLiveView || slot.height < 80 || slot.isNull ? bounds : slot
+        let width = min(area.width, 720, area.height * 2.4)
+        let height = min(area.height, width * 0.8)
+        let top = cleanLiveView ? area.midY - height / 2 : area.minY
+        return CGRect(x: area.midX - width / 2, y: top, width: width, height: height)
+    }
+
+    private func liveCanvas(_ viewport: Anchor<CGRect>?) -> some View {
         GeometryReader { geometry in
+            let video = liveVideoRect(in: geometry, viewport: viewport)
             ZStack {
                 KakaTheme.base
                 if !displayingLiveVideo {
@@ -2710,8 +2752,21 @@ struct KakaNativeRoomView: View {
                     KakaTheme.base.opacity(0.55)
                 }
                 if connected {
-                    KakaNativeVideo(media: media, showsDuel: media.duel != nil && !isMinimized)
-                        .frame(width: geometry.size.width, height: geometry.size.height)
+                    KakaNativeVideo(media: media, showsDuel: media.duel != nil)
+                        .frame(width: video.width, height: video.height)
+                        .position(x: video.midX, y: video.midY)
+                    if let duel = media.duel, !media.duelReady {
+                        VStack(spacing: 8) {
+                            KakaPortrait(url: duel.opponentAvatar, size: min(64, video.width * 0.22, video.height * 0.4))
+                            if !isMinimized && video.height >= 120 {
+                                Text("Connecting…").font(.caption).foregroundStyle(KakaTheme.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(width: video.width / 2, height: video.height)
+                        .background(KakaTheme.surface)
+                        .position(x: video.midX + video.width / 4, y: video.midY)
+                    }
                 }
                 LinearGradient(stops: [
                     .init(color: .black.opacity(0.52), location: 0),
@@ -2719,7 +2774,7 @@ struct KakaNativeRoomView: View {
                     .init(color: .clear, location: 0.59),
                     .init(color: .black.opacity(0.74), location: 1),
                 ], startPoint: .top, endPoint: .bottom)
-                .opacity(cleanLiveView ? 0 : 1)
+                .opacity(cleanLiveView || (media.duel != nil && !isMinimized) ? 0 : 1)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipShape(RoundedRectangle(cornerRadius: isMinimized ? 15 : 0))
@@ -2811,43 +2866,47 @@ struct KakaNativeRoomView: View {
         }
     }
 
-    @ViewBuilder
     private func duelScoreStrip(_ duel: KakaRealtimeMedia.LiveDuel, remainingSeconds: Int?) -> some View {
-        let score = HStack(spacing: 0) {
-            Text(duel.hostScore)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .foregroundStyle(KakaTheme.liveAccent)
-            VStack(spacing: 2) {
-                Text("PK")
-                    .foregroundStyle(KakaTheme.ink)
-                if let remainingSeconds {
-                    Text(verbatim: String(format: "%d:%02d", remainingSeconds / 60, remainingSeconds % 60))
-                        .foregroundStyle(KakaTheme.muted)
+        let host = duel.hostName.isEmpty ? (current.host?.name ?? current.title) : duel.hostName
+        let opponent = duel.opponentName.isEmpty ? "Opponent" : duel.opponentName
+        let clock = remainingSeconds.map { String(format: "%d:%02d", $0 / 60, $0 % 60) }
+        return HStack(spacing: 0) {
+            duelSide(name: host, score: duel.hostScore, isHost: true)
+            VStack(spacing: 1) {
+                Text("PK").font(.subheadline.weight(.black))
+                if let clock {
+                    Text(verbatim: clock).font(.caption2.monospacedDigit().weight(.semibold))
                 }
             }
-            Text(duel.opponentScore)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 12)
-                .foregroundStyle(KakaTheme.voiceAccent)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 54)
+            .layoutPriority(1)
+            duelSide(name: opponent, score: duel.opponentScore, isHost: false)
         }
-        .font(.caption.weight(.bold).monospacedDigit())
-        .padding(.vertical, 7)
-        .background(KakaTheme.base.opacity(0.8), in: Capsule())
-        let description = "Duel score. Host \(duel.hostScore), opponent \(duel.opponentScore)"
-        let remainingDescription = remainingSeconds.map { "Time remaining \($0 / 60) minutes \($0 % 60) seconds" } ?? ""
-        if duel.ranking != nil, connected, let visit, runtime.owns(visit) {
-            Button { activeSheet = .duelRanking } label: {
-                score.frame(minHeight: 44).contentShape(Rectangle())
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .background(KakaTheme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        // The native renderer always puts the current room on the physical left.
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+        .accessibilityValue(media.duelReady ? "Opponent live" : "Connecting to opponent")
+    }
+
+    private func duelSide(name: String, score: Int64?, isHost: Bool) -> some View {
+        let accent = isHost ? KakaTheme.liveAccent : KakaTheme.voiceAccent
+        return VStack(alignment: isHost ? .leading : .trailing, spacing: 1) {
+            Text(verbatim: name).font(.caption.weight(.semibold))
+            if let score {
+                Text(score.formatted()).font(.subheadline.monospacedDigit().weight(.bold))
+                    .foregroundStyle(accent)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(description)
-            .accessibilityValue(remainingDescription)
-            .accessibilityHint("Opens the PK rankings")
-        } else {
-            score.accessibilityLabel(description)
-                .accessibilityValue(remainingDescription)
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: isHost ? .leading : .trailing)
+        .background(accent.opacity(0.15))
     }
 
     private var roomOptionsButton: some View {
@@ -4085,7 +4144,7 @@ struct KakaNativeRoomView: View {
         lastSeatNoticeRefresh = -Double.infinity
         seatRefreshFailed = false
         showingLiveExit = false
-        if let sheet = activeSheet, [.gifts, .voiceGifts, .ranking, .duelRanking, .wishlist, .people, .voiceManagement, .voiceInvite, .voiceMusic, .voiceExpressions].contains(sheet) {
+        if let sheet = activeSheet, [.gifts, .voiceGifts, .ranking, .wishlist, .people, .voiceManagement, .voiceInvite, .voiceMusic, .voiceExpressions].contains(sheet) {
             activeSheet = nil
         }
         stopBeat()
@@ -5707,7 +5766,6 @@ struct KakaNativeChatView: View {
 @MainActor
 struct KakaPeerGiftSheet: View {
     @EnvironmentObject private var store: KakaNativeStore
-    @Environment(\.dynamicTypeSize) private var textSize
     let recipientName: String
     let showsQuantity: Bool
     let loadCatalog: @MainActor () async throws -> KakaPeerGifts.Catalog
@@ -5726,31 +5784,8 @@ struct KakaPeerGiftSheet: View {
 
     var body: some View {
         KakaGiftTray(title: "Gifts for \(recipientName)", accent: KakaTheme.accent, locked: busy,
-                     showsDock: catalog != nil || uncertain,
-                     refresh: busy || uncertain || selection != nil ? nil : refreshCatalog) {
-            if let selection {
-                KakaGiftTrayReceipt(line: "\(quantity) × \(selection.name)", recipients: recipientName,
-                                    total: cost(selection), artwork: selection.image, accent: KakaTheme.accent)
-            } else if let catalog, !catalog.gifts.isEmpty {
-                if showsQuantity {
-                    KakaGiftTrayPresets(quantity: $quantity, amounts: [1, 5, 10, 99], accent: KakaTheme.accent)
-                        .disabled(busy || uncertain)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 144 : 88), spacing: 8)],
-                          spacing: 8) {
-                    ForEach(catalog.gifts, id: \.id) { gift in
-                        KakaGiftTrayTile(name: gift.name, price: cost(gift), picture: gift.image,
-                                         accent: KakaTheme.accent, selected: false) { selection = gift }
-                            .disabled(busy || uncertain || catalog.balance < gift.cost * Decimal(quantity))
-                    }
-                }
-            } else if let catalog, catalog.gifts.isEmpty {
-                KakaGiftTrayEmpty(title: feedback.isEmpty ? "No gifts available." : feedback)
-            }
-            if busy { KakaRhythmProgress(title: selection == nil ? "Loading gifts" : "Sending gift") }
-            if !feedback.isEmpty, catalog?.gifts.isEmpty != true {
-                KakaGiftTrayStatus(message: feedback)
-            }
+                     showsDock: catalog != nil || uncertain, refresh: refreshAction) {
+            peerGiftItems
         } dock: {
             peerGiftDock
         }
@@ -5758,7 +5793,60 @@ struct KakaPeerGiftSheet: View {
         .task { await load() }
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .sheet(isPresented: $wallet, onDismiss: { Task { await load() } }) { KakaStudioWalletView() }
+        .sheet(isPresented: $wallet, onDismiss: { refreshCatalog() }) { KakaStudioWalletView() }
+    }
+
+    private var refreshAction: (() -> Void)? {
+        guard !busy, !uncertain, selection == nil else { return nil }
+        return { self.refreshCatalog() }
+    }
+
+    @ViewBuilder
+    private var peerGiftItems: some View {
+        if let gift = selection {
+            KakaGiftTrayReceipt(line: "\(quantity) × \(gift.name)", recipients: recipientName,
+                                total: cost(gift), artwork: gift.image, accent: KakaTheme.accent)
+        } else if let catalog {
+            if catalog.gifts.isEmpty {
+                KakaGiftTrayEmpty(title: feedback.isEmpty ? "No gifts available." : feedback)
+            } else {
+                if showsQuantity {
+                    KakaGiftTrayPresets(quantity: $quantity, amounts: [1, 5, 10, 99], accent: KakaTheme.accent)
+                        .disabled(busy || uncertain)
+                }
+                PeerGiftGrid(catalog: catalog, quantity: quantity, locked: busy || uncertain) { gift in
+                    self.selection = gift
+                }
+            }
+        }
+        if busy { KakaRhythmProgress(title: selection == nil ? "Loading gifts" : "Sending gift") }
+        if !feedback.isEmpty, catalog?.gifts.isEmpty != true {
+            KakaGiftTrayStatus(message: feedback)
+        }
+    }
+
+    @MainActor
+    private struct PeerGiftGrid: View {
+        @Environment(\.dynamicTypeSize) private var textSize
+        let catalog: KakaPeerGifts.Catalog
+        let quantity: Int
+        let locked: Bool
+        let select: (KakaPeerGifts.Gift) -> Void
+
+        var body: some View {
+            let minimum: CGFloat = textSize.isAccessibilitySize ? 144 : 88
+            let column = GridItem(.adaptive(minimum: minimum), spacing: 8)
+            LazyVGrid(columns: [column], spacing: 8) {
+                ForEach(catalog.gifts) { gift in
+                    let total: Decimal = gift.cost * Decimal(quantity)
+                    KakaGiftTrayTile(name: gift.name, price: KakaLiveGifts.display(total), picture: gift.image,
+                                     accent: KakaTheme.accent, selected: false) {
+                        select(gift)
+                    }
+                    .disabled(locked || catalog.balance < total)
+                }
+            }
+        }
     }
 
     private var peerGiftDock: some View {
@@ -7043,7 +7131,6 @@ private struct KakaRoomGiftSheet: View {
     @State private var giftID: Int64?
     @State private var choice: KakaLiveGift?
     @State private var quantity = 1
-    @State private var duelGift = false
     @State private var showsWallet = false
     @State private var hasCatalog = false
 
@@ -7051,7 +7138,7 @@ private struct KakaRoomGiftSheet: View {
     private let presets = [1, 5, 10, 99]
 
     var body: some View {
-        KakaGiftTray(title: duelGift ? "PK gifts" : "Live gifts", accent: KakaTheme.liveAccent, locked: busy,
+        KakaGiftTray(title: "Live gifts", accent: KakaTheme.liveAccent, locked: busy,
                      showsDock: choice != nil || !balance.isEmpty || !gifts.isEmpty,
                      refresh: busy || choice != nil ? nil : { Task { await fetch() } }) {
             if let choice {
@@ -7161,7 +7248,6 @@ private struct KakaRoomGiftSheet: View {
             guard !Task.isCancelled, store.session?.token == session, KakaNativeRoomRuntime.shared.owns(visit) else { return }
             balance = fields["balance"] as? String ?? ""
             host = fields["host"] as? String ?? room.host?.name ?? "the host"
-            duelGift = fields["duel"] as? Bool == true
             gifts = KakaLiveGift.catalog(fields)
             hasCatalog = true
             if selectedGift == nil { giftID = nil }
@@ -7275,7 +7361,6 @@ private struct KakaRankingSheet: View {
     private let room: KakaNativeRoom?
     private let visit: UUID?
     private let voiceDirectory: Bool
-    private let duel: KakaRealtimeMedia.LiveDuel.Ranking?
     @State private var selection: Selection
     @State private var entries: [Entry] = []
     @State private var ownEntry: Entry?
@@ -7284,7 +7369,7 @@ private struct KakaRankingSheet: View {
     @State private var loadError = ""
 
     private enum Board: String {
-        case wealth, charm, contribution, honor, room, family, duelHost, duelOpponent
+        case wealth, charm, contribution, honor, room, family
 
         var title: String {
             switch self {
@@ -7294,8 +7379,6 @@ private struct KakaRankingSheet: View {
             case .room: return "Rooms"
             case .family: return "Party wealth"
             case .honor: return "Honor"
-            case .duelHost: return "Host"
-            case .duelOpponent: return "Opponent"
             }
         }
     }
@@ -7347,19 +7430,16 @@ private struct KakaRankingSheet: View {
         }
     }
 
-    init(room: KakaNativeRoom? = nil, visit: UUID? = nil, duel: KakaRealtimeMedia.LiveDuel.Ranking? = nil,
-         voiceDirectory: Bool = false) {
+    init(room: KakaNativeRoom? = nil, visit: UUID? = nil, voiceDirectory: Bool = false) {
         self.voiceDirectory = voiceDirectory
         self.room = room
         self.visit = visit
-        self.duel = duel
-        let firstBoard: Board = duel != nil ? .duelHost : (room?.kind == .voice ? .contribution : .wealth)
+        let firstBoard: Board = room?.kind == .voice ? .contribution : .wealth
         _selection = State(initialValue: Selection(board: firstBoard,
                                                    period: room?.kind == .live ? .now : .day))
     }
 
     private var boards: [Board] {
-        if duel != nil { return [.duelHost, .duelOpponent] }
         if voiceDirectory { return [.wealth, .charm, .room, .family] }
         if room?.kind == .voice { return [.contribution, .honor, .charm, .room, .wealth, .family] }
         return room == nil ? [.wealth, .charm] : []
@@ -7390,7 +7470,7 @@ private struct KakaRankingSheet: View {
     }
 
     private var rankingPanel: some View {
-        KakaRoomSheet(title: duel != nil ? "PK contributions" : (room == nil ? "Rankings" : "Room rankings"), locked: false) {
+        KakaRoomSheet(title: room == nil ? "Rankings" : "Room rankings", locked: false) {
             rankingFilters
             if loadedSelection != selection {
                 rankingCover { KakaRhythmProgress(title: "Loading rankings") }
@@ -7401,7 +7481,7 @@ private struct KakaRankingSheet: View {
                 }
             } else if entries.isEmpty && ownEntry == nil {
                 rankingCover {
-                    Text(duel != nil ? "No contributions yet." : "No rankings for this period.")
+                    Text("No rankings for this period.")
                         .font(.headline)
                 }
             } else {
@@ -7425,18 +7505,16 @@ private struct KakaRankingSheet: View {
                 .background(alignment: .bottom) { KakaTheme.line.frame(height: 1) }
                 .accessibilityLabel("Ranking category")
             }
-            if duel == nil {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(periods, id: \.self) { period in
-                            rankingChoice(period.title(liveRoom: room?.kind == .live), selected: selection.period == period, board: false) {
-                                selection.period = period
-                            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(periods, id: \.self) { period in
+                        rankingChoice(period.title(liveRoom: room?.kind == .live), selected: selection.period == period, board: false) {
+                            selection.period = period
                         }
                     }
                 }
-                .accessibilityLabel("Ranking period")
             }
+            .accessibilityLabel("Ranking period")
         }
     }
 
@@ -7583,22 +7661,19 @@ private struct KakaRankingSheet: View {
         let operation: String
         let fields: [String: Any]
         let rankingKind: KakaNativeRoom.Kind? = voiceDirectory ? .voice : room?.kind
-        switch (duel, rankingKind) {
-        case (.some(let duel), .live):
-            operation = "ranking.liveDuel"
-            fields = ["cometMarker": duel.id, "hostBadge": requested.board == .duelOpponent ? duel.opponentID : duel.hostID]
-        case (_, .live):
+        switch rankingKind {
+        case .live:
             operation = "ranking.liveRoom"
             fields = ["habitatTag": room?.serverID ?? 0,
                       "orbitGrade": requested.period == .day ? "today" : requested.period.rawValue]
-        case (_, .voice):
+        case .voice:
             operation = "ranking.voice.\(requested.board.rawValue)"
             var input: [String: Any] = ["rankType": requested.period.rawValue]
             if requested.board == .contribution || requested.board == .honor {
                 input["roomId"] = room?.serverID
             }
             fields = input
-        case (_, nil):
+        case nil:
             operation = "ranking.directory"
             fields = ["stageFormat": requested.board == .charm ? "anchor" : "wealth",
                       "orbitCycle": requested.period.rawValue]
@@ -7622,17 +7697,6 @@ private struct KakaRankingSheet: View {
                 let mine = (contents["myRank"] as? [String: Any]).flatMap { Entry($0, index: -1, voice: true, scoreField: "rankValue") }
                 if let id = mine?.userID, entries.contains(where: { $0.userID == id }) { ownEntry = nil }
                 else { ownEntry = mine }
-            } else if duel != nil {
-                guard let contents = source as? [String: Any],
-                      contents["gridBands"] == nil || contents["gridBands"] is NSNull || contents["gridBands"] is [[String: Any]] else {
-                    throw KakaRemoteClient.Fault.response
-                }
-                let rows = contents["gridBands"] as? [[String: Any]] ?? []
-                entries = rows.enumerated().compactMap { index, fields in
-                    Entry(fields, index: index, voice: false, scoreField: "cheerOffering", fallbackRank: Int64(index + 1))
-                }
-                .sorted { ($0.rank ?? .max, $0.id) < ($1.rank ?? .max, $1.id) }
-                ownEntry = nil
             } else {
                 let rows = KakaRoomFields.rows(source, keys: ["gridBands", "records", "roster", "data", "result", "nebulaPieces", "rankList"])
                 let scoreField = room == nil ? "tally" : "cheerSpend"
@@ -7654,12 +7718,7 @@ private struct KakaRankingSheet: View {
 
     private var isCurrentRoom: Bool {
         guard let visit else { return room == nil }
-        let runtime = KakaNativeRoomRuntime.shared
-        guard runtime.owns(visit) else { return false }
-        guard let duel else { return true }
-        guard let room, let session = store.session?.token else { return false }
-        return runtime.media.duel?.ranking == duel
-            && runtime.media.isLiveAudience(roomID: room.serverID, session: session, hostID: duel.hostID, channel: nil)
+        return KakaNativeRoomRuntime.shared.owns(visit)
     }
 }
 

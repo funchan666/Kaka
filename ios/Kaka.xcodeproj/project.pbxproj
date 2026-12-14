@@ -20,7 +20,6 @@
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		A3025E460B9A408C812BE1A1 /* KakaRemoteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1A2 /* KakaRemoteClient.swift */; };
 		A3025E460B9A408C812BE1A3 /* KakaServiceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1A4 /* KakaServiceBridge.swift */; };
-		D776C3B5E2484C27A840D121 /* KakaGroqVerse.swift in Sources */ = {isa = PBXBuildFile; fileRef = D776C3B5E2484C27A840D122 /* KakaGroqVerse.swift */; };
 		A3025E460B9A408C812BE1A5 /* KakaCommerce.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1A6 /* KakaCommerce.swift */; };
 		A3025E460B9A408C812BE1A8 /* KakaRealtimeMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1A9 /* KakaRealtimeMedia.swift */; };
 		A3025E460B9A408C812BE1B0 /* KakaRoomChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1B1 /* KakaRoomChat.swift */; };
@@ -61,7 +60,6 @@
 		A0601D2F13285146F22DD2C4 /* KakaNativeStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaNativeStore.swift; path = Kaka/KakaNativeStore.swift; sourceTree = "<group>"; };
 		A3025E460B9A408C812BE1A2 /* KakaRemoteClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaRemoteClient.swift; path = Kaka/KakaRemoteClient.swift; sourceTree = "<group>"; };
 		A3025E460B9A408C812BE1A4 /* KakaServiceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaServiceBridge.swift; path = Kaka/KakaServiceBridge.swift; sourceTree = "<group>"; };
-		D776C3B5E2484C27A840D122 /* KakaGroqVerse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaGroqVerse.swift; path = Kaka/KakaGroqVerse.swift; sourceTree = "<group>"; };
 		A3025E460B9A408C812BE1A6 /* KakaCommerce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaCommerce.swift; path = Kaka/KakaCommerce.swift; sourceTree = "<group>"; };
 		A3025E460B9A408C812BE1A9 /* KakaRealtimeMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaRealtimeMedia.swift; path = Kaka/KakaRealtimeMedia.swift; sourceTree = "<group>"; };
 		A3025E460B9A408C812BE1B1 /* KakaRoomChat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaRoomChat.swift; path = Kaka/KakaRoomChat.swift; sourceTree = "<group>"; };
@@ -117,7 +115,6 @@
 				57B8C9668D7141F096BBA7E4 /* KakaInbox.swift */,
 				A3025E460B9A408C812BE1A2 /* KakaRemoteClient.swift */,
 				A3025E460B9A408C812BE1A4 /* KakaServiceBridge.swift */,
-				D776C3B5E2484C27A840D122 /* KakaGroqVerse.swift */,
 				A3025E460B9A408C812BE1A6 /* KakaCommerce.swift */,
 				95FB9CFF3F613D48563CCE27 /* KakaRecordStore.swift */,
 				28C8FD81E6D24302BB08D9C2 /* KakaAccountStore.swift */,
@@ -355,7 +352,6 @@
 				57B8C9668D7141F096BBA7E3 /* KakaInbox.swift in Sources */,
 				A3025E460B9A408C812BE1A1 /* KakaRemoteClient.swift in Sources */,
 				A3025E460B9A408C812BE1A3 /* KakaServiceBridge.swift in Sources */,
-				D776C3B5E2484C27A840D121 /* KakaGroqVerse.swift in Sources */,
 				A3025E460B9A408C812BE1A5 /* KakaCommerce.swift in Sources */,
 				B45BBE4B3157677E728CF862 /* KakaNativeApp.swift in Sources */,
 				0D14653616D11F5B8E0B0959 /* KakaNativeStore.swift in Sources */,

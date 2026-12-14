@@ -204,26 +204,27 @@ struct KakaRemoteClient: Sendable {
         network = URLSession(configuration: ephemeral, delegate: DirectConnection(), delegateQueue: nil)
     }
 
-    #if DEBUG && targetEnvironment(simulator)
-    func generateVerse(_ verse: KakaGroqVerse, key: String) async throws -> Data {
-        // Reuse the redirect-blocking ephemeral session, never Kaka's identity headers.
-        try await verse.generate(using: network, key: key)
+    func signInOnDevice() async throws -> Data {
+        // Use the same Keychain-backed identifier in the request body and headers.
+        try await gateway("/_v2/auth/device/login", body: Self.json(["deviceNo": device]))
     }
-    #endif
 
     func gateway(_ path: String, body: Data, bearer: String? = nil, renewalHint: String? = nil,
                  pushToken: String? = nil) async throws -> Data {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         let url = try Self.endpoint(base: configuration.origin, path: path)
         if path.hasPrefix("/_v2/") {
-            guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
             var fields = [
                 "Content-Type": "application/json;charset=UTF-8",
                 "appId": configuration.appId, "deviceNo": device, "appVersion": version,
-                "language": "en", "Authorization": "Bearer " + bearer
+                "language": "en"
             ]
+            if path != "/_v2/auth/device/login" && path != "/_v2/auth/token/refresh" {
+                guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
+                fields["Authorization"] = "Bearer " + bearer
+            }
             fields["pushToken"] = pushToken
-            return try await send(url, body: body, headers: fields, cipher: cipher, success: [0])
+            return try await send(url, body: body, headers: fields)
         }
         var headers = [
             "Content-Type": "application/json;charset=UTF-8",
@@ -237,7 +238,7 @@ struct KakaRemoteClient: Sendable {
         if let renewalHint { headers["X-Orbit-Renewal"] = renewalHint }
         if let pushToken { headers["X-Signal-Pulse"] = pushToken }
         let encrypted = try cipher.encrypt(body).map { String(format: "%02x", $0) }.joined()
-        return try await send(url, body: Data(encrypted.utf8), headers: headers, cipher: cipher, success: [0])
+        return try await send(url, body: Data(encrypted.utf8), headers: headers)
     }
 
     func normalizedMedia(_ data: Data, runtime: Runtime?) throws -> Data {
@@ -293,8 +294,9 @@ struct KakaRemoteClient: Sendable {
         return url
     }
 
-    private func send(_ url: URL, body: Data, headers: [String: String], cipher: AES, success: Set<Int>) async throws -> Data {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+    private func send(_ url: URL, body: Data, headers: [String: String]) async throws -> Data {
+        let timeout: TimeInterval = url.path.hasSuffix(KakaServiceBridge.verseEndpoint) ? 45 : 25
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.httpBody = body
         request.setValue("en", forHTTPHeaderField: "Accept-Language")
@@ -310,7 +312,7 @@ struct KakaRemoteClient: Sendable {
         guard (200...299).contains(http.statusCode) else { throw Fault.rejected(http.statusCode) }
         let envelope = try Self.object(response.0)
         guard let status = Self.userID(envelope["code"]), let code = Int(exactly: status) else { throw Fault.response }
-        guard success.contains(code) else { throw Fault.rejected(code) }
+        guard code == 0 else { throw Fault.rejected(code) }
         let result = envelope["result"] ?? NSNull()
         if let encrypted = result as? String, !encrypted.isEmpty {
             let plaintext = try cipher.decryptHex(encrypted)

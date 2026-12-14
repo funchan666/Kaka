@@ -26,6 +26,7 @@ final class KakaRealtimeMedia: ObservableObject {
     @Published private(set) var hasReceivedLiveFrame = false
     @Published private(set) var hasRenderedLiveHostFrame = false
     @Published private(set) var duel: LiveDuel?
+    @Published private(set) var duelReady = false
     @Published private(set) var liveQuality = LiveQuality(
         rawValue: UserDefaults.standard.string(forKey: LiveQuality.preferenceKey) ?? ""
     ) ?? .high
@@ -45,24 +46,55 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     struct LiveDuel: Equatable {
-        struct Ranking: Equatable {
-            let id: String
-            let hostID: Int64
-            let opponentID: Int64
-
-            static func validID(_ id: String) -> Bool {
-                !id.isEmpty && id.utf8.count <= 128
-                    && id.trimmingCharacters(in: .whitespacesAndNewlines) == id
-                    && id.rangeOfCharacter(from: .controlCharacters) == nil
-            }
-        }
-
+        let id: String
         let opponent: UInt
+        let opponentRoomID: Int64?
         let channel: String
-        let hostScore: String
-        let opponentScore: String
-        let ranking: Ranking?
+        let hostName: String
+        let opponentName: String
+        let opponentAvatar: URL?
+        let hostScore: Int64?
+        let opponentScore: Int64?
         let countdownEndsAtUptime: TimeInterval?
+
+        // The server chooses both hosts. Scores and timing are optional presentation data.
+        static func current(roomID: Int64, hostID: Int64, channel: String, session: UUID) async throws -> Self? {
+            let data = try await KakaAccountStore.shared.call(path: "/_v2/discover/live/pk/detail",
+                body: try KakaRemoteClient.json(["roomId": roomID]), session: session)
+            let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            if value is NSNull { return nil }
+            guard let info = value as? [String: Any] else { throw Failure.invalidRoom }
+            if info.isEmpty { return nil }
+            guard let status = KakaRemoteClient.userID(info["pkStatus"]), status >= 0 else { throw Failure.invalidRoom }
+            guard status > 0 else { return nil }
+
+            let rightChannel = KakaRoomFields.text(info, "rightAgoraChannelId")
+            let rightRoom = KakaRoomFields.id(info, keys: ["rightRoomId"])
+            guard KakaRemoteClient.userID(info["roomId"]) == roomID,
+                  KakaRemoteClient.userID(info["leftUserId"]) == hostID,
+                  KakaRoomFields.text(info, "leftAgoraChannelId") == channel,
+                  let right = KakaRoomFields.id(info, keys: ["rightUserId"]), right != hostID,
+                  let uid = UInt32(exactly: right), rightRoom != roomID,
+                  rightChannel != channel, (1...64).contains(rightChannel.utf8.count),
+                  rightChannel.rangeOfCharacter(from: .controlCharacters) == nil else { throw Failure.invalidRoom }
+
+            func score(_ key: String) -> Int64? {
+                guard let value = KakaRemoteClient.userID(info[key]), value >= 0 else { return nil }
+                return value
+            }
+            let seconds = score("remainSeconds") ?? 0
+            let round = score("pkDuration") ?? 0
+            let milliseconds = round > 0 ? round : (score("pkPunishingDuration") ?? 0)
+            let remaining = seconds > 0 ? TimeInterval(seconds) : TimeInterval(milliseconds) / 1000
+            let deadline: TimeInterval? = remaining > 0 && remaining <= TimeInterval(Int32.max)
+                ? ProcessInfo.processInfo.systemUptime + remaining : nil
+            return Self(id: KakaRoomFields.text(info, "pkId"), opponent: UInt(uid), opponentRoomID: rightRoom,
+                        channel: rightChannel, hostName: KakaRoomFields.text(info, "leftName"),
+                        opponentName: KakaRoomFields.text(info, "rightName"),
+                        opponentAvatar: KakaRoomFields.url(KakaRoomFields.text(info, "rightAvatar")),
+                        hostScore: score("leftScore"), opponentScore: score("rightScore"),
+                        countdownEndsAtUptime: deadline)
+        }
     }
 
     enum PrivateVideoEvent { case remoteFrame, ended }
@@ -151,7 +183,7 @@ final class KakaRealtimeMedia: ObservableObject {
         let locked: Bool
         let seatMicEnabled: Bool?
         let hostSeat: Bool?
-        var permitted: Bool { seatMicEnabled != false }
+        var permitted: Bool { type == 2 && !locked && seatMicEnabled != false }
         let microphone: Bool
         let template: Int64
         let name: String
@@ -202,10 +234,8 @@ final class KakaRealtimeMedia: ObservableObject {
     private var duelCallbacks: EventReceiver?
     private var duelLease = UUID()
     private var duelDeparture: UUID?
-    private var duelTarget: LiveDuel?
-    private var duelStartedAt: Date?
+    private var duelStartedAt: TimeInterval?
     private var duelFrame: CGRect?
-    private var duelReady = false
     #endif
 
     init() {
@@ -356,7 +386,7 @@ final class KakaRealtimeMedia: ObservableObject {
         liveQuality = quality
         UserDefaults.standard.set(quality.rawValue, forKey: LiveQuality.preferenceKey)
         engine.setRemoteVideoStream(host, type: quality.streamType)
-        if let connection = duelConnection, let opponent = duelTarget?.opponent {
+        if let connection = duelConnection, let opponent = duel?.opponent {
             engine.setRemoteVideoStreamEx(opponent, type: quality.streamType, connection: connection)
         }
         #endif
@@ -853,9 +883,10 @@ final class KakaRealtimeMedia: ObservableObject {
                                     messagingRoom: text(room, "yxRoomId"))
             try verify(attempt)
             let channel = text(room, "agoraChannelId")
-            guard text(room, "roomStatus") != "2", !channel.isEmpty else { throw Failure.invalidRoom }
             room["roomId"] = roomID
-            admittedVoiceRoom = KakaNativeRoom.parse(room, kind: .voice)
+            guard !channel.isEmpty, !text(room, "yxRoomId").isEmpty,
+                  let admitted = KakaNativeRoom.parse(room, kind: .voice) else { throw Failure.invalidRoom }
+            admittedVoiceRoom = admitted
             voiceUser = userID
             roomTemplate = Int64(text(room, "roomTempId")) ?? 0
             voiceRoomLocked = KakaVoiceManagementContext.flag(room, "lockRoomFlag", "lockFlag")
@@ -865,7 +896,8 @@ final class KakaRealtimeMedia: ObservableObject {
             voiceBackdrop = KakaRoomFields.url(text(room, "bigImgUrl", "bgImgUrl"))
             let token = try await service("/_v2/discover/rtc/user-token", session: session)
             let credential = text(token, "rtcToken")
-            guard let listener = identifier(text(token, "uid")), !credential.isEmpty else { throw Failure.invalidRoom }
+            guard KakaRemoteClient.userID(token["uid"]) == userID,
+                  let listener = identifier(text(token, "uid")), !credential.isEmpty else { throw Failure.invalidRoom }
             return Admission(mode: mode, roomID: roomID, session: session, channel: channel,
                              credential: credential, listener: listener, host: nil)
         case .privateCall:
@@ -1026,10 +1058,16 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func queuePosition(_ room: Admission, attempt: UUID) async throws -> Int64? {
-        let value = try await party("seat/getQueueSeatList", fields: ["roomId": room.roomID, "pageSize": 100], admission: room)
-        try verify(attempt)
-        guard let index = Int64(text(value as? [String: Any] ?? [:], "myIndex")), index > 0 else { return nil }
-        return index
+        var offset = 0
+        var seen = Set<Int64>()
+        while true {
+            try verify(attempt)
+            let page = try await KakaVoiceManagementContext.queuePage(roomID: room.roomID, session: room.session, offset: offset)
+            try verify(attempt)
+            if let index = page.myIndex { return Int64(offset + index) }
+            guard let next = page.nextOffset, let first = page.firstUser, seen.insert(first).inserted else { return nil }
+            offset = next
+        }
     }
 
     private func seatPayload(queuePosition: Int64? = nil) -> [String: Any] {
@@ -1160,6 +1198,11 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func startPublishing(attempt: UUID) async throws {
+        try verify(attempt)
+        guard connected, admission?.mode == .voice, presenceReady,
+              let seat = ownedSeat, seat.user == voiceUser, seat.permitted, seat.microphone else {
+            throw Failure.seat
+        }
         if microphone { return }
         guard let engine else { throw Failure.connection }
         let audioSession = AVAudioSession.sharedInstance()
@@ -1211,114 +1254,72 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func watchDuel(in room: Admission, attempt: UUID) {
+        guard room.mode == .live, let host = room.host else { return }
         duelWatch?.cancel()
         duelWatch = Task { @MainActor [weak self] in
             guard let self else { return }
-            var phase = 0
             var failures = 0
-            var nextRoomCheck = Date.distantPast
             while !Task.isCancelled, lease == attempt, connected {
                 do {
-                    if Date() >= nextRoomCheck {
-                        phase = try await duelRoomPhase(room, attempt: attempt)
-                        nextRoomCheck = Date().addingTimeInterval(15)
-                    }
-                    if [3, 4, 5, 6, 7, 8, 10].contains(phase) {
-                        phase = try await refreshDuel(room, attempt: attempt)
-                    } else {
+                    let match = try await LiveDuel.current(roomID: room.roomID, hostID: Int64(host),
+                                                           channel: room.channel, session: room.session)
+                    try verify(attempt)
+                    failures = 0
+                    if let match, match.opponent != room.listener {
+                        await showDuel(match, room: room, attempt: attempt)
+                    } else if duel != nil {
                         removeDuel()
                     }
-                    failures = 0
                 } catch {
                     guard !Task.isCancelled, lease == attempt else { return }
                     failures += 1
-                    if failures >= 3 { removeDuel() }
+                    if (error as? Failure) == .invalidRoom || failures >= 3 { removeDuel() }
                 }
-                let interval: UInt64 = [3, 4, 5, 6, 7, 8, 10].contains(phase) ? 3 : 15
+                let interval: UInt64 = duel == nil ? 8 : 3
                 do { try await Task.sleep(nanoseconds: interval * 1_000_000_000) } catch { return }
             }
         }
     }
 
-    private func duelRoomPhase(_ room: Admission, attempt: UUID) async throws -> Int {
-        let result = try await service("/nebula/studio/retrieve", fields: ["habitatTag": room.roomID], session: room.session)
-        try verify(attempt)
-        let data = result["venueBrief"] as? [String: Any] ?? result
-        let host = data["anchor"] as? [String: Any] ?? data["anchorInfo"] as? [String: Any] ?? data
-        let verifiedHost = identifier(text(host, "voyagerBadge", "orbitMark")) ?? identifier(text(data, "voyagerBadge"))
-        guard Int64(text(data, "habitatTag", "orbitMark")) == room.roomID, verifiedHost == room.host,
-              text(data, "studioRoute", "venueKey") == room.channel else { throw Failure.invalidRoom }
-        return Int(text(result, "beaconCondition")) ?? Int(text(data, "beaconCondition")) ?? 0
+    private func showDuel(_ target: LiveDuel, room: Admission, attempt: UUID) async {
+        let currentStream = duel?.opponent == target.opponent && duel?.channel == target.channel
+            && duel?.opponentRoomID == target.opponentRoomID
+        let timedOut = duelStartedAt.map { ProcessInfo.processInfo.systemUptime - $0 >= 12 } ?? false
+        if duelConnection != nil && (!currentStream || timedOut) { disconnectOpponent() }
+        if duel != target { duel = target }
+        guard duelConnection == nil, duelDeparture == nil else { return }
+        // The PK remains visible during a secondary stream retry. Never rejoin the main channel here.
+        do {
+            let token = try await opponentToken(target, room: room)
+            try verify(attempt)
+            guard duel == target, connected, duelConnection == nil else { return }
+            try attachDuel(target, token: token, room: room, attempt: attempt)
+        } catch {
+            // A failed viewer credential or join can be retried on the next confirmed snapshot.
+            return
+        }
     }
 
-    private func refreshDuel(_ room: Admission, attempt: UUID) async throws -> Int {
-        let response = try await service("/nebula/duel/brief", fields: ["habitatTag": room.roomID], session: room.session)
-        try verify(attempt)
-        let reportedRoom = text(response, "habitatTag")
-        let reportedHost = text(response, "fanBadge")
-        let reportedChannel = text(response, "curtainRelay")
-        guard reportedRoom.isEmpty || reportedRoom == "0" || Int64(reportedRoom) == room.roomID,
-              reportedHost.isEmpty || reportedHost == "0" || identifier(reportedHost) == room.host,
-              reportedChannel.isEmpty || reportedChannel == room.channel,
-              let phase = Int(text(response, "beaconCondition")) else { throw Failure.invalidRoom }
-        guard [7, 8].contains(phase) else {
-            removeDuel()
-            return phase
-        }
-        let channel = text(response, "flankRelayId")
-        let hostScore = text(response, "spotlightScore")
-        let opponentScore = text(response, "flankTally")
-        guard let opponent = identifier(text(response, "flankPilotTag")), opponent != room.host,
-              opponent != room.listener, !channel.isEmpty, channel != room.channel, channel.utf8.count <= 64,
-              let own = Decimal(string: hostScore), own >= 0, hostScore.count <= 24,
-              let other = Decimal(string: opponentScore), other >= 0, opponentScore.count <= 24 else {
-            throw Failure.invalidRoom
-        }
-        let duelID = text(response, "cometMarker")
-        let ranking: LiveDuel.Ranking?
-        if let host = room.host, let hostID = Int64(exactly: host), let opponentID = Int64(exactly: opponent),
-           LiveDuel.Ranking.validID(duelID) {
-            ranking = LiveDuel.Ranking(id: duelID, hostID: hostID, opponentID: opponentID)
+    private func opponentToken(_ target: LiveDuel, room: Admission) async throws -> String {
+        let credentials: [String: Any]
+        if let id = target.opponentRoomID {
+            credentials = try await service("/_v2/discover/live/rtc/token", fields: ["roomId": id], session: room.session)
+            guard text(credentials, "channelId") == target.channel else { throw Failure.invalidRoom }
         } else {
-            ranking = nil
+            // Only a channel-independent token can be used without the opponent's room ID.
+            credentials = try await service("/_v2/discover/rtc/user-token", session: room.session)
+            guard text(credentials, "channelId").isEmpty else { throw Failure.invalidRoom }
         }
-        let remaining: TimeInterval?
-        if let seconds = KakaRemoteClient.userID(response["intervalTicks"]),
-           (0...Int64(Int32.max)).contains(seconds) {
-            remaining = TimeInterval(seconds)
-        } else if let milliseconds = KakaRemoteClient.userID(response["transitSpan"]),
-                  (0...(Int64(Int32.max) * 1_000)).contains(milliseconds) {
-            remaining = TimeInterval(milliseconds) / 1_000
-        } else {
-            remaining = nil
-        }
-        let target = LiveDuel(opponent: opponent, channel: channel, hostScore: hostScore,
-                              opponentScore: opponentScore, ranking: ranking,
-                              countdownEndsAtUptime: remaining.map { ProcessInfo.processInfo.systemUptime + $0 })
-        if duelConnection?.channelId == channel, duelTarget?.opponent == opponent,
-           duelStartedAt.map({ Date().timeIntervalSince($0) < 12 }) ?? true {
-            duelTarget = target
-            if duel != nil && duel != target { duel = target }
-            return phase
-        }
-        removeDuel()
-        guard duelDeparture == nil else { return phase }
-        let authorization = try await service("/nebula/relay/identity-pass", session: room.session)
-        try verify(attempt)
-        try attachDuel(target, authorization: authorization, room: room, attempt: attempt)
-        return phase
+        let token = text(credentials, "rtcToken")
+        guard identifier(text(credentials, "uid")) == room.listener, !token.isEmpty else { throw Failure.invalidRoom }
+        return token
     }
 
-    private func attachDuel(_ target: LiveDuel, authorization: [String: Any], room: Admission, attempt: UUID) throws {
-        let token = text(authorization, "relayPass")
-        let supplied = text(authorization, "starBadge")
-        let listener = supplied.isEmpty ? room.listener : identifier(supplied)
-        let channel = text(authorization, "venueKey")
-        guard let engine, connected, let listener, listener != target.opponent, !token.isEmpty,
-              channel.isEmpty || channel == target.channel else { throw Failure.invalidRoom }
+    private func attachDuel(_ target: LiveDuel, token: String, room: Admission, attempt: UUID) throws {
+        guard let engine, room.mode == .live else { throw Failure.invalidRoom }
         let connection = AgoraRtcConnection()
         connection.channelId = target.channel
-        connection.localUid = listener
+        connection.localUid = room.listener
         let marker = UUID()
         let receiver = EventReceiver { [weak self] event in
             Task { @MainActor [weak self] in self?.consumeDuel(event, room: room, attempt: attempt, marker: marker) }
@@ -1335,46 +1336,41 @@ final class KakaRealtimeMedia: ObservableObject {
         duelLease = marker
         duelConnection = connection
         duelCallbacks = receiver
-        duelTarget = target
-        duelStartedAt = Date()
+        duelStartedAt = ProcessInfo.processInfo.systemUptime
     }
 
     private func consumeDuel(_ event: Event, room: Admission, attempt: UUID, marker: UUID) {
         guard lease == attempt, duelLease == marker, let engine, let connection = duelConnection,
-              let target = duelTarget else { return }
+              let target = duel else { return }
         switch event {
         case let .joined(channel, listener):
-            guard channel == target.channel, listener == connection.localUid else { removeDuel(); return }
+            guard channel == target.channel, listener == connection.localUid else { disconnectOpponent(); return }
             let canvas = AgoraRtcVideoCanvas()
             canvas.uid = target.opponent
             canvas.view = duelVideoView
             canvas.renderMode = .hidden
-            guard engine.setupRemoteVideoEx(canvas, connection: connection) == 0 else { removeDuel(); return }
+            guard engine.setupRemoteVideoEx(canvas, connection: connection) == 0 else { disconnectOpponent(); return }
             engine.setRemoteVideoStreamEx(target.opponent, type: liveQuality.streamType, connection: connection)
+            updateDuelVideoVisibility()
+        case let .video(uid, rendered):
+            guard uid == target.opponent, rendered else { return }
             duelStartedAt = nil
-            duel = target
-        case .video(let uid, _):
-            guard uid == target.opponent else { return }
             duelReady = true
             updateDuelVideoVisibility()
-        case .departed(let uid):
-            if uid == target.opponent { removeDuel() }
+        case .videoFailed(let uid), .departed(let uid):
+            if uid == target.opponent { disconnectOpponent() }
         case .failure:
-            removeDuel()
+            disconnectOpponent()
         case .expiring:
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let authorization = try? await service("/nebula/relay/identity-pass", session: room.session)
+                guard let self, lease == attempt, duelLease == marker else { return }
+                let token = try? await opponentToken(target, room: room)
                 guard lease == attempt, duelLease == marker, let engine = self.engine,
                       let connection = duelConnection else { return }
-                let token = text(authorization ?? [:], "relayPass")
-                let uid = text(authorization ?? [:], "starBadge")
-                let channel = text(authorization ?? [:], "venueKey")
-                guard !token.isEmpty, uid.isEmpty || identifier(uid) == connection.localUid,
-                      channel.isEmpty || channel == connection.channelId else { removeDuel(); return }
+                guard let token else { disconnectOpponent(); return }
                 let options = AgoraRtcChannelMediaOptions()
                 options.token = token
-                if engine.updateChannelEx(with: options, connection: connection) != 0 { removeDuel() }
+                if engine.updateChannelEx(with: options, connection: connection) != 0 { disconnectOpponent() }
             }
         case .publication:
             break
@@ -1382,6 +1378,11 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func removeDuel() {
+        disconnectOpponent()
+        if duel != nil { duel = nil }
+    }
+
+    private func disconnectOpponent() {
         duelLease = UUID()
         if let engine, let connection = duelConnection {
             engine.muteAllRemoteAudioStreamsEx(true, connection: connection)
@@ -1389,7 +1390,7 @@ final class KakaRealtimeMedia: ObservableObject {
             disabled.autoSubscribeAudio = false
             disabled.autoSubscribeVideo = false
             engine.updateChannelEx(with: disabled, connection: connection)
-            if let target = duelTarget {
+            if let target = duel {
                 let canvas = AgoraRtcVideoCanvas()
                 canvas.uid = target.opponent
                 canvas.view = nil
@@ -1398,24 +1399,24 @@ final class KakaRealtimeMedia: ObservableObject {
             let callbacks = duelCallbacks
             let departure = UUID()
             duelDeparture = departure
-            engine.leaveChannelEx(connection, leaveChannelBlock: { [weak self] _ in
+            let result = engine.leaveChannelEx(connection, leaveChannelBlock: { [weak self] _ in
                 _ = callbacks
                 Task { @MainActor [weak self] in
                     if self?.duelDeparture == departure { self?.duelDeparture = nil }
                 }
             })
+            if result != 0 { duelDeparture = nil }
         }
         duelConnection = nil
         duelCallbacks = nil
-        duelTarget = nil
         duelStartedAt = nil
-        duelReady = false
-        if duel != nil { duel = nil }
+        if duelReady { duelReady = false }
         updateDuelVideoVisibility()
     }
 
     private func updateDuelVideoVisibility() {
-        guard let duelFrame, duelReady, duelConnection != nil, duel != nil else {
+        // Render under the avatar until Agora confirms the first displayed frame.
+        guard let duelFrame, duelConnection != nil, duel != nil else {
             duelVideoView.isHidden = true
             return
         }
@@ -1458,6 +1459,8 @@ final class KakaRealtimeMedia: ObservableObject {
             if rendered, admission.mode == .live, !hasRenderedLiveHostFrame { hasRenderedLiveHostFrame = true }
             if rendered, admission.mode == .privateCall { onPrivateVideoEvent?(.remoteFrame) }
             updateVideoVisibility()
+        case .videoFailed:
+            break
         case .departed(let uid):
             guard uid == admission.host else { return }
             if hasReceivedLiveFrame { hasReceivedLiveFrame = false }
@@ -1506,7 +1509,8 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private enum Event: Sendable {
-        case joined(String, UInt), video(UInt, rendered: Bool), departed(UInt), failure, expiring, publication(String, Bool)
+        case joined(String, UInt), video(UInt, rendered: Bool), videoFailed(UInt), departed(UInt)
+        case failure, expiring, publication(String, Bool)
     }
 
     private final class EventReceiver: NSObject, AgoraRtcEngineDelegate {
@@ -1527,6 +1531,7 @@ final class KakaRealtimeMedia: ObservableObject {
         nonisolated func rtcEngine(_ engine: AgoraRtcEngineKit, remoteVideoStateChangedOfUid uid: UInt, state: AgoraVideoRemoteState,
                        reason: AgoraVideoRemoteReason, elapsed: Int) {
             if state == .decoding { handle(.video(uid, rendered: false)) }
+            if state == .failed { handle(.videoFailed(uid)) }
         }
 
         nonisolated func rtcEngine(_ engine: AgoraRtcEngineKit, didOfflineOfUid uid: UInt, reason: AgoraUserOfflineReason) {

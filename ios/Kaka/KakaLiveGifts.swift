@@ -89,7 +89,7 @@ final class KakaLiveGifts {
              "image": gift.image, "available": offer.balance >= gift.cost]
         }
         return try KakaRemoteClient.json(["host": offer.host.name, "gifts": gifts,
-                                          "balance": Self.display(offer.balance), "duel": offer.duel != nil])
+                                          "balance": Self.display(offer.balance)])
     }
 
     private func quote(roomID: Int64, session: UUID, isAudience: Audience) async throws -> Offer {
@@ -100,9 +100,9 @@ final class KakaLiveGifts {
             Self.identifier($0, ["habitatTag", "orbitMark"]) == roomID ? $0 : nil
         } ?? result
         guard Self.identifier(room, ["habitatTag", "orbitMark"]) == roomID else { throw Failure.unavailable }
-        let rawDuel = result["beaconCondition"] ?? room["beaconCondition"]
+        let rawDuel = result["pkStatus"] ?? room["pkStatus"] ?? result["beaconCondition"] ?? room["beaconCondition"]
         let phase = rawDuel == nil || rawDuel is NSNull ? 0 : KakaRemoteClient.userID(rawDuel)
-        guard let phase, (0...10).contains(phase),
+        guard let phase, phase >= 0,
               ![room["onstage"], result["onstage"]].contains(where: { Self.flag($0) == false }) else {
             throw Failure.unavailable
         }
@@ -137,25 +137,12 @@ final class KakaLiveGifts {
     }
 
     private func duelContext(phase: Int64, roomID: Int64, host: Host, session: UUID) async throws -> Duel? {
-        guard [3, 4, 5, 6, 7, 8, 10].contains(phase) else { return nil }
-        let data = try await request("/nebula/duel/brief", fields: ["habitatTag": roomID], session: session)
-        let detail = try KakaRemoteClient.object(data)
-        for (key, expected) in [("habitatTag", roomID), ("fanBadge", host.id)] {
-            guard let value = detail[key], !(value is NSNull), (value as? String) != "" else { continue }
-            guard let id = KakaRemoteClient.userID(value), id == 0 || id == expected else { throw Failure.refresh }
-        }
-        let curtain = Self.first(detail, ["curtainRelay"])
-        guard curtain.isEmpty || curtain == host.channel,
-              let status = KakaRemoteClient.userID(detail["beaconCondition"]), (0...10).contains(status) else {
-            throw Failure.refresh
-        }
-        guard [7, 8].contains(status) else { return nil }
-        let id = Self.first(detail, ["cometMarker"])
-        let channel = Self.first(detail, ["flankRelayId"])
-        guard KakaRealtimeMedia.LiveDuel.Ranking.validID(id),
-              let opponent = Self.identifier(detail, ["flankPilotTag"]), opponent != host.id,
-              !channel.isEmpty, channel != host.channel, channel.utf8.count <= 64 else { throw Failure.refresh }
-        return Duel(id: id, opponent: opponent, channel: channel)
+        guard phase > 0 else { return nil }
+        guard let match = try await KakaRealtimeMedia.LiveDuel.current(roomID: roomID, hostID: host.id,
+                                                                      channel: host.channel, session: session) else { return nil }
+        guard !match.id.isEmpty, match.id.utf8.count <= 128,
+              match.id.rangeOfCharacter(from: .controlCharacters) == nil else { throw Failure.refresh }
+        return Duel(id: match.id, opponent: Int64(match.opponent), channel: match.channel)
     }
 
     private func send(_ gift: Gift, quantity: Int, room: Offer, isAudience: Audience) async throws -> Data {

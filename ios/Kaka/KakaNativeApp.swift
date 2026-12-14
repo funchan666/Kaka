@@ -547,279 +547,127 @@ struct KakaRhythmProgress: View {
     }
 }
 
-private enum KakaEntryPage: Equatable {
-    case welcome, login, register
-
-    var title: String { self == .register ? "Create account" : "Log in" }
-}
-
 private struct KakaEntryView: View {
     @EnvironmentObject private var store: KakaNativeStore
-    @Environment(\.dynamicTypeSize) private var dynamicType
-    @FocusState private var focused: Field?
-    @State private var page: KakaEntryPage = .welcome
-    @State private var name = ""
-    @State private var email = ""
-    @State private var password = ""
-    @State private var showsPassword = false
     @State private var accepted = false
-    @State private var policy: KakaNativePolicy?
-
-    private enum Field: Hashable { case name, email, password }
 
     var body: some View {
-        ZStack {
-            GeometryReader { geometry in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if page == .welcome {
-                            Spacer(minLength: 12)
-                            welcome.frame(maxWidth: 420, alignment: .leading)
-                            Spacer(minLength: 24)
-                        } else {
-                            KakaBackButton { go(.welcome) }
-                                .accessibilityLabel("Back to welcome")
-                            form.frame(maxWidth: 436)
-                            Spacer(minLength: 12)
-                        }
-                    }
-                    .padding(.horizontal, geometry.size.width < 300 ? 12 : 22)
-                    .padding(.vertical, 14)
-                    .frame(minHeight: geometry.size.height, alignment: .bottom)
-                    .frame(maxWidth: .infinity)
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 28)
+                    welcome
+                    Spacer(minLength: 44)
+                    actions
                 }
-            }
-            .accessibilityHidden(store.busy)
-            .allowsHitTesting(!store.busy)
-
-            if store.busy && page != .welcome {
-                KakaTheme.base.opacity(0.62).ignoresSafeArea()
-                VStack(spacing: 6) {
-                    KakaRhythmProgress(title: page == .login ? "Signing in…" : "Creating your account…")
-                    Text(page == .login ? "Signing in…" : "Creating your account…")
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                }
-                .foregroundColor(KakaTheme.ink)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 14)
-                .modifier(KakaControlSurface())
-                .padding(16)
+                .frame(maxWidth: 408)
+                .padding(.horizontal, viewport.size.width < 340 ? 16 : 28)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity, minHeight: viewport.size.height)
             }
         }
-        .sheet(item: $policy) { KakaNativePolicyView(policy: $0) }
+        .foregroundStyle(KakaTheme.ink)
     }
 
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Kaka")
-                .font(.system(.largeTitle, design: .rounded).weight(.heavy))
-                .foregroundStyle(KakaTheme.accent)
+        VStack(spacing: 22) {
+            Image("KakaBrand")
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: 100, maxHeight: 100)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .accessibilityLabel("Kaka")
                 .accessibilityAddTraits(.isHeader)
-            Text("Watch live, join a voice room or write your next verse.")
-                .font(.body)
-                .foregroundColor(KakaTheme.muted)
+            Text("Watch live, join a voice room, or write your next verse.")
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            authError
-            Button("Create account") { go(.register) }
-                .buttonStyle(KakaEntryButtonStyle(expands: true))
-                .padding(.top, 16)
-            Button("Log in") { go(.login) }
-                .buttonStyle(KakaEntryLinkStyle())
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: 305)
         }
-        .foregroundColor(KakaTheme.ink)
     }
 
-    private var form: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(page.title)
-                .font(.title.weight(.bold))
-                .accessibilityAddTraits(.isHeader)
-            fields
-
-            if page == .register {
-                Text("Use at least 8 characters for your password.")
+    private var actions: some View {
+        VStack(spacing: 12) {
+            if let error = store.error {
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(KakaTheme.liveAccent)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+            Text("Your account is linked to this device.")
+                .font(.footnote)
+                .foregroundStyle(KakaTheme.muted)
+            Button {
+                let consent = accepted
+                Task { await store.signInOnDevice(accepted: consent) }
+            } label: {
+                Text(store.busy ? "Signing in…" : "One-tap login")
+            }
+            .buttonStyle(KakaEntryButtonStyle(expands: true))
+            .disabled(!accepted || store.busy)
+            .accessibilityHint(accepted ? "" : "Agree to the terms below to sign in.")
+            if let terms = KakaNativePolicy.terms.published, let privacy = KakaNativePolicy.privacy.published {
+                consent(terms: terms, privacy: privacy)
+            } else {
+                Text("The terms and privacy policy are unavailable. Sign-in is paused.")
                     .font(.footnote)
-                    .foregroundColor(KakaTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(KakaTheme.muted)
             }
-            consent
-            authError
-            Button(page.title, action: submit)
-                .buttonStyle(KakaEntryButtonStyle(expands: true))
-            Button(page == .register ? "Log in instead" : "Create an account instead") {
-                go(page == .register ? .login : .register)
-            }
-            .buttonStyle(KakaEntryLinkStyle())
-            .frame(maxWidth: .infinity)
         }
-        .foregroundColor(KakaTheme.ink)
+        .multilineTextAlignment(.center)
     }
 
-    @ViewBuilder
-    private var authError: some View {
-        if let error = store.error {
-            Text(error)
-                .font(.callout)
-                .foregroundColor(Color(red: 1, green: 0.72, blue: 0.78))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.updatesFrequently)
-        }
-    }
-
-    private var fields: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if page == .register {
-                field("Stage name") {
-                    TextField("", text: $name, prompt: Text("Your stage name"))
-                        .textContentType(.nickname)
-                        .submitLabel(.next)
-                        .focused($focused, equals: .name)
-                        .onSubmit { focused = .email }
-                        .accessibilityLabel("Stage name")
-                }
-                Divider()
-            }
-            field("Email") {
-                TextField("", text: $email, prompt: Text("you@example.com"))
-                    .textContentType(.username)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.emailAddress)
-                    .submitLabel(.next)
-                    .focused($focused, equals: .email)
-                    .onSubmit { focused = .password }
-                    .accessibilityLabel("Email")
-            }
-            Divider()
-            field("Password") {
-                HStack(spacing: 8) {
-                    Group {
-                        if showsPassword {
-                            TextField("", text: $password, prompt: Text("Password"))
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                        } else {
-                            SecureField("", text: $password, prompt: Text("Password"))
-                        }
+    private func consent(terms: URL, privacy: URL) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                accepted.toggle()
+                store.error = nil
+            } label: {
+                KakaNativeImage(asset: "line-check.png")
+                    .frame(width: 15, height: 15)
+                    .foregroundStyle(KakaTheme.base)
+                    .opacity(accepted ? 1 : 0)
+                    .frame(width: 21, height: 21)
+                    .background(accepted ? KakaTheme.accent : KakaTheme.control,
+                                in: RoundedRectangle(cornerRadius: 5))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(accepted ? KakaTheme.accent : KakaTheme.muted)
                     }
-                    .textContentType(page == .register ? .newPassword : .password)
-                    .submitLabel(.go)
-                    .focused($focused, equals: .password)
-                    .onSubmit(submit)
-                    .accessibilityLabel("Password")
-                    Button(showsPassword ? "Hide" : "Show") { showsPassword.toggle() }
-                        .buttonStyle(KakaEntryLinkStyle())
-                        .accessibilityLabel(showsPassword ? "Hide password" : "Show password")
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(.caption.weight(.semibold)).foregroundColor(KakaTheme.muted)
-            content().font(.body).frame(minHeight: 44)
-        }
-        .padding(.top, 9)
-    }
-
-    private var consent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { accepted.toggle() } label: {
-                HStack(spacing: 10) {
-                    KakaNativeImage(asset: "line-check.png")
-                        .frame(width: 15, height: 15)
-                        .foregroundStyle(KakaTheme.base)
-                        .opacity(accepted ? 1 : 0)
-                        .frame(width: 21, height: 21)
-                        .background(accepted ? KakaTheme.accent : KakaTheme.control,
-                                    in: RoundedRectangle(cornerRadius: 5))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 5)
-                                .strokeBorder(accepted ? KakaTheme.accent : KakaTheme.muted)
-                        }
-                        .accessibilityHidden(true)
-                    Text("I agree to the terms and privacy policy")
-                        .font(.subheadline)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(store.busy)
             .accessibilityLabel("Agree to the Terms of Use and Privacy Policy")
             .accessibilityValue(accepted ? "Checked" : "Unchecked")
             .accessibilityAddTraits(accepted ? .isSelected : [])
-            if dynamicType.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 0) { policyLinks }
-            } else {
-                HStack(spacing: 10) { policyLinks }
-            }
+            Text(agreement(terms: terms, privacy: privacy))
+                .font(.footnote)
+                .foregroundStyle(KakaTheme.muted)
+                .tint(KakaTheme.accent)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    @ViewBuilder
-    private var policyLinks: some View {
-        Button("Terms of Use") { showPolicy(.terms) }
-            .buttonStyle(KakaEntryLinkStyle())
-        Button("Privacy Policy") { showPolicy(.privacy) }
-            .buttonStyle(KakaEntryLinkStyle())
-    }
-
-    private func showPolicy(_ document: KakaNativePolicy) {
-        focused = nil
-        policy = document
-    }
-
-    private func go(_ next: KakaEntryPage) {
-        focused = nil
-        password = ""
-        showsPassword = false
-        accepted = false
-        store.error = nil
-        page = next
-    }
-
-    private func submit() {
-        guard !store.busy else { return }
-        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let stageName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard accepted else {
-            store.error = "Agree to the Terms of Use and Privacy Policy to continue."
-            focused = nil
-            return
-        }
-        if page == .register && !(1...24).contains(stageName.utf16.count) {
-            store.error = "Enter a stage name of up to 24 characters."
-            focused = .name
-            return
-        }
-        if address.utf8.count > 254 || address.range(of: #"^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$"#, options: .regularExpression) == nil {
-            store.error = "Enter a valid email address."
-            focused = .email
-            return
-        }
-        let passwordLength = page == .register ? (8...64) : (6...64)
-        if password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !passwordLength.contains(password.count) {
-            store.error = page == .register ? "Use 8 to 64 characters." : "Enter a password with 6 to 64 characters."
-            focused = .password
-            return
-        }
-        let submittedPassword = password
-        let submittedName = page == .register ? stageName : nil
-        focused = nil
-        Task {
-            await store.authenticate(email: address, password: submittedPassword, name: submittedName, accepted: true)
-        }
+    private func agreement(terms: URL, privacy: URL) -> AttributedString {
+        var termsLink = AttributedString(KakaNativePolicy.terms.title)
+        termsLink.link = terms
+        termsLink.swiftUI.underlineStyle = .single
+        var privacyLink = AttributedString(KakaNativePolicy.privacy.title)
+        privacyLink.link = privacy
+        privacyLink.swiftUI.underlineStyle = .single
+        var text = AttributedString("I agree to the ")
+        text.append(termsLink)
+        text.append(AttributedString(" and "))
+        text.append(privacyLink)
+        return text
     }
 }
 
 private struct KakaEntryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
     var expands = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -831,18 +679,6 @@ private struct KakaEntryButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .frame(maxWidth: expands ? .infinity : nil, minHeight: expands ? 50 : 44)
             .modifier(KakaControlSurface(fill: expands ? KakaTheme.accent : KakaTheme.control))
-            .opacity(configuration.isPressed ? 0.82 : 1)
-    }
-}
-
-private struct KakaEntryLinkStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.callout.weight(.semibold))
-            .foregroundColor(KakaTheme.accent)
-            .multilineTextAlignment(.center)
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.72 : 1)
+            .opacity(!enabled ? 0.58 : (configuration.isPressed ? 0.82 : 1))
     }
 }
