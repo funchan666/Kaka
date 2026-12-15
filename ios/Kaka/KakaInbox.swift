@@ -48,7 +48,7 @@ struct KakaInbox: View {
             openingTask = nil
         }
         .sheet(item: $selected, onDismiss: { Task { await load() } }) { recipient in
-            KakaDirectChatSheet(recipient: recipient)
+            KakaDirectChatSheet(recipient: recipient, portrait: rows.first { $0.account == recipient.id }?.portrait)
         }
     }
 
@@ -63,6 +63,11 @@ struct KakaInbox: View {
                     .foregroundStyle(KakaTheme.muted)
                     .accessibilityHidden(true)
                 Text("No messages yet").font(.headline)
+                Text("Open a host’s profile and tap Message to start a conversation.")
+                    .font(.subheadline)
+                    .foregroundStyle(KakaTheme.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 270)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 36)
@@ -80,15 +85,18 @@ struct KakaInbox: View {
         } label: {
             HStack(alignment: .center, spacing: 12) {
                 if !textSize.isAccessibilitySize {
-                    KakaPortrait(url: row.portrait, size: 46)
+                    KakaPortrait(url: row.portrait, size: 52)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.name)
-                        .font(.body.weight(.semibold))
+                        .font(.body.weight(row.unread > 0 ? .bold : .medium))
                         .foregroundStyle(KakaTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     if !row.preview.isEmpty {
-                        Text(row.preview).font(.subheadline).foregroundStyle(KakaTheme.muted).lineLimit(2)
+                        Text(row.preview)
+                            .font(.subheadline.weight(row.unread > 0 ? .medium : .regular))
+                            .foregroundStyle(row.unread > 0 ? KakaTheme.ink : KakaTheme.muted)
+                            .lineLimit(textSize.isAccessibilitySize ? 4 : 2)
                     }
                     if textSize.isAccessibilitySize, let date = row.updated {
                         Text(date, style: .relative).font(.caption).foregroundStyle(KakaTheme.muted)
@@ -126,7 +134,7 @@ struct KakaInbox: View {
             .padding(.vertical, 11)
             .overlay(alignment: .bottom) {
                 KakaTheme.line.frame(height: 0.5)
-                    .padding(.leading, textSize.isAccessibilitySize ? 0 : 58)
+                    .padding(.leading, textSize.isAccessibilitySize ? 0 : 64)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
@@ -182,9 +190,10 @@ struct KakaInbox: View {
 @MainActor
 struct KakaDirectChatSheet: View {
     let recipient: KakaRoomChat.InboxRecipient
+    var portrait: URL? = nil
 
     var body: some View {
-        KakaRoomSheet(title: recipient.name, locked: false, scrolls: false) {
+        KakaRoomSheet(title: recipient.name, locked: false, scrolls: false, portrait: portrait) {
             KakaNativeChatView(recipient: recipient)
         }
     }

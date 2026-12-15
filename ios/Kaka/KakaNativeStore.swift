@@ -485,8 +485,57 @@ enum KakaTheme {
     static let muted = Color(red: 0.68, green: 0.69, blue: 0.74)
     static let accent = Color(red: 0.73, green: 0.70, blue: 1)
     static let liveAccent = Color(red: 1, green: 0.51, blue: 0.57)
-    static let voiceAccent = accent
+    static let voiceAccent = Color(red: 0.40, green: 0.89, blue: 0.81)
     static let line = Color.white.opacity(0.12)
+}
+
+// Keep media and list rows flat. Glass is reserved for controls above them.
+extension View {
+    @ViewBuilder
+    func kakaGlass<S: InsettableShape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
+        modifier(KakaGlassSurface(shape: shape, tint: tint, interactive: interactive))
+    }
+}
+
+private struct KakaGlassSurface<S: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.isEnabled) private var enabled
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        let solid = reduceTransparency || contrast == .increased
+        let fill = tint ?? KakaTheme.control
+        // Keep the same content identity when an accessibility setting changes mid-edit.
+        if #available(iOS 26.0, *) {
+            content
+                .background(solid ? fill : Color.clear, in: shape)
+                .glassEffect(solid ? .identity : .regular.tint(tint).interactive(interactive && enabled), in: shape)
+        } else {
+            content.background {
+                if solid || tint != nil {
+                    shape.fill(fill)
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(KakaTheme.base.opacity(0.32)))
+                }
+            }
+        }
+    }
+}
+
+struct KakaGlassGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 2) { content() }
+        } else {
+            content()
+        }
+    }
 }
 
 struct KakaControlSurface: ViewModifier {

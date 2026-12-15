@@ -30,7 +30,7 @@ struct KakaNativeApp: View {
     }
 }
 
-private struct KakaNativePane<Content: View>: View {
+struct KakaNativePane<Content: View>: View {
     @Environment(\.layoutDirection) private var layoutDirection
     @ViewBuilder let content: () -> Content
 
@@ -112,7 +112,17 @@ private struct KakaWorkspaceView: View {
     }
 
     private let tabs: [KakaNativeTab] = [.live, .voice, .write, .profile]
-    private let dockItemHeight: CGFloat = 54
+    private struct DockLayout {
+        let compact: Bool
+        var itemHeight: CGFloat { compact ? 44 : 48 }
+        var inset: CGFloat { compact ? 3 : 5 }
+        var bottom: CGFloat { compact ? 3 : 6 }
+        var height: CGFloat { itemHeight + inset * 2 + bottom }
+
+        init(availableHeight: CGFloat) {
+            compact = availableHeight < 440
+        }
+    }
 
     private var routedLiveRoom: KakaNativeRoom? {
         guard case .room(let room)? = store.route, room.kind == .live else { return nil }
@@ -137,7 +147,9 @@ private struct KakaWorkspaceView: View {
                         }
                     }
                 }
-                .safeAreaInset(edge: .bottom, spacing: 0) { dock }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    dock(DockLayout(availableHeight: viewport.size.height))
+                }
                 .allowsHitTesting(store.route == nil)
                 .accessibilityHidden(store.route != nil)
 
@@ -173,7 +185,7 @@ private struct KakaWorkspaceView: View {
                     .foregroundColor(KakaTheme.ink)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .modifier(KakaControlSurface())
+                    .kakaGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .allowsHitTesting(false)
@@ -192,7 +204,7 @@ private struct KakaWorkspaceView: View {
                 .foregroundStyle(KakaTheme.ink)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .modifier(KakaControlSurface())
+                .kakaGlass(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .allowsHitTesting(false)
@@ -291,9 +303,8 @@ private struct KakaWorkspaceView: View {
     private func livePlayer(_ room: KakaNativeRoom, viewport: CGSize) -> some View {
         let minimized = routedLiveRoom == nil
         let horizontalInset: CGFloat = 12
-        let dockSpace = dockItemHeight
-        let roomAboveDock = viewport.height - dockSpace >= 112
-        let bottomInset = (store.route == nil && roomAboveDock ? dockSpace : 0) + 8
+        let dockSpace = DockLayout(availableHeight: viewport.height).height
+        let bottomInset = (store.route == nil ? dockSpace : 0) + 8
         let miniWidth = min(210, max(164, viewport.width * 0.38), max(0, viewport.width - 2 * horizontalInset))
         let miniHeight = min(136, max(104, miniWidth * 0.66), max(0, viewport.height - bottomInset - 8))
         return KakaNativeRoomView(room: room, isMinimized: minimized, onMinimize: {
@@ -351,26 +362,24 @@ private struct KakaWorkspaceView: View {
         .padding(.top, 4)
     }
 
-    private var dock: some View {
-        HStack(spacing: 2) {
+    private func dock(_ layout: DockLayout) -> some View {
+        HStack(spacing: 0) {
             ForEach(tabs, id: \.self) { tab in
                 let (title, image) = dockLabel(for: tab)
                 let selected = tab == store.tab
-                Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.24)) { store.select(tab) }
-                } label: {
+                let tint = dockTint(for: tab)
+                Button { store.select(tab) } label: {
                     KakaNativeImage(asset: image)
                         .scaledToFit()
-                        .frame(width: 28, height: 28)
-                        .foregroundStyle(selected ? KakaTheme.accent : KakaTheme.muted)
-                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: dockItemHeight)
-                        .overlay(alignment: .top) {
+                        .frame(width: 26, height: 26)
+                        .foregroundStyle(selected ? tint : KakaTheme.ink.opacity(0.82))
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: layout.itemHeight)
+                        .background {
                             if selected {
-                                KakaTheme.accent
-                                    .frame(width: 28, height: 2)
+                                Capsule()
+                                    .fill(tint.opacity(0.19))
                                     .matchedGeometryEffect(id: "selected-tab", in: dockSelection)
                                     .allowsHitTesting(false)
-                                    .accessibilityHidden(true)
                             }
                         }
                         .contentShape(Rectangle())
@@ -380,10 +389,21 @@ private struct KakaWorkspaceView: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .frame(maxWidth: 540)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.85), value: store.tab)
+        .padding(layout.inset)
+        .frame(maxWidth: 352)
+        .kakaGlass(Capsule())
+        .padding(.horizontal, 16)
+        .padding(.bottom, layout.bottom)
         .frame(maxWidth: .infinity)
-        .background(KakaTheme.base.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { KakaTheme.line.frame(height: 0.5).allowsHitTesting(false) }
+    }
+
+    private func dockTint(for tab: KakaNativeTab) -> Color {
+        switch tab {
+        case .live: return KakaTheme.liveAccent
+        case .voice: return KakaTheme.voiceAccent
+        case .write, .profile: return KakaTheme.accent
+        }
     }
 
     private func dockLabel(for tab: KakaNativeTab) -> (String, String) {
@@ -409,6 +429,7 @@ private struct KakaBackButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .kakaGlass(Circle(), interactive: true)
         .accessibilityLabel("Go back")
     }
 }
@@ -828,7 +849,8 @@ private struct KakaSignInButtonStyle: ButtonStyle {
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: 58)
-            .background(KakaTheme.accent.opacity(enabled ? 1 : 0.74), in: shape)
+            .kakaGlass(shape, tint: KakaTheme.accent, interactive: true)
+            .opacity(enabled ? 1 : 0.74)
             .contentShape(shape)
             .opacity(configuration.isPressed ? 0.82 : 1)
     }

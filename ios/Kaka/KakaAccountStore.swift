@@ -244,6 +244,13 @@ actor KakaAccountStore {
         try active(session).scope
     }
 
+    #if DEBUG
+    func hasReviewCatalog(session: UUID) throws -> Bool {
+        _ = try active(session)
+        return runtime?.reviewCatalog == true
+    }
+    #endif
+
     func rtcAppID(session: UUID) throws -> String {
         _ = try active(session)
         guard let runtime else { throw Failure.unavailable }

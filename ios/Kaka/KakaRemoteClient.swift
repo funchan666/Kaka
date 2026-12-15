@@ -54,6 +54,9 @@ struct KakaRemoteClient: Sendable {
     }
 
     struct Runtime: Sendable {
+        #if DEBUG
+        let reviewCatalog: Bool
+        #endif
         let rtcAppID: String
         let messagingAppKey: String?
         let messagingNoticeAccount: String?
@@ -62,6 +65,9 @@ struct KakaRemoteClient: Sendable {
         fileprivate let media: MediaDirectory?
 
         init(startup: [String: Any], fallbackSocketKey: String?) throws {
+            #if DEBUG
+            reviewCatalog = KakaRemoteClient.userID(startup["targetFlag"]) == 0
+            #endif
             if let plan = startup["runtimeConfig"] as? [String: Any] {
                 guard let rtc = plan["rtcAppId"] as? String, !rtc.isEmpty,
                       let im = plan["imAppKey"] as? String, !im.isEmpty,

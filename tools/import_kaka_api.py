@@ -59,8 +59,12 @@ def swift_type(name, kind):
     return SCALARS[kind.lower()]
 
 
+def debug_only(path):
+    return path.startswith('/_v2/test/') or path == '/_v2/discover/anchor/review'
+
+
 def guarded(lines, path, block):
-    if path.startswith('/_v2/test/'):
+    if debug_only(path):
         lines.extend(['    #if DEBUG', *block, '    #endif'])
     else:
         lines.extend(block)
@@ -118,7 +122,7 @@ def validation(operations):
         allowed = tuple(k for k, f, *_ in fields if '.' not in f)
         required = tuple(k for k, f, _, req in fields if req and '.' not in f)
         # Test routes have a separate compilation condition.
-        groups.setdefault((allowed, required, path.startswith('/_v2/test/')), []).append(name)
+        groups.setdefault((allowed, required, debug_only(path)), []).append(name)
     result = ['', '    func accepts(_ fields: [String: Any]) -> Bool {',
               '        let keys = Set(fields.keys)', '        switch self {']
     for (allowed, required, debug), names in groups.items():
@@ -141,6 +145,8 @@ def reply_fields(fields, indent):
     children = {}
     for key, path, kind, _ in fields:
         name, _, suffix = path.replace('[]', '').replace('[*]', '').partition('.')
+        if 'call' in name.lower() or name == 'videoPrice':
+            continue
         kind_here, sub = children.setdefault(name, ('Object', []))
         if suffix:
             sub.append((key, suffix, kind, False))
@@ -229,42 +235,58 @@ def service(operations):
 
 
 def references(sources, name, path):
-    if path.startswith('/_v2/test/'):
-        return '仅 Debug'
-    if path == '/_v2/pay/verifyGooglePurchase':
-        return 'Google Play'
-    match = re.compile(r'\.' + re.escape(name) + r'\b')
-    files = []
+    # Ignore generated clients, bare enum comparisons and display strings such as "like".
+    # For the two action-based dispatchers, match the command at the invocation.
+    paths = [path]
+    if path.startswith('/_v2/party/'):
+        paths.append(path.removeprefix('/_v2/party/'))
+    patterns = [r'\.' + re.escape(name) + r'(?:\s*\(|\.rawValue\b)']
+    patterns += ['"' + re.escape(key) + '"' for key in paths]
+    command = re.escape(path.split('/')[-1])
+    if path.startswith('/_v2/party/music/'):
+        patterns.append(r'\b(?:request|mutate)\("' + command + '"')
+    elif path.startswith('/_v2/party/seat/'):
+        patterns.append(r'\b(?:changeSeat|writeVoiceSeat)\("' + command + '"')
+    match = re.compile('|'.join(patterns))
+    sites = []
     for file, source in sources.items():
-        keys = [path]
-        if path.startswith('/_v2/party/'):
-            keys.append(path.removeprefix('/_v2/party/'))
-        for area, owner in [('music', 'KakaVoiceRoomMusic'), ('seat', 'KakaRealtimeMedia')]:
-            if file == owner and path.startswith(f'/_v2/party/{area}/'):
-                keys.append(path.split('/')[-1])
-        if any(f'"{key}"' in source for key in keys) or match.search(source):
-            files.append(file)
-    return '、'.join(files) or '仅客户端'
+        hit = match.search(source)
+        if hit:
+            line = source.count('\n', 0, hit.start()) + 1
+            sites.append(f'[{file}:{line}](../ios/Kaka/{file}.swift#L{line})')
+    prefix = '仅 Debug · ' if debug_only(path) else ''
+    return prefix + ('、'.join(sites) or '仅客户端')
 
 
 def main():
-    ops = list(read(Path(sys.argv[1]).read_text(encoding='utf-8')))
+    inventory = list(read(Path(sys.argv[1]).read_text(encoding='utf-8')))
+    # Kaka has no private calls, dial-to-match mode, or Android payment flow.
+    excluded = {'/_v2/party/room/getPartyCallGiftList', '/_v2/user/disturb',
+                '/_v2/pay/verifyGooglePurchase', '/_v2/match/pool/list', '/_v2/match/record'}
+    ops = [op for op in inventory if op[1] not in excluded and not op[1].startswith('/_v2/call/')]
     code = generate(ops)
     api = service(ops)
     (ROOT/"ios/Kaka/KakaV2API.swift").write_text(api, encoding="utf-8")
     index = ['# Kaka V2 请求索引', '',
-             '由 `tools/import_kaka_api.py` 读取 HTML 导出生成。星号表示必填。每行对应一个 Swift 请求构造方法，页面接入进度另见 [后端能力核对](BACKEND_COVERAGE.md)。测试路径仅编入 Debug。',
-             '', '最后一列按业务 Swift 源文件中的路径、方法名和 Party 分段路径静态索引，含后台流程。文件名不代表已实测或一定有独立页面。仅客户端表示已生成可调用的方法，未找到使用它的业务源码。',
+             f'源文档 {len(inventory)} 条。排除视频通话、拨号匹配和 Android 专用接口后，iOS 保留 {len(ops)} 条。', '',
+             '由 `tools/import_kaka_api.py` 读取 HTML 导出生成。星号表示必填。每行对应一个 Swift 请求构造方法，页面接入进度另见 [后端能力核对](BACKEND_COVERAGE.md)。四条测试路径和审核专用目录仅编入 Debug。',
+             '', '最后一列链接到各 Swift 文件中首个请求方法、路径或 Party 分发命令的引用，包含后台流程。排除生成的客户端、注释行和单独的枚举比较。仅客户端表示未找到业务引用。源码索引不代表已完成线上联调。',
              '', '| 接口 | 方法 | 原始路径 | Swift | 请求字段 | 引用位置 |', '| --- | --- | --- | --- | --- | --- |']
-    sources = {p.stem: p.read_text(encoding='utf-8') for p in sorted((ROOT/'ios/Kaka').glob('*.swift'))
+    sources = {p.stem: re.sub(r'(?m)^[ \t]*//.*$', '', p.read_text(encoding='utf-8'))
+               for p in sorted((ROOT/'ios/Kaka').glob('*.swift'))
                if p.stem not in ('KakaV2API', 'KakaV2Request')}
+    missing = []
     for name, path, method, title, fields, _ in ops:
         args = '、'.join(f"`{f}{'*' if required else ''}`" for _, f, _, required in fields)
         status = references(sources, name, path)
+        if status.endswith('仅客户端'):
+            missing.append(path)
         index.append(f'| {title} | {method} | `{path}` | `{name}` | {args or "无"} | {status} |')
     (ROOT/'ios/Kaka/KakaV2Request.swift').write_text(code, encoding='utf-8')
     (ROOT/'docs/V2_REQUESTS.md').write_text('\n'.join(index) + '\n', encoding='utf-8')
-    print(f"Imported {len(ops)} methods")
+    print(f"Imported {len(ops)} methods, {len(missing)} without source references")
+    if missing:
+        print(*missing, sep="\n")
 
 
 if __name__ == '__main__':

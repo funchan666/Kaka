@@ -33,7 +33,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Kaka uses your microphone when you record a voice message, choose to speak in a voice room, or take part in a video call.</string>
+	<string>Kaka uses your microphone when you record a voice message or choose to speak in a voice room.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

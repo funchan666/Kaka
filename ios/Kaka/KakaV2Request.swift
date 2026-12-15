@@ -11,30 +11,6 @@ enum KakaV2Path: String, Sendable {
     case authAppleLogin = "/_v2/auth/apple/login"
     case authEmailLogin = "/_v2/auth/email/login"
     case authAccountDelete = "/_v2/auth/account/delete"
-    case callCreate = "/_v2/call/create"
-    case callOver = "/_v2/call/over"
-    case callMiss = "/_v2/call/miss"
-    case callBegin = "/_v2/call/begin"
-    case callDeduct = "/_v2/call/deduct"
-    case callRtmToken = "/_v2/call/rtm-token"
-    case callGift = "/_v2/call/gift"
-    case callEvaluate = "/_v2/call/evaluate"
-    case callRatePositiveTags = "/_v2/call/rate/positive-tags"
-    case callRateBadTags = "/_v2/call/rate/bad-tags"
-    case callRateBlock = "/_v2/call/rate/block"
-    case callRateRecommend = "/_v2/call/rate/recommend"
-    case callRecords = "/_v2/call/records"
-    case callPushPick = "/_v2/call/push/pick"
-    case callPushReport = "/_v2/call/push/report"
-    case callWaitStart = "/_v2/call/wait/start"
-    case callWaitTime = "/_v2/call/wait/time"
-    case callJoin = "/_v2/call/join"
-    case callAnswerRate = "/_v2/call/answer-rate"
-    case callPartyParams = "/_v2/call/party-params"
-    case callUnlockStatus = "/_v2/call/unlock/status"
-    case callUnlockGift = "/_v2/call/unlock/gift"
-    case callUnlockMessage = "/_v2/call/unlock/message"
-    case callUnlockClaimNotice = "/_v2/call/unlock/claim-notice"
     case chatcardBalance = "/_v2/chatcard/balance"
     case chatcardNewbieStatus = "/_v2/chatcard/newbie/status"
     case chatcardNewbieClaim = "/_v2/chatcard/newbie/claim"
@@ -87,7 +63,9 @@ enum KakaV2Path: String, Sendable {
     case momentsGetComments = "/_v2/moments/getComments"
     case momentsComment = "/_v2/moments/comment"
     case momentsCreate = "/_v2/moments/create"
+    #if DEBUG
     case discoverAnchorReview = "/_v2/discover/anchor/review"
+    #endif
     case discoverAnchorFollow = "/_v2/discover/anchor/follow"
     case discoverAnchorNew = "/_v2/discover/anchor/new"
     case momentsImgCheck = "/_v2/moments/imgCheck"
@@ -158,8 +136,6 @@ enum KakaV2Path: String, Sendable {
     case luckySlotsRetainPopup = "/_v2/luckySlots/retainPopup"
     case luckySlotsRecommendAnchors = "/_v2/luckySlots/recommendAnchors"
     case luckySlotsEnterLiveRoom = "/_v2/luckySlots/enterLiveRoom"
-    case matchPoolList = "/_v2/match/pool/list"
-    case matchRecord = "/_v2/match/record"
     case momentsFeed = "/_v2/moments/feed"
     case momentsQueryList = "/_v2/moments/queryList"
     case momentsDetail = "/_v2/moments/detail"
@@ -206,7 +182,6 @@ enum KakaV2Path: String, Sendable {
     case partyRoomGetBgImages = "/_v2/party/room/getBgImages"
     case partyRoomV2GetBgImages = "/_v2/party/room/v2/getBgImages"
     case partyRoomGetRoomBgImage = "/_v2/party/room/getRoomBgImage"
-    case partyRoomGetPartyCallGiftList = "/_v2/party/room/getPartyCallGiftList"
     case itemPage = "/_v2/item/page"
     case itemRedDot = "/_v2/item/redDot"
     case itemShopDetail = "/_v2/itemShop/detail"
@@ -331,7 +306,6 @@ enum KakaV2Path: String, Sendable {
     case partyProgramSponsorStatus = "/_v2/party/program/sponsorStatus"
     case payRechargeList = "/_v2/pay/rechargeList"
     case payCreateOrder = "/_v2/pay/createOrder"
-    case payVerifyGooglePurchase = "/_v2/pay/verifyGooglePurchase"
     case payOrderStatus = "/_v2/pay/orderStatus"
     case payVerifyIosPurchase = "/_v2/pay/verifyIosPurchase"
     case payCommonRecharge = "/_v2/pay/commonRecharge"
@@ -417,7 +391,6 @@ enum KakaV2Path: String, Sendable {
     case inviteFissionBind = "/_v2/invite/fission/bind"
     case userLevelDetail = "/_v2/user/level/detail"
     case userLevelBenefitClaim = "/_v2/user/level/benefit/claim"
-    case userDisturb = "/_v2/user/disturb"
     case userAccountInfoSend = "/_v2/user/account/info/send"
     case userAccountInfoBind = "/_v2/user/account/info/bind"
     case vipInfo = "/_v2/vip/info"
@@ -453,9 +426,6 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["refreshToken"]) && ["refreshToken"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .authLogout,
              .authAccountDelete,
-             .callRtmToken,
-             .callRatePositiveTags,
-             .callUnlockClaimNotice,
              .chatcardBalance,
              .chatcardNewbieStatus,
              .chatcardNewbieClaim,
@@ -555,59 +525,6 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["identityToken", "rawNonce", "appleUserId", "nickname", "adId", "adjustInviteCode"]) && ["identityToken", "rawNonce"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .authEmailLogin:
             return keys.isSubset(of: ["email", "password", "adId", "adjustInviteCode"]) && ["email", "password"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callCreate:
-            return keys.isSubset(of: ["calleeYxAccid", "callType", "webSource"]) && ["calleeYxAccid"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callOver:
-            return keys.isSubset(of: ["channelId", "overReason"]) && ["channelId", "overReason"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callMiss:
-            return keys.isSubset(of: ["channelId", "missedReason"]) && ["channelId", "missedReason"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callBegin,
-             .callDeduct,
-             .callJoin,
-             .liveRoomStatus:
-            return keys.isSubset(of: ["channelId"]) && ["channelId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callGift:
-            return keys.isSubset(of: ["scene", "channelId", "calleeYxAccid", "giftId", "num"]) && ["scene", "calleeYxAccid", "giftId", "num"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callEvaluate:
-            return keys.isSubset(of: ["channelId", "score", "feedbackType", "positiveTags", "badTags", "customReason"]) && ["channelId", "score"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callRateBadTags,
-             .discoverCountry,
-             .gameRetentionRank:
-            return keys.isSubset(of: ["type"])
-        case .callRateBlock,
-             .discoverLiveRoomRecommend,
-             .gameWheelConfig,
-             .gameWheelRotate,
-             .guardianMyStatus,
-             .guardianAnchorData,
-             .imCost:
-            return keys.isSubset(of: ["anchorId"]) && ["anchorId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callRateRecommend:
-            return keys.isSubset(of: ["channelId", "anchorUid", "callDuration"]) && ["channelId", "anchorUid"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callRecords,
-             .discoverAnchorReview,
-             .discoverAnchorFollow,
-             .userFollowAnchorsLive,
-             .userBlockList:
-            return keys.isSubset(of: ["currentPage", "pageSize"])
-        case .callPushPick:
-            return keys.isSubset(of: ["callType", "callIndex"]) && ["callType", "callIndex"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callPushReport:
-            return keys.isSubset(of: ["targetUserId", "missedReason"])
-        case .callWaitStart:
-            return keys.isSubset(of: ["channelId", "anchorId"]) && ["channelId", "anchorId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callWaitTime:
-            return keys.isSubset(of: ["channelId", "waitTime"]) && ["channelId", "waitTime"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callAnswerRate:
-            return keys.isSubset(of: ["channelId", "callType", "category", "answerTime", "abnormal", "sourcePage"]) && ["channelId", "callType", "category"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callPartyParams:
-            return keys.isSubset(of: ["anchorId", "roomId"]) && ["anchorId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callUnlockStatus:
-            return keys.isSubset(of: ["anchorId"])
-        case .callUnlockGift:
-            return keys.isSubset(of: ["anchorId", "giftId"]) && ["anchorId", "giftId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .callUnlockMessage:
-            return keys.isSubset(of: ["anchorId", "fromUser", "messageId", "sentAt"]) && ["anchorId", "fromUser", "messageId", "sentAt"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .chatcardSigninInfo:
             return keys.isSubset(of: ["domain"])
         case .configOpen:
@@ -677,6 +594,9 @@ enum KakaV2Path: String, Sendable {
         case .discoverSearch,
              .discoverSearchRecommend:
             return keys.isSubset(of: ["condition", "pageNum", "pageSize", "type"])
+        case .discoverCountry,
+             .gameRetentionRank:
+            return keys.isSubset(of: ["type"])
         case .discoverLivePool:
             return keys.isSubset(of: ["currentPage", "pageSize", "ids", "ignoreAnchorIds", "isMiddleEast", "countryIds"])
         case .discoverLivePkRank:
@@ -689,6 +609,14 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["friendsCircleId", "commentContent", "parentCommentId"]) && ["friendsCircleId", "commentContent"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .momentsCreate:
             return keys.isSubset(of: ["textContent", "imgUrls", "displayRange"]) && ["textContent"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
+    #if DEBUG
+        case .discoverAnchorReview:
+            return keys.isSubset(of: ["currentPage", "pageSize"])
+    #endif
+        case .discoverAnchorFollow,
+             .userFollowAnchorsLive,
+             .userBlockList:
+            return keys.isSubset(of: ["currentPage", "pageSize"])
         case .discoverAnchorNew:
             return keys.isSubset(of: ["currentPage", "pageSize", "countryIds"])
         case .momentsImgCheck:
@@ -706,6 +634,13 @@ enum KakaV2Path: String, Sendable {
         case .discoverLiveLuckyWhisper,
              .partyGiftQuickGiftList:
             return keys.isSubset(of: ["roomId"])
+        case .discoverLiveRoomRecommend,
+             .gameWheelConfig,
+             .gameWheelRotate,
+             .guardianMyStatus,
+             .guardianAnchorData,
+             .imCost:
+            return keys.isSubset(of: ["anchorId"]) && ["anchorId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .feedbackSave:
             return keys.isSubset(of: ["feedbackType", "targetUserId", "roomId", "suggestion", "email", "pics"]) && ["feedbackType"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .feedbackMyList:
@@ -755,6 +690,8 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["ticketId"]) && ["ticketId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .customerServiceTicketsRatingSubmit:
             return keys.isSubset(of: ["ticketId", "score", "reason"]) && ["ticketId", "score"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
+        case .liveRoomStatus:
+            return keys.isSubset(of: ["channelId"]) && ["channelId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .luckyBoxClaim,
              .partyMegaJackpotRewardConfirm,
              .partyMegaJackpotLeave,
@@ -776,10 +713,6 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["activityId"])
         case .luckySlotsRecommendAnchors:
             return keys.isSubset(of: ["limit"])
-        case .matchPoolList:
-            return keys.isSubset(of: ["pageNum", "pageSize", "excludeAnchorIds"])
-        case .matchRecord:
-            return keys.isSubset(of: ["pageNum", "pageSize"])
         case .momentsFeed:
             return keys.isSubset(of: ["cursorId", "size"])
         case .momentsQueryList:
@@ -828,8 +761,6 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["userId", "roomId"]) && ["userId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .partyRoomGetFollowInfoList:
             return keys.isSubset(of: ["followType", "pageIndex", "pageSize"])
-        case .partyRoomGetPartyCallGiftList:
-            return keys.isSubset(of: ["scene"])
         case .itemPage:
             return keys.isSubset(of: ["type", "pageIndex", "pageSize", "needTotalCount"])
         case .itemShopDetail,
@@ -1006,8 +937,6 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["roomId", "requestId"]) && ["roomId", "requestId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .payCreateOrder:
             return keys.isSubset(of: ["vipFlag", "skuInfoId", "productId", "paymentMethodType", "showType"]) && ["vipFlag", "skuInfoId", "productId", "paymentMethodType"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .payVerifyGooglePurchase:
-            return keys.isSubset(of: ["orderId", "productId", "purchaseToken", "callbackResult"]) && ["orderId", "productId", "purchaseToken", "callbackResult"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .payOrderStatus:
             return keys.isSubset(of: ["orderCode"]) && ["orderCode"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .payVerifyIosPurchase:
@@ -1086,8 +1015,6 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["inviteCode"]) && ["inviteCode"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .userLevelBenefitClaim:
             return keys.isSubset(of: ["userLevel", "benefitType", "propId"]) && ["userLevel", "benefitType", "propId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
-        case .userDisturb:
-            return keys.isSubset(of: ["searchValue"]) && ["searchValue"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .userAccountInfoSend:
             return keys.isSubset(of: ["accountName", "accountType", "areaCode"]) && ["accountName", "accountType"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .userAccountInfoBind:
@@ -1157,136 +1084,6 @@ struct KakaV2Request: Sendable {
 
     static func authAccountDelete() throws -> Self {
         try Self(.authAccountDelete, [:])
-    }
-
-    static func callCreate(calleeYxAccid: String, callType: Int? = nil, webSource: String? = nil) throws -> Self {
-        try Self(.callCreate, ["calleeYxAccid": calleeYxAccid, "callType": callType, "webSource": webSource])
-    }
-
-    static func callOver(channelId: String, overReason: Int) throws -> Self {
-        try Self(.callOver, ["channelId": channelId, "overReason": overReason])
-    }
-
-    static func callMiss(channelId: String, missedReason: Int) throws -> Self {
-        try Self(.callMiss, ["channelId": channelId, "missedReason": missedReason])
-    }
-
-    static func callBegin(channelId: String) throws -> Self {
-        try Self(.callBegin, ["channelId": channelId])
-    }
-
-    static func callDeduct(channelId: String) throws -> Self {
-        try Self(.callDeduct, ["channelId": channelId])
-    }
-
-    static func callRtmToken() throws -> Self {
-        try Self(.callRtmToken, [:])
-    }
-
-    static func callGift(scene: String,
-        channelId: String? = nil,
-        calleeYxAccid: String,
-        giftId: Int,
-        num: Int) throws -> Self {
-        try Self(.callGift, ["scene": scene,
-            "channelId": channelId,
-            "calleeYxAccid": calleeYxAccid,
-            "giftId": giftId,
-            "num": num])
-    }
-
-    static func callEvaluate(channelId: String,
-        score: Int,
-        feedbackType: String? = nil,
-        positiveTags: String? = nil,
-        badTags: String? = nil,
-        customReason: String? = nil) throws -> Self {
-        try Self(.callEvaluate, ["channelId": channelId,
-            "score": score,
-            "feedbackType": feedbackType,
-            "positiveTags": positiveTags,
-            "badTags": badTags,
-            "customReason": customReason])
-    }
-
-    static func callRatePositiveTags() throws -> Self {
-        try Self(.callRatePositiveTags, [:])
-    }
-
-    static func callRateBadTags(type: String? = nil) throws -> Self {
-        try Self(.callRateBadTags, ["type": type])
-    }
-
-    static func callRateBlock(anchorId: Int64) throws -> Self {
-        try Self(.callRateBlock, ["anchorId": anchorId])
-    }
-
-    static func callRateRecommend(channelId: String, anchorUid: Int64, callDuration: Int64? = nil) throws -> Self {
-        try Self(.callRateRecommend, ["channelId": channelId, "anchorUid": anchorUid, "callDuration": callDuration])
-    }
-
-    static func callRecords(currentPage: Int? = nil, pageSize: Int? = nil) throws -> Self {
-        try Self(.callRecords, ["currentPage": currentPage, "pageSize": pageSize])
-    }
-
-    static func callPushPick(callType: String, callIndex: Int) throws -> Self {
-        try Self(.callPushPick, ["callType": callType, "callIndex": callIndex])
-    }
-
-    static func callPushReport(targetUserId: Int64? = nil, missedReason: Int? = nil) throws -> Self {
-        try Self(.callPushReport, ["targetUserId": targetUserId, "missedReason": missedReason])
-    }
-
-    static func callWaitStart(channelId: String, anchorId: Int64) throws -> Self {
-        try Self(.callWaitStart, ["channelId": channelId, "anchorId": anchorId])
-    }
-
-    static func callWaitTime(channelId: String, waitTime: Int) throws -> Self {
-        try Self(.callWaitTime, ["channelId": channelId, "waitTime": waitTime])
-    }
-
-    static func callJoin(channelId: String) throws -> Self {
-        try Self(.callJoin, ["channelId": channelId])
-    }
-
-    static func callAnswerRate(channelId: String,
-        callType: Int64,
-        category: Int64,
-        answerTime: Decimal? = nil,
-        abnormal: Int64? = nil,
-        sourcePage: String? = nil) throws -> Self {
-        try Self(.callAnswerRate, ["channelId": channelId,
-            "callType": callType,
-            "category": category,
-            "answerTime": answerTime,
-            "abnormal": abnormal,
-            "sourcePage": sourcePage])
-    }
-
-    static func callPartyParams(anchorId: Int64, roomId: Int64? = nil) throws -> Self {
-        try Self(.callPartyParams, ["anchorId": anchorId, "roomId": roomId])
-    }
-
-    static func callUnlockStatus(anchorId: Int64? = nil) throws -> Self {
-        try Self(.callUnlockStatus, ["anchorId": anchorId])
-    }
-
-    static func callUnlockGift(anchorId: Int64, giftId: Int) throws -> Self {
-        try Self(.callUnlockGift, ["anchorId": anchorId, "giftId": giftId])
-    }
-
-    static func callUnlockMessage(anchorId: Int64,
-        fromUser: Bool,
-        messageId: String,
-        sentAt: Int64) throws -> Self {
-        try Self(.callUnlockMessage, ["anchorId": anchorId,
-            "fromUser": fromUser,
-            "messageId": messageId,
-            "sentAt": sentAt])
-    }
-
-    static func callUnlockClaimNotice() throws -> Self {
-        try Self(.callUnlockClaimNotice, [:])
     }
 
     static func chatcardBalance() throws -> Self {
@@ -1614,10 +1411,12 @@ struct KakaV2Request: Sendable {
     static func momentsCreate(textContent: String, imgUrls: [String]? = nil, displayRange: Int? = nil) throws -> Self {
         try Self(.momentsCreate, ["textContent": textContent, "imgUrls": imgUrls, "displayRange": displayRange])
     }
+    #if DEBUG
 
     static func discoverAnchorReview(currentPage: Int? = nil, pageSize: Int? = nil) throws -> Self {
         try Self(.discoverAnchorReview, ["currentPage": currentPage, "pageSize": pageSize])
     }
+    #endif
 
     static func discoverAnchorFollow(currentPage: Int? = nil, pageSize: Int? = nil) throws -> Self {
         try Self(.discoverAnchorFollow, ["currentPage": currentPage, "pageSize": pageSize])
@@ -1948,14 +1747,6 @@ struct KakaV2Request: Sendable {
         try Self(.luckySlotsEnterLiveRoom, [:])
     }
 
-    static func matchPoolList(pageNum: Int? = nil, pageSize: Int? = nil, excludeAnchorIds: [Int64]? = nil) throws -> Self {
-        try Self(.matchPoolList, ["pageNum": pageNum, "pageSize": pageSize, "excludeAnchorIds": excludeAnchorIds])
-    }
-
-    static func matchRecord(pageNum: Int? = nil, pageSize: Int? = nil) throws -> Self {
-        try Self(.matchRecord, ["pageNum": pageNum, "pageSize": pageSize])
-    }
-
     static func momentsFeed(cursorId: Int64? = nil, size: Int? = nil) throws -> Self {
         try Self(.momentsFeed, ["cursorId": cursorId, "size": size])
     }
@@ -2194,10 +1985,6 @@ struct KakaV2Request: Sendable {
 
     static func partyRoomGetRoomBgImage(roomId: Int64) throws -> Self {
         try Self(.partyRoomGetRoomBgImage, ["roomId": roomId])
-    }
-
-    static func partyRoomGetPartyCallGiftList(scene: Int? = nil) throws -> Self {
-        try Self(.partyRoomGetPartyCallGiftList, ["scene": scene])
     }
 
     static func itemPage(type: Int? = nil,
@@ -3013,16 +2800,6 @@ struct KakaV2Request: Sendable {
             "showType": showType])
     }
 
-    static func payVerifyGooglePurchase(orderId: String,
-        productId: String,
-        purchaseToken: String,
-        callbackResult: String) throws -> Self {
-        try Self(.payVerifyGooglePurchase, ["orderId": orderId,
-            "productId": productId,
-            "purchaseToken": purchaseToken,
-            "callbackResult": callbackResult])
-    }
-
     static func payOrderStatus(orderCode: String) throws -> Self {
         try Self(.payOrderStatus, ["orderCode": orderCode])
     }
@@ -3377,10 +3154,6 @@ struct KakaV2Request: Sendable {
 
     static func userLevelBenefitClaim(userLevel: Int, benefitType: String, propId: Int64) throws -> Self {
         try Self(.userLevelBenefitClaim, ["userLevel": userLevel, "benefitType": benefitType, "propId": propId])
-    }
-
-    static func userDisturb(searchValue: Int) throws -> Self {
-        try Self(.userDisturb, ["searchValue": searchValue])
     }
 
     static func userAccountInfoSend(accountName: String, accountType: Int, areaCode: String? = nil) throws -> Self {

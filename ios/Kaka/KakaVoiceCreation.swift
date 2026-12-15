@@ -326,7 +326,11 @@ struct KakaVoiceCreation: View {
                     guard suggestedLayoutLevel == level else { return }
                     do {
                         let options = try await store.withAPI { try await $0.payPartyRoomRecharge(roomTempLevel: String(level)) }
-                        let packs = options.rows?.compactMap { $0.diamondNum }.filter { $0 > 0 } ?? []
+                        let packs = (options.rows ?? []).compactMap { row -> Int64? in
+                            let channels = (row.raw as? KakaMemberFields)?["channels"] as? [KakaMemberFields] ?? []
+                            guard KakaCommerce.appleChannel(channels) != nil, let count = row.diamondNum, count > 0 else { return nil }
+                            return count
+                        }
                         suggestedPacks = packs.isEmpty ? "No packs available." : packs.map { "\($0) diamonds" }.joined(separator: " · ")
                     } catch {
                         if !Task.isCancelled { suggestedPacks = store.message(error); suggestedLayoutLevel = nil }

@@ -32,6 +32,25 @@ final class KakaCommerce: NSObject {
         let channel: String
     }
 
+    enum OfferKind: Int {
+        case vip = 1, rebate = 2, chatBoost = 3, welcome = 4
+    }
+
+    // Bound to one buyer, server channel and StoreKit price. Never put these in
+    // the diamond catalog, even if two templates happen to use the same SKU.
+    struct MemberOffer: Identifiable {
+        let id: String
+        let price: String
+        let title: String
+        fileprivate let kind: OfferKind
+        fileprivate let session: UUID
+        fileprivate let product: SKProduct
+        fileprivate let channelID: Int64
+        fileprivate let method: String
+    }
+
+    enum Checkout { case waiting, cancelled, failed, approved, pending }
+
     private struct Order: Codable {
         let number: String
         let account: Int64
@@ -46,6 +65,7 @@ final class KakaCommerce: NSObject {
         }
     }
 
+    private var stoppedOrders: [String: Checkout] = [:]
     private var buyer: Buyer?
     private var offers: [String: Pack] = [:]
     private var status = Status.idle
@@ -76,6 +96,7 @@ final class KakaCommerce: NSObject {
         let current = Buyer(session: session, account: account, scope: scope)
         if buyer != current {
             buyer = current
+            stoppedOrders.removeAll()
             status = .idle
             offers.removeAll()
             lastRecovery = .distantPast
@@ -92,7 +113,8 @@ final class KakaCommerce: NSObject {
             checkUnfinished(current)
         case "commerce.purchase":
             guard let productID else { throw Issue.unavailable }
-            try await startOrder(productID, buyer: current)
+            guard let pack = offers[productID] else { throw Issue.unavailable }
+            _ = try await startOrder(pack, flag: 0, buyer: current)
             view = ["purchaseState": status.rawValue]
         case "commerce.restore":
             guard !restoring, !makingOrder else { throw Issue.busy }
@@ -170,9 +192,83 @@ final class KakaCommerce: NSObject {
         return ["packs": packs, "missingAppleProducts": ids.subtracting(offers.keys).count]
     }
 
-    private func startOrder(_ productID: String, buyer current: Buyer) async throws {
+    private static func candidate(_ row: [String: Any], kind: OfferKind) -> (String, Int64, String)? {
+        if kind == .welcome && integer(row["tierStatus"]) != 1 { return nil }
+        if kind == .rebate && flag(row["purchased"]) { return nil }
+        if kind == .chatBoost && (!flag(row["signedToday"]) || flag(row["boostedToday"])) { return nil }
+        guard let list = row["skuInfoList"], let channels = rows(list), let channel = appleChannel(channels),
+              let key = integer(channel["id"]), key > 0 else { return nil }
+        let id: String
+        switch kind {
+        case .vip, .rebate: id = text(row["batchNo"])
+        case .welcome: id = text(row["productId"])
+        case .chatBoost: id = text(row["productId"])
+        }
+        guard !id.isEmpty, id.utf8.count <= 255 else { return nil }
+        return (id, key, text(channel["payMethodType"]))
+    }
+
+    func memberOffers(_ rows: [[String: Any]], kind: OfferKind, session: UUID) async throws -> [MemberOffer] {
+        let current = try await activate(session: session)
+        let candidates = rows.prefix(128).compactMap { Self.candidate($0, kind: kind) }
+        guard !candidates.isEmpty, SKPaymentQueue.canMakePayments() else { return [] }
+        let products = try await lookup(Set(candidates.map { $0.0 }))
+        try await ensureCurrent(current)
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        return products.compactMap { product in
+            let matches = candidates.filter { $0.0 == product.productIdentifier }
+            guard matches.count == 1, let config = matches.first, product.subscriptionPeriod == nil else { return nil }
+            formatter.locale = product.priceLocale
+            guard let price = formatter.string(from: product.price) else { return nil }
+            return MemberOffer(id: config.0, price: price, title: product.localizedTitle, kind: kind,
+                               session: session, product: product, channelID: config.1, method: config.2)
+        }
+    }
+
+    func purchase(_ offer: MemberOffer, session: UUID) async throws -> String {
+        guard session == offer.session else { throw Issue.unavailable }
+        let current = try await activate(session: session)
+        // Refresh eligibility just before creating the order, including single-purchase offers.
+        let api = KakaV2API(session: session)
+        let rows: [[String: Any]]
+        switch offer.kind {
+        case .vip:
+            rows = try await api.vipPackages().skuList?.compactMap { $0.raw as? [String: Any] } ?? []
+        case .rebate:
+            rows = try await api.rebateInvestPlans().rows?.compactMap { $0.raw as? [String: Any] } ?? []
+        case .chatBoost:
+            let sign = try await api.chatcardSigninInfo()
+            rows = [try dictionary(sign.raw)]
+        case .welcome:
+            let info = try await api.firstPackGetEntryInfo()
+            guard info.enabled == true, info.show == true, info.bought != true else { throw Issue.unavailable }
+            let data = try dictionary(info.raw)
+            rows = Self.rows(data["tiers"] ?? NSNull()) ?? []
+        }
+        try await ensureCurrent(current)
+        let candidates = rows.compactMap { Self.candidate($0, kind: offer.kind) }
+        guard candidates.contains(where: { $0.0 == offer.id && $0.1 == offer.channelID && $0.2 == offer.method }) else {
+            throw Issue.unavailable
+        }
+        let pack = Pack(product: offer.product, channelID: offer.channelID, channel: offer.method)
+        return try await startOrder(pack, flag: offer.kind.rawValue, buyer: current)
+    }
+
+    func checkout(_ number: String, session: UUID) throws -> Checkout {
+        guard let buyer, session == buyer.session, let order = try loadOrders().first(where: {
+            $0.number == number && $0.belongs(to: buyer)
+        }) else { throw Issue.unavailable }
+        if order.credited { return .approved }
+        if let stopped = stoppedOrders[number] { return stopped }
+        if status == .pending && Date().timeIntervalSince(lastRecovery) >= 5 { checkUnfinished(buyer) }
+        return order.transaction != nil || status == .deferred ? .pending : .waiting
+    }
+
+    private func startOrder(_ pack: Pack, flag: Int, buyer current: Buyer) async throws -> String {
+        let productID = pack.product.productIdentifier
         guard !makingOrder, !restoring, status != .apple, status != .verifying else { throw Issue.busy }
-        guard SKPaymentQueue.canMakePayments(), let pack = offers[productID] else { throw Issue.unavailable }
+        guard SKPaymentQueue.canMakePayments(), !Task.isCancelled else { throw Issue.unavailable }
         let queue = SKPaymentQueue.default()
         guard !queue.transactions.contains(where: { $0.payment.productIdentifier == productID && $0.transactionState != .failed }) else {
             throw Issue.busy
@@ -181,7 +277,7 @@ final class KakaCommerce: NSObject {
         makingOrder = true
         defer { makingOrder = false }
         let result = try dictionary(await request("/_v2/pay/createOrder", [
-            "vipFlag": 0, "skuInfoId": pack.channelID, "productId": productID,
+            "vipFlag": flag, "skuInfoId": pack.channelID, "productId": productID,
             "paymentMethodType": pack.channel,
             "showType": 1
         ], buyer: current))
@@ -195,6 +291,7 @@ final class KakaCommerce: NSObject {
         payment.applicationUsername = number
         status = .apple
         queue.add(payment)
+        return number
     }
 
     private func checkUnfinished(_ current: Buyer, mayRefreshReceipt: Bool = false) {
@@ -306,14 +403,16 @@ final class KakaCommerce: NSObject {
         return nil
     }
 
-    private static func appleChannel(_ channels: [[String: Any]]) -> [String: Any]? {
+    static func appleChannel(_ channels: [[String: Any]]) -> [String: Any]? {
         let apple = channels.filter { channel in
             let mode = text(channel["channelType"]).uppercased()
             let name = text(channel["payMethodType"]).uppercased()
-            return !name.isEmpty && (integer(channel["id"]) ?? 0) > 0
-                && (["IOS", "7"].contains(mode) || name.contains("APPLE_IAP") || name == "IAP")
+            guard (integer(channel["id"]) ?? 0) > 0, !name.isEmpty else { return false }
+            if !mode.isEmpty { return ["IOS", "7"].contains(mode) && ["APPLEPAY", "APPLE_IAP", "IAP"].contains(name) }
+            return name == "APPLE_IAP"
         }
-        return apple.first { flag($0["recent"]) } ?? apple.first { flag($0["firstRecommend"]) } ?? apple.first
+        return apple.first { flag($0["recent"]) || flag($0["recentFlag"]) }
+            ?? apple.first { flag($0["firstRecommend"]) || flag($0["firstRecommendFlag"]) } ?? apple.first
     }
 
     private func lookup(_ identifiers: Set<String>) async throws -> [SKProduct] {
@@ -396,6 +495,7 @@ final class KakaCommerce: NSObject {
                 if let buyer, let number = transaction.payment.applicationUsername,
                    let orders = try? loadOrders(), orders.contains(where: { $0.number == number && $0.belongs(to: buyer) }) {
                     status = (transaction.error as? SKError)?.code == .paymentCancelled ? .cancelled : .failed
+                    stoppedOrders[number] = status == .cancelled ? .cancelled : .failed
                 }
                 queue.finishTransaction(transaction)
             case .deferred, .purchasing:

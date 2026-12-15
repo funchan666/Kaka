@@ -523,7 +523,6 @@ final class KakaRoomChat {
         if active, !blocked, let channel, let membership { markDirectRead(channel, membership: membership) }
         return try JSONEncoder().encode(DirectSnapshot(connected: active, canSend: active && !blocked && channel?.eligible == true,
                                                        blocked: blocked, revision: (channel?.revision ?? 0) + auth.blockRevision,
-                                                       callUnlocked: !blocked && channel?.callUnlocked == true,
                                                        rate: blocked ? nil : channel?.rate,
                                                        approved: channel?.approvedRate == channel?.rate,
                                                        messages: blocked ? [] : channel?.messages ?? []))
@@ -624,82 +623,6 @@ final class KakaRoomChat {
         try await ChatSignIn.shared.refreshBlocks(session: session)
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         return ChatSignIn.shared.blockedAccounts(session: session).contains(person.account)
-        #else
-        throw KakaAccountStore.Failure.unavailable
-        #endif
-    }
-
-    static func observeCallRecharge(session: UUID, channel: String, since: Date,
-                                    onRecharge: @escaping @MainActor () -> Void) async throws -> @MainActor () -> Void {
-        #if canImport(NIMSDK)
-        let accounts = KakaAccountStore.shared
-        let identity = try await accounts.roomMessagingIdentity(session: session)
-        let noticeAccount = try await accounts.messagingNoticeAccount(session: session)
-        try await ChatSignIn.shared.prepare(session: session, identity: identity)
-        _ = try await accounts.remoteUserID(session: session)
-        try Task.checkCancellation()
-        guard ChatSignIn.shared.isSignedIn(session: session, account: identity.account) else {
-            throw KakaAccountStore.Failure.unavailable
-        }
-        return ChatSignIn.shared.observeRecharge(session: session, recipient: identity.account,
-                                                 sender: noticeAccount, channel: channel, since: since,
-                                                 onRecharge: onRecharge)
-        #else
-        throw KakaAccountStore.Failure.unavailable
-        #endif
-    }
-
-    static func observeCallText(session: UUID, peerID: Int64, account: String, channel: String, since: Date,
-                                onText: @escaping @MainActor (String) -> Void) async throws -> @MainActor () -> Void {
-        #if canImport(NIMSDK)
-        let peer = try await resolvePeer(peerID, session: session)
-        try Task.checkCancellation()
-        guard peer.account == account, !channel.isEmpty,
-              !ChatSignIn.shared.blockedAccounts(session: session).contains(account),
-              ChatSignIn.shared.isSignedIn(session: session, account: peer.viewer) else {
-            throw KakaAccountStore.Failure.unavailable
-        }
-        return ChatSignIn.shared.observeCallText(session: session, recipient: peer.viewer, sender: account,
-                                                peerID: peerID, channel: channel, since: since, onText: onText)
-        #else
-        throw KakaAccountStore.Failure.unavailable
-        #endif
-    }
-
-    static func sendCallText(_ raw: String, session: UUID, peerID: Int64, account: String, channel: String,
-                             stillInCall: () -> Bool) async throws -> String {
-        #if canImport(NIMSDK)
-        let text = try publicText(raw, limit: 280)
-        let identity = try await KakaAccountStore.shared.roomMessagingIdentity(session: session)
-        try Task.checkCancellation()
-        guard let conversation = V2NIMConversationIdUtil.p2pConversationId(account) else {
-            throw KakaAccountStore.Failure.unavailable
-        }
-        let sender: [String: Any] = ["userId": identity.userID,
-            "fromNickName": identity.name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""]
-        let encoded = try KakaRemoteClient.json([
-            "attachType": -1, "content": text, "channelId": channel, "ext": sender,
-        ])
-        let params = V2NIMSendCustomNotificationParams()
-        let notification = V2NIMNotificationConfig()
-        notification.offlineEnabled = false
-        notification.unreadEnabled = false
-        params.notificationConfig = notification
-        let push = V2NIMNotificationPushConfig()
-        push.pushEnabled = false
-        params.pushConfig = push
-        let _: Bool = try await SDKCallback.perform { completion in
-            guard !Task.isCancelled, stillInCall(),
-                  ChatSignIn.shared.ownsCallText(session: session, recipient: identity.account,
-                                                 sender: account, peerID: peerID, channel: channel) else {
-                completion(.failure(.unavailable))
-                return
-            }
-            NIMSDK.shared().v2NotificationService.sendCustomNotification(conversation,
-                content: String(decoding: encoded, as: UTF8.self), params: params,
-                success: { completion(.success(true)) }, failure: { _ in completion(.failure(.rejected)) })
-        }
-        return text
         #else
         throw KakaAccountStore.Failure.unavailable
         #endif
@@ -840,7 +763,6 @@ final class KakaRoomChat {
         let canSend: Bool
         let blocked: Bool
         let revision: Int
-        let callUnlocked: Bool
         let rate: String?
         let approved: Bool
         let messages: [DirectRecord]
@@ -872,7 +794,6 @@ final class KakaRoomChat {
         var messages: [DirectRecord] = []
         var revision = 0
         var eligible = false
-        var callUnlocked = false
         var rate: String?
         var approvedRate: String?
         var sending = false
@@ -961,8 +882,9 @@ final class KakaRoomChat {
               let peer = channel.membership else { throw KakaLiveGifts.Failure.unavailable }
         try await ChatSignIn.shared.refreshBlocks(session: session)
         channel.eligible = try await directEligibility(peer, session: session)
+        let status = try await KakaV2API(session: session).userBlockStatus(userId: hostID)
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
-        guard directGiftAllowed(channel, peer: peer) else { throw KakaLiveGifts.Failure.unavailable }
+        guard status.blocked == 0, directGiftAllowed(channel, peer: peer) else { throw KakaLiveGifts.Failure.unavailable }
         return (channel, peer)
     }
 
@@ -1097,24 +1019,11 @@ final class KakaRoomChat {
         guard let channel = direct, channel.generation == generation, !values.isEmpty else { return }
         var indexed = Dictionary(uniqueKeysWithValues: channel.messages.map { ($0.id, $0) })
         for value in values {
-            if !history, indexed[value.id] == nil, value.giftQuantity == nil,
+            if !history, value.own, indexed[value.id] == nil, value.giftQuantity == nil,
                case .host(let host) = channel.visit.recipient, host > 0 {
-                let time = value.timestamp < 10_000_000_000 ? value.timestamp * 1000 : value.timestamp
-                if time > 0, time < 253_402_300_800_000 {
-                    Task { @MainActor [weak self] in
-                        let api = KakaV2API(session: channel.visit.session)
-                        if value.own {
-                            _ = try? await api.userReportContact(anchorId: host, messageId: value.id)
-                        }
-                        guard let response = try? await api.callUnlockMessage(anchorId: host, fromUser: value.own,
-                            messageId: value.id, sentAt: Int64(time)), response.raw as? Bool == true,
-                            self?.direct === channel, !channel.callUnlocked else { return }
-                        let notice = try? await api.callUnlockClaimNotice()
-                        if notice?.raw as? Bool == true, self?.direct === channel {
-                            channel.callUnlocked = true
-                            channel.revision += 1
-                        }
-                    }
+                Task {
+                    let api = KakaV2API(session: channel.visit.session)
+                    _ = try? await api.userReportContact(anchorId: host, messageId: value.id)
                 }
             }
             indexed[value.id] = value
@@ -1669,7 +1578,7 @@ private final class SDKCallback<Value: Sendable> {
     }
 }
 
-private final class CallNotificationListener: NSObject, V2NIMNotificationListener {
+private final class RoomNotificationListener: NSObject, V2NIMNotificationListener {
     struct Notice: Sendable {
         let sender: String
         let recipient: String?
@@ -1706,9 +1615,7 @@ private final class ChatSignIn {
     private var pending: (session: UUID, attempt: UUID, task: Task<Bool, Error>)?
     private var blocked: Set<String> = []
     private(set) var blockRevision = 0
-    private var callNotificationListener: CallNotificationListener?
-    private var rechargeObserver: RechargeObserver?
-    private var callTextObserver: CallTextObserver?
+    private var roomNotificationListener: RoomNotificationListener?
     private var roomNoticeObserver: RoomNoticeObserver?
 
     private struct RoomNoticeObserver {
@@ -1721,27 +1628,6 @@ private final class ChatSignIn {
         let isVoice: Bool
         let since: TimeInterval
         let receive: @MainActor (KakaRoomChat.RoomNotice) -> Void
-    }
-
-    private struct RechargeObserver {
-        let id = UUID()
-        let session: UUID
-        let recipient: String
-        let sender: String
-        let channel: String
-        let since: TimeInterval
-        let onRecharge: @MainActor () -> Void
-    }
-
-    private struct CallTextObserver {
-        let id = UUID()
-        let session: UUID
-        let recipient: String
-        let sender: String
-        let peerID: Int64
-        let channel: String
-        let since: TimeInterval
-        let onText: @MainActor (String) -> Void
     }
 
     func prepare(session: UUID, identity: KakaAccountStore.RoomMessagingIdentity) async throws {
@@ -1788,8 +1674,6 @@ private final class ChatSignIn {
     func end(_ session: UUID) async {
         guard owner == session else { return }
         owner = nil
-        if rechargeObserver?.session == session { rechargeObserver = nil }
-        if callTextObserver?.session == session { callTextObserver = nil }
         if roomNoticeObserver?.session == session { roomNoticeObserver = nil }
         replaceBlocks([])
         pending?.task.cancel()
@@ -1800,41 +1684,10 @@ private final class ChatSignIn {
         }
     }
 
-    func observeRecharge(session: UUID, recipient: String, sender: String, channel: String, since: Date,
-                         onRecharge: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
-        installCallNotificationListener()
-        let observer = RechargeObserver(session: session, recipient: recipient, sender: sender, channel: channel,
-                                        since: since.timeIntervalSince1970, onRecharge: onRecharge)
-        rechargeObserver = observer
-        let id = observer.id
-        return { [weak self] in
-            if self?.rechargeObserver?.id == id { self?.rechargeObserver = nil }
-        }
-    }
-
-    func observeCallText(session: UUID, recipient: String, sender: String, peerID: Int64, channel: String, since: Date,
-                         onText: @escaping @MainActor (String) -> Void) -> @MainActor () -> Void {
-        installCallNotificationListener()
-        let observer = CallTextObserver(session: session, recipient: recipient, sender: sender, peerID: peerID,
-                                        channel: channel, since: since.timeIntervalSince1970, onText: onText)
-        callTextObserver = observer
-        let id = observer.id
-        return { [weak self] in
-            if self?.callTextObserver?.id == id { self?.callTextObserver = nil }
-        }
-    }
-
-    func ownsCallText(session: UUID, recipient: String, sender: String, peerID: Int64, channel: String) -> Bool {
-        guard let observer = callTextObserver else { return false }
-        return observer.session == session && observer.recipient == recipient && observer.sender == sender
-            && observer.peerID == peerID && observer.channel == channel && !blocked.contains(sender)
-            && isSignedIn(session: session, account: recipient)
-    }
-
     func observeRoomNotice(session: UUID, identity: KakaAccountStore.RoomMessagingIdentity, sender: String,
                            roomID: Int64, isVoice: Bool,
                            receive: @escaping @MainActor (KakaRoomChat.RoomNotice) -> Void) -> @MainActor () -> Void {
-        installCallNotificationListener()
+        installRoomNotificationListener()
         let observer = RoomNoticeObserver(session: session, account: identity.account, userID: identity.userID,
                                           sender: sender, roomID: roomID, isVoice: isVoice,
                                           since: Date().timeIntervalSince1970, receive: receive)
@@ -1845,32 +1698,30 @@ private final class ChatSignIn {
         }
     }
 
-    private func installCallNotificationListener() {
-        guard callNotificationListener == nil else { return }
-        let listener = CallNotificationListener { [weak self] message in
-            Task { @MainActor [weak self] in self?.receiveCallNotification(message) }
+    private func installRoomNotificationListener() {
+        guard roomNotificationListener == nil else { return }
+        let listener = RoomNotificationListener { [weak self] message in
+            Task { @MainActor [weak self] in self?.receiveRoomNotification(message) }
         }
-        callNotificationListener = listener
+        roomNotificationListener = listener
         NIMSDK.shared().v2NotificationService.addNoticationListener(listener)
     }
 
-    private func receiveCallNotification(_ message: CallNotificationListener.Notice) {
-        guard rechargeObserver != nil || callTextObserver != nil || roomNoticeObserver != nil,
+    private func receiveRoomNotification(_ message: RoomNotificationListener.Notice) {
+        guard roomNoticeObserver != nil,
               let document = try? KakaRemoteClient.object(Data(message.content.utf8)) else { return }
         let data = document["data"] as? [String: Any] ?? (document["data"] as? String).flatMap {
             try? KakaRemoteClient.object(Data($0.utf8))
         } ?? document
         guard let type = KakaRemoteClient.userID(document["attachType"]) else { return }
         switch type {
-        case 6: receiveRecharge(message, document: document, data: data)
-        case -1: receiveCallText(message, document: document, data: data)
         case 50, 66, 80, 88, 89, 1001, 1003, 1004, 1007, 1008, 1009, 1012, 1015, 1016, 1017, 1018, 1021, 1025, 1040:
             receiveRoomNotice(message, data: data, type: type)
         default: break
         }
     }
 
-    private func receiveRoomNotice(_ message: CallNotificationListener.Notice, data: [String: Any], type: Int64) {
+    private func receiveRoomNotice(_ message: RoomNotificationListener.Notice, data: [String: Any], type: Int64) {
         guard let observer = roomNoticeObserver, message.sender == observer.sender,
               isSignedIn(session: observer.session, account: observer.account),
               message.isCurrent(recipient: observer.account, since: observer.since),
@@ -1950,38 +1801,6 @@ private final class ChatSignIn {
         guard !name.isEmpty || art != nil || effect != nil else { return }
         let label = type == 80 ? "Room entry effect" : (name.isEmpty ? "A gift was sent" : "Gift sent · \(name.prefix(72))")
         observer.receive(.gift(label: label, artwork: art, effect: effect, time: time))
-    }
-
-    private func receiveRecharge(_ message: CallNotificationListener.Notice, document: [String: Any], data: [String: Any]) {
-        guard let observer = rechargeObserver, isSignedIn(session: observer.session, account: observer.recipient),
-              message.sender == observer.sender, message.isCurrent(recipient: observer.recipient, since: observer.since),
-              matchesCallChannel(observer.channel, document: document, data: data) else { return }
-        observer.onRecharge()
-    }
-
-    private func receiveCallText(_ message: CallNotificationListener.Notice, document: [String: Any], data: [String: Any]) {
-        guard let observer = callTextObserver,
-              ownsCallText(session: observer.session, recipient: observer.recipient, sender: message.sender,
-                           peerID: observer.peerID, channel: observer.channel),
-              message.isCurrent(recipient: observer.recipient, since: observer.since),
-              matchesCallChannel(observer.channel, document: document, data: data),
-              let raw = (data["content"] ?? data["text"]) as? String,
-              let text = try? KakaRoomChat.publicText(raw, limit: 280) else { return }
-        if let ext = (data["ext"] ?? document["ext"]) as? [String: Any], let userID = ext["userId"],
-           KakaRemoteClient.userID(userID) != observer.peerID { return }
-        observer.onText(text)
-    }
-
-    private func matchesCallChannel(_ channel: String, document: [String: Any], data: [String: Any]) -> Bool {
-        // Legacy notifications omit the channel and only reach the current, authenticated observer.
-        for fields in [document, data] {
-            for key in ["channelId", "venueKey"] {
-                if let raw = fields[key], !(raw is NSNull) {
-                    guard let value = raw as? String, value.isEmpty || value == channel else { return false }
-                }
-            }
-        }
-        return true
     }
 
     func blockedAccounts(session: UUID) -> Set<String> { owner == session ? blocked : [] }

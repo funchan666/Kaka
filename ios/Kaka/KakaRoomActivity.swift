@@ -25,6 +25,7 @@ struct KakaRoomActivity: View {
     @State private var showRules = false
 
     private struct Review {
+        let id = UUID()
         let title: String
         let request: KakaV2Request
     }
@@ -59,41 +60,96 @@ struct KakaRoomActivity: View {
     @State private var luckyNumber = ""
     @State private var range = 1
 
-    private var tabs: [Tab] {
-        if room.kind == .voice { return [.programs, .battle, .roomTasks, .partyGifts, .broadcast, .lucky, .games, .wheel, .jackpot, .rocket, .bag, .surprise, .profile] }
-        return [.contributions, .gifts, .wishes, .received, .guardians, .duel, .museum, .tips, .activities, .play, .plans, .bag, .surprise, .catalog, .rocket, .packets, .sendDrop, .boxes, .rewards, .history, .leaderboard]
+    private struct Grouping {
+        let title: String
+        let tabs: [Tab]
+        init(_ title: String, _ tabs: [Tab]) {
+            self.title = title
+            self.tabs = tabs
+        }
     }
-    private var tab: Tab { selection ?? tabs[0] }
+
+    private var groups: [Grouping] {
+        if room.kind == .voice {
+            return [
+                Grouping("Party", [.programs, .battle, .roomTasks, .broadcast, .profile]),
+                Grouping("Gifts", [.partyGifts, .bag, .surprise, .rocket]),
+                Grouping("Games", [.games, .lucky, .wheel, .jackpot])
+            ]
+        }
+        return [
+            Grouping("Live", [.contributions, .duel, .wishes, .received, .activities]),
+            Grouping("Gifts", [.gifts, .tips, .bag, .catalog, .surprise, .museum]),
+            Grouping("Guardians", [.guardians, .plans]),
+            Grouping("Rewards", [.rewards, .rocket, .boxes, .packets, .sendDrop]),
+            Grouping("Games", [.play, .history, .leaderboard])
+        ]
+    }
+
+    private var tab: Tab { selection ?? (room.kind == .voice ? .programs : .contributions) }
+    private var groupIndex: Int { groups.firstIndex(where: { $0.tabs.contains(tab) }) ?? 0 }
     private var id: Int64 { room.serverID }
+    @State private var game: GameSession?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func select(_ option: Tab) {
+        guard tab != option, !busy, review == nil, currentOrder == nil else { return }
+        leaveBox()
+        selection = option
+        state = [:]
+        list = []
+        options = []
+        note = ""
+        detail = ""
+        feedback = ""
+        more = false
+        showRules = false
+        clearEditor()
+    }
+
+    private var navigation: some View {
+        let index = groupIndex
+        let choices = groups[index].tabs
+        return VStack(alignment: .leading, spacing: 6) {
+            KakaSectionPicker(titles: groups.map(\.title), selected: index) { group in
+                if let first = groups[group].tabs.first { select(first) }
+            }
+            KakaSectionPicker(titles: choices.map(\.rawValue), selected: choices.firstIndex(of: tab) ?? 0, compact: true) {
+                select(choices[$0])
+            }.id(index)
+        }.disabled(busy || review != nil || currentOrder != nil)
+    }
 
     var body: some View {
-        KakaRoomSheet(title: room.title, locked: busy || currentOrder != nil) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack {
-                    ForEach(tabs) { option in
-                        KakaStudioButton(title: option.rawValue, emphasis: option == tab) {
-                            if tab != option {
-                                leaveBox()
-                                review = nil
-                                selection = option
-                                state = [:]
-                                list = []
-                                feedback = ""
-                                clearEditor()
-                            }
-                        }.fixedSize().accessibilityAddTraits(option == tab ? .isSelected : [])
-                    }
+        ScrollViewReader { proxy in
+            panel.onChange(of: review?.id) { key in
+                guard let key else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    proxy.scrollTo(key, anchor: .center)
                 }
-            }.disabled(busy || review != nil || currentOrder != nil)
+            }
+        }
+        .sheet(item: $game, onDismiss: { Task { await load() } }) { session in
+            GamePlayer(session: session).task { await observeGame(session) }
+        }
+    }
+
+    private var panel: some View {
+        KakaRoomSheet(title: room.title, locked: busy || currentOrder != nil) {
+            navigation
             if busy { KakaRhythmProgress(title: "Updating…") }
             if !note.isEmpty { Text(note).foregroundStyle(KakaTheme.accent) }
             if !feedback.isEmpty { Text(feedback).foregroundStyle(KakaTheme.muted) }
             if let review {
-                Text(review.title).font(.headline)
-                HStack {
-                    submit("Confirm") { review.request }
-                    KakaStudioButton(title: "Cancel") { self.review = nil }
-                }.disabled(busy)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(review.title).font(.headline)
+                    HStack {
+                        KakaStudioButton(title: "Cancel") { self.review = nil }
+                        submit("Confirm", emphasis: true) { review.request }
+                    }.disabled(busy)
+                }
+                .padding(14).background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                .id(review.id)
             }
             if !detail.isEmpty { Text(detail).font(.subheadline) }
             VStack(alignment: .leading, spacing: 12) {
@@ -125,8 +181,13 @@ struct KakaRoomActivity: View {
                         .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
                     }
                 }
-                if !busy && list.isEmpty && options.isEmpty && note.isEmpty && feedback.isEmpty && state.isEmpty {
-                    Text("Nothing here right now.").foregroundStyle(KakaTheme.muted)
+                if !busy && list.isEmpty && options.isEmpty && note.isEmpty && feedback.isEmpty && detail.isEmpty && fees.isEmpty &&
+                    (state.isEmpty || state["rows"] != nil || tab == .packets || tab == .museum) {
+                    VStack(spacing: 12) {
+                        KakaNativeImage(asset: emptyIcon).scaledToFit().frame(width: 34, height: 34)
+                            .foregroundStyle(KakaTheme.accent).accessibilityHidden(true)
+                        Text(emptyMessage).font(.subheadline).foregroundStyle(KakaTheme.muted).multilineTextAlignment(.center)
+                    }.padding(24).frame(maxWidth: .infinity)
                 }
                 if more { KakaStudioButton(title: "Load more") { Task { await load(next: true) } } }
                 KakaStudioButton(title: "Refresh") { Task { await load() } }
@@ -137,22 +198,45 @@ struct KakaRoomActivity: View {
         .task(id: tab) { await load() }
     }
 
+    private var emptyIcon: String {
+        switch tab {
+        case .contributions, .guardians, .received, .leaderboard: return "line-ranks.png"
+        case .bag, .tips, .catalog, .gifts, .partyGifts, .museum, .surprise: return "line-gift.png"
+        case .programs, .roomTasks, .broadcast: return "line-mic.png"
+        default: return "line-info.png"
+        }
+    }
+
+    private var emptyMessage: String {
+        switch tab {
+        case .contributions: return "Supporters will appear here when they send a gift."
+        case .gifts: return "No gifts sent during this live yet."
+        case .bag: return "Your gift bag is empty."
+        case .programs: return "There are no programs on the schedule."
+        case .games: return "No games running in this room."
+        case .packets: return "No active diamond drops."
+        case .history: return "Your wins will appear here."
+        case .guardians: return "This host has no guardians yet."
+        default: return "No \(tab.rawValue.lowercased()) available right now."
+        }
+    }
+
     private func display(_ row: Fields) -> some View {
         let art = KakaRoomFields.text(row, "avatar", "icon", "performerAvatar", "giftImg", "giftSmallImg", "coverUrl", "liveIcon")
         let primaryTitle = KakaRoomFields.text(row, "programName", "nickname", "giftName", "name", "gameName", "liveName", "guideText", "prizeName", "activityType", "userId")
         let secondaryTitle = KakaRoomFields.text(row, "itemNameEn", "tierName", "levelName", "boxName", "senderName", "prizeType", "targetMinutes")
-        let title = primaryTitle.isEmpty ? secondaryTitle : primaryTitle
+        let title = !primaryTitle.isEmpty ? primaryTitle : (!secondaryTitle.isEmpty ? secondaryTitle : tab.rawValue)
         let subtitle: String
         switch tab {
         case .programs: subtitle = "\(row.string("performerName")) · \(row.string("wantCount")) interested"
         case .gifts: subtitle = "\(row.string("formattedTime")) × \(row.string("giftCount"))"
-        case .wishes: subtitle = row.string("totalDia")
-        case .guardians: subtitle = row.string("currentLevelCode")
-        case .contributions: subtitle = row.string("totalDiamond")
-        case .received: subtitle = row.string("costNum")
+        case .wishes: subtitle = "\(row.string("totalDia")) diamonds"
+        case .guardians: subtitle = "\(row.string("remainDays")) days remaining"
+        case .contributions: subtitle = "\(row.string("totalDiamond")) diamonds"
+        case .received: subtitle = "\(row.string("costNum")) diamonds"
         case .duel, .battle: subtitle = KakaRoomFields.text(row, "contribution", "diamonds", "desiredTeam")
         case .lucky: subtitle = row.string("luckyNumber")
-        case .wheel: subtitle = row.string("status")
+        case .wheel: subtitle = "\(row.string("totalBet")) diamonds"
         case .jackpot: subtitle = row.string("estimateAmount")
         case .games: subtitle = row.flag("running") ? "Playing" : ""
         case .museum, .partyGifts, .tips: subtitle = "\(row.string("giftPrice")) diamonds"
@@ -164,14 +248,24 @@ struct KakaRoomActivity: View {
         case .boxes: subtitle = "\(row.string("needPoint")) points"
         case .packets: subtitle = "\(row.string("claimedCount")) of \(row.string("giftCount")) claimed"
         case .sendDrop: subtitle = "\(row.string("totalDiamonds")) diamonds"
-        case .surprise: subtitle = row.string("boxPrice")
+        case .surprise: subtitle = "\(row.string("boxPrice")) diamonds"
         case .catalog: subtitle = "\(row.string("price")) diamonds"
         case .play, .activities, .roomTasks, .broadcast, .plans: subtitle = ""
         }
         return HStack(spacing: 12) {
+            if let rank = row.number("rank"), rank > 0 {
+                Text(String(rank)).font(.subheadline.weight(.bold).monospacedDigit())
+                    .foregroundStyle(rank <= 3 ? KakaTheme.accent : KakaTheme.muted)
+                    .frame(minWidth: 22)
+                    .accessibilityLabel("Rank \(rank)")
+            }
             if let url = KakaRoomFields.url(art.isEmpty ? KakaRoomFields.text(row, "itemIconUrl", "tierIcon", "giftIcon", "senderAvatar", "prizeIcon", "img", "unlockBoxIcon") : art) {
-                KakaNativeImage(asset: "line-profile.png", remote: url)
-                    .scaledToFit().frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 10))
+                if [Tab.contributions, .received, .guardians, .duel, .wishes, .battle, .lucky, .wheel].contains(tab) {
+                    KakaPortrait(url: url, size: 46)
+                } else {
+                    KakaNativeImage(asset: emptyIcon, remote: url)
+                        .scaledToFit().frame(width: 54, height: 54).clipShape(RoundedRectangle(cornerRadius: 10))
+                }
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.headline)
@@ -279,8 +373,10 @@ struct KakaRoomActivity: View {
         case .roomTasks:
             payload = try await api.partyRoomGetUserTaskPopInfo(roomId: id).raw
             if let info = payload as? Fields, info.flag("top3Room") {
-                note = "Time on mic required · \(info.string("seatTime"))\nReward · \(info.string("rewardDiamonds")) diamonds"
-            }
+                let target = info.number("seatTime").map { "Mic time required · \($0)" }
+                let reward = info.number("rewardDiamonds").map { "Reward · \($0) diamonds" }
+                note = [target, reward].compactMap { $0 }.joined(separator: "\n")
+            } else { note = "There’s no mic task in this room today." }
         case .lucky:
             let config = try await api.partyLuckyNumberGetConfig(roomId: id).raw as? Fields ?? [:]
             if page == 1 {
@@ -343,7 +439,8 @@ struct KakaRoomActivity: View {
         case .games:
             let details = try await api.partyRoomGameStatus(roomId: id)
             if let name = details.gameName, !name.isEmpty { note = name }
-            guard manager else { return ([:], []) }
+            else { note = "No game running in this room." }
+            guard manager else { return (details.raw as? Fields ?? [:], []) }
             let games = try await api.partyRoomGameList(roomId: id)
             return (details.raw as? Fields ?? [:], KakaRoomFields.rows(games.raw, keys: ["rows"]))
         default: return try await rewards(api, page: page)
@@ -351,8 +448,8 @@ struct KakaRoomActivity: View {
         return (payload as? Fields ?? [:], KakaRoomFields.rows(payload, keys: keys))
     }
 
-    private func submit(_ label: String, _ request: @escaping () throws -> KakaV2Request) -> some View {
-        KakaStudioButton(title: label) {
+    private func submit(_ label: String, emphasis: Bool = false, _ request: @escaping () throws -> KakaV2Request) -> some View {
+        KakaStudioButton(title: label, emphasis: emphasis) {
             Task {
                 guard !busy, KakaNativeRoomRuntime.shared.owns(visit) else { return }
                 busy = true
@@ -489,7 +586,19 @@ private extension KakaRoomActivity {
         case .play: liveGameControls
         case .battle:
             if manager { battleControls }
+        case .roomTasks:
+            if state.flag("top3Room"), let poster = state.picture("img") {
+                KakaNativeImage(asset: "line-mic.png", remote: poster)
+                    .scaledToFit().clipShape(RoundedRectangle(cornerRadius: 14))
+            }
         case .games:
+            if state.string("status") == "RUNNING", state.flag("viewerGameEligible") {
+                if KakaGameLaunch.canLaunch(state), let origins = state["allowedOrigins"] as? [String], !origins.isEmpty {
+                    KakaStudioButton(title: "Open game", icon: "line-play.png", emphasis: true) {
+                        Task { await enterGame() }
+                    }
+                } else { Text("This game isn’t available on this device.").foregroundStyle(KakaTheme.muted) }
+            }
             if manager, state.string("status") == "RUNNING", let version = state.number("version") {
                 propose("Close the current game") {
                     try .partyRoomGameClose(roomId: id, expectedVersion: version, operationId: UUID().uuidString)
@@ -546,6 +655,48 @@ private extension KakaRoomActivity {
                 }
             }
             propose("End battle early") { try .partyBattleForceEnd(pkId: match) }
+        }
+    }
+
+    func activeGame() async throws -> Fields {
+        let snapshot = try await store.withAPI { try await $0.partyRoomGameStatus(roomId: id) }
+        guard KakaNativeRoomRuntime.shared.owns(visit), snapshot.roomId == id,
+              snapshot.status == "RUNNING", snapshot.viewerGameEligible == true,
+              let fields = snapshot.raw as? Fields, !fields.string("sessionId").isEmpty,
+              fields.string("sessionId") == state.string("sessionId"),
+              fields.string("gameId") == state.string("gameId") else { throw OfferError.changed }
+        return fields
+    }
+
+    func enterGame() async {
+        guard !busy, tab == .games, let owner = store.session?.userID else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let row = try await activeGame()
+            guard let origins = row["allowedOrigins"] as? [String], KakaGameLaunch.canLaunch(row) else {
+                throw KakaAccountStore.Failure.unavailable
+            }
+            let url = try await KakaGameLaunch.gameURL(row, owner: owner, store: store)
+            guard store.session?.userID == owner, KakaNativeRoomRuntime.shared.owns(visit),
+                  GameSession.accepts(url, origins: origins) else { throw KakaAccountStore.Failure.unavailable }
+            game = GameSession(title: row.string("gameName"), url: url, owner: owner, origins: origins)
+        } catch {
+            feedback = error is OfferError ? "The game changed. Refresh to see what’s playing." : store.message(error)
+        }
+    }
+
+    func observeGame(_ session: GameSession) async {
+        while !Task.isCancelled, game?.id == session.id {
+            do {
+                try await Task.sleep(nanoseconds: 15_000_000_000)
+                let snapshot = try await activeGame()
+                guard let origins = snapshot["allowedOrigins"] as? [String],
+                      let current = session.origins, Set(current) == Set(origins) else { throw OfferError.changed }
+            } catch {
+                if !Task.isCancelled && game?.id == session.id { game = nil }
+                return
+            }
         }
     }
 

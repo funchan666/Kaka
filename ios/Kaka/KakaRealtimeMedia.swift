@@ -22,7 +22,6 @@ final class KakaRealtimeMedia: ObservableObject {
 
     let videoView = UIView()
     let duelVideoView = UIView()
-    let localCallVideoView = UIView()
     @Published private(set) var hasReceivedLiveFrame = false
     @Published private(set) var hasRenderedLiveHostFrame = false
     @Published private(set) var duel: LiveDuel?
@@ -97,9 +96,6 @@ final class KakaRealtimeMedia: ObservableObject {
         }
     }
 
-    enum PrivateVideoEvent { case remoteFrame, ended }
-    var onPrivateVideoEvent: ((PrivateVideoEvent) -> Void)?
-
     struct VoiceStageSeat: Identifiable {
         let index: Int64
         let occupant: Int64?
@@ -156,7 +152,7 @@ final class KakaRealtimeMedia: ObservableObject {
 
     #if canImport(AgoraRtcKit)
     private enum Mode: String {
-        case live, voice, privateCall
+        case live, voice
     }
 
     private struct VoiceExit {
@@ -249,10 +245,6 @@ final class KakaRealtimeMedia: ObservableObject {
         duelVideoView.isUserInteractionEnabled = false
         duelVideoView.accessibilityElementsHidden = true
         duelVideoView.isHidden = true
-        localCallVideoView.backgroundColor = .black
-        localCallVideoView.clipsToBounds = true
-        localCallVideoView.accessibilityElementsHidden = true
-        localCallVideoView.isHidden = true
     }
 
     func setVideoFrame(_ frame: CGRect?) {
@@ -419,7 +411,7 @@ final class KakaRealtimeMedia: ObservableObject {
 
     func join(kind: String, roomID: Int64, password: String?, session: UUID) async throws {
         #if canImport(AgoraRtcKit)
-        guard let mode = Mode(rawValue: kind), mode != .privateCall, roomID > 0,
+        guard let mode = Mode(rawValue: kind), roomID > 0,
               (password?.utf8.count ?? 0) <= 128 else { throw Failure.invalidRoom }
         guard !joining, !releasing, engine == nil,
               Self.engineOwner == nil || Self.engineOwner === self else { throw Failure.busy }
@@ -502,104 +494,9 @@ final class KakaRealtimeMedia: ObservableObject {
         #endif
     }
 
-    func joinPrivateVideo(channel: String, credential: String, listener: UInt, peer: UInt, session: UUID) async throws {
-        #if canImport(AgoraRtcKit)
-        guard !joining, !releasing, engine == nil, Self.engineOwner == nil,
-              !channel.isEmpty, channel.utf8.count <= 64, !credential.isEmpty,
-              listener > 0, peer > 0, listener <= UInt(UInt32.max), peer <= UInt(UInt32.max),
-              listener != peer else { throw Failure.busy }
-        Self.preemptLocalAudio()
-        Self.engineOwner = self
-        joining = true
-        let attempt = UUID()
-        lease = attempt
-        defer {
-            joining = false
-            releaseOwnershipIfIdle()
-        }
-        do {
-            let appID = try await KakaAccountStore.shared.rtcAppID(session: session)
-            try verify(attempt)
-            guard !appID.isEmpty else { throw Failure.unavailable }
-            admission = Admission(mode: .privateCall, roomID: 0, session: session, channel: channel,
-                                  credential: credential, listener: listener, host: peer)
-            let receiver = EventReceiver { [weak self] event in
-                Task { @MainActor [weak self] in self?.consume(event, attempt: attempt) }
-            }
-            callbacks = receiver
-            let rtc = AgoraRtcEngineKit.sharedEngine(withAppId: appID, delegate: receiver)
-            engine = rtc
-            rtc.setAudioSessionOperationRestriction(.configureSession)
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.playAndRecord, mode: .videoChat, options: [.defaultToSpeaker])
-            try audio.setActive(true)
-            rtc.enableVideo()
-            rtc.enableAudio()
-            rtc.enableLocalVideo(false)
-            rtc.enableLocalAudio(false)
-            rtc.setChannelProfile(.liveBroadcasting)
-            try attachHost(to: rtc, host: peer)
-            try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
-                    joinReply = reply
-                    let code = rtc.joinChannel(byToken: credential, channelId: channel, uid: listener,
-                                               mediaOptions: callOptions(publishing: false), joinSuccess: nil)
-                    guard code == 0 else { finishJoin(.failure(Failure.connection)); return }
-                    timeout = Task { [weak self] in
-                        try? await Task.sleep(nanoseconds: 15_000_000_000)
-                        guard !Task.isCancelled, let self, self.lease == attempt else { return }
-                        self.finishJoin(.failure(Failure.timeout))
-                    }
-                }
-            } onCancel: {
-                Task { @MainActor [weak self] in
-                    guard let self, self.lease == attempt else { return }
-                    self.finishJoin(.failure(Failure.cancelled))
-                }
-            }
-            try verify(attempt)
-        } catch {
-            if lease == attempt { await leave() }
-            throw error
-        }
-        #else
-        throw Failure.unavailable
-        #endif
-    }
-
-    func publishPrivateVideo() throws {
-        #if canImport(AgoraRtcKit)
-        guard let engine, connected, admission?.mode == .privateCall,
-              AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
-              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { throw Failure.permission }
-        let canvas = AgoraRtcVideoCanvas()
-        canvas.uid = 0
-        canvas.view = localCallVideoView
-        canvas.renderMode = .hidden
-        guard engine.setupLocalVideo(canvas) == 0, engine.enableLocalVideo(true) == 0,
-              engine.enableLocalAudio(true) == 0, engine.updateChannel(with: callOptions(publishing: true)) == 0,
-              engine.startPreview() == 0 else { throw Failure.connection }
-        localCallVideoView.isHidden = false
-        #else
-        throw Failure.unavailable
-        #endif
-    }
-
-    func pausePrivateVideo() {
-        #if canImport(AgoraRtcKit)
-        guard admission?.mode == .privateCall, let engine else { return }
-        engine.updateChannel(with: callOptions(publishing: false))
-        engine.enableLocalVideo(false)
-        engine.enableLocalAudio(false)
-        engine.stopPreview()
-        localCallVideoView.isHidden = true
-        #endif
-    }
-
     func leave() async {
         setVideoFrame(nil)
         setDuelVideoFrame(nil)
-        pausePrivateVideo()
         #if canImport(AgoraRtcKit)
         let departedRoom = admission
         let departedUser = voiceUser
@@ -900,8 +797,6 @@ final class KakaRealtimeMedia: ObservableObject {
                   let listener = identifier(text(token, "uid")), !credential.isEmpty else { throw Failure.invalidRoom }
             return Admission(mode: mode, roomID: roomID, session: session, channel: channel,
                              credential: credential, listener: listener, host: nil)
-        case .privateCall:
-            throw Failure.invalidRoom
         }
     }
 
@@ -1187,16 +1082,6 @@ final class KakaRealtimeMedia: ObservableObject {
         return options
     }
 
-    private func callOptions(publishing: Bool) -> AgoraRtcChannelMediaOptions {
-        let options = AgoraRtcChannelMediaOptions()
-        options.clientRoleType = .broadcaster
-        options.publishCameraTrack = publishing
-        options.publishMicrophoneTrack = publishing
-        options.autoSubscribeAudio = publishing
-        options.autoSubscribeVideo = true
-        return options
-    }
-
     private func startPublishing(attempt: UUID) async throws {
         try verify(attempt)
         guard connected, admission?.mode == .voice, presenceReady,
@@ -1425,7 +1310,7 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func updateVideoVisibility() {
-        guard let frame, let mode = admission?.mode, mode == .live || mode == .privateCall,
+        guard let frame, admission?.mode == .live,
               connected, hasReceivedLiveFrame else {
             videoView.isHidden = true
             return
@@ -1457,7 +1342,6 @@ final class KakaRealtimeMedia: ObservableObject {
             guard uid == admission.host else { return }
             if !hasReceivedLiveFrame { hasReceivedLiveFrame = true }
             if rendered, admission.mode == .live, !hasRenderedLiveHostFrame { hasRenderedLiveHostFrame = true }
-            if rendered, admission.mode == .privateCall { onPrivateVideoEvent?(.remoteFrame) }
             updateVideoVisibility()
         case .videoFailed:
             break
@@ -1466,10 +1350,8 @@ final class KakaRealtimeMedia: ObservableObject {
             if hasReceivedLiveFrame { hasReceivedLiveFrame = false }
             if hasRenderedLiveHostFrame { hasRenderedLiveHostFrame = false }
             updateVideoVisibility()
-            if admission.mode == .privateCall { onPrivateVideoEvent?(.ended) }
         case .failure:
             if !connected { finishJoin(.failure(Failure.connection)) }
-            else if admission.mode == .privateCall { onPrivateVideoEvent?(.ended) }
             else if publishReply != nil { finishPublish(.failure(Failure.connection)) }
         case let .publication(channel, published):
             guard admission.mode == .voice, admission.channel == channel else { return }
@@ -1499,8 +1381,7 @@ final class KakaRealtimeMedia: ObservableObject {
                           engine?.renewToken(credential) == 0 else { throw Failure.connection }
                 } catch {
                     guard lease == attempt else { return }
-                    if admission.mode == .privateCall { onPrivateVideoEvent?(.ended) }
-                    else { await leave() }
+                    await leave()
                 }
             }
         }

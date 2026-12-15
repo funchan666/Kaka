@@ -220,7 +220,7 @@ final class KakaChatVoiceNote: NSObject, ObservableObject, AVAudioRecorderDelega
         playing = selection
     }
 
-    private static let busyMessage = "Leave the room or call and stop any beat to use voice messages."
+    private static let busyMessage = "Leave the room and stop any beat to use voice messages."
 
     private func message(_ error: Error, fallback: String) -> String {
         (error as? KakaRealtimeMedia.Failure) == .busy ? Self.busyMessage : fallback
