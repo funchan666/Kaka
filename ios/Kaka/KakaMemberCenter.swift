@@ -134,6 +134,7 @@ private extension MemberSection {
 struct KakaMemberCenter: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var selected: MemberSection?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var category = 0
     #if DEBUG
     @State private var checks = false
@@ -145,8 +146,8 @@ struct KakaMemberCenter: View {
                 shortcut(.moments, caption: "Photos & posts", tint: KakaTheme.liveAccent)
                 shortcut(.events, caption: "Upcoming rooms", tint: KakaTheme.voiceAccent)
             }
-            KakaSectionPicker(titles: ["People", "Collection", "Rewards", "Account"], selected: category) {
-                category = $0
+            KakaSectionPicker(titles: ["People", "Collection", "Rewards", "Account"], selected: category) { index in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { category = index }
             }
             switch category {
             case 0:
@@ -172,38 +173,35 @@ struct KakaMemberCenter: View {
     }
 
     private func shortcut(_ item: MemberSection, caption: String, tint: Color) -> some View {
-        Button { selected = item } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    KakaNativeImage(asset: item.symbol).scaledToFit().frame(width: 26, height: 26).foregroundStyle(tint)
-                    Spacer()
-                    KakaNativeImage(asset: "line-next.png").scaledToFit().frame(width: 14, height: 14).foregroundStyle(KakaTheme.muted)
-                }.accessibilityHidden(true).padding(.bottom, 12)
-                Text(item.rawValue).font(.headline)
-                Text(caption).font(.caption).foregroundStyle(KakaTheme.muted)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(15)
-            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        KakaActionTile(title: item.rawValue, detail: caption,
+                       icon: item == .moments ? "photo" : "voice", tint: tint) { selected = item }
     }
 
     private func group(_ name: String, _ sections: [MemberSection]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(name).font(.subheadline.weight(.medium)).foregroundStyle(KakaTheme.muted)
-                .accessibilityAddTraits(.isHeader)
-            VStack(spacing: 0) {
+        let columns = [GridItem(.adaptive(minimum: textSize >= .xxLarge ? 220 : 92), spacing: 8)]
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(name).font(.headline).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, spacing: 8) {
                 ForEach(sections) { section in
-                    if section != sections.first { KakaTheme.line.frame(height: 0.5).padding(.leading, 35) }
-                    KakaStudioRow(title: section.rawValue, icon: section.symbol, grouped: true) {
-                        selected = section
+                    Button { selected = section } label: {
+                        VStack(spacing: 8) {
+                            KakaNativeImage(asset: section.symbol).scaledToFit()
+                                .frame(width: 25, height: 25)
+                                .foregroundStyle(category == 0 ? KakaTheme.voiceAccent : KakaTheme.accent)
+                                .accessibilityHidden(true)
+                            Text(section.rawValue)
+                                .font(.footnote.weight(.medium))
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 5).padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, minHeight: 90, maxHeight: .infinity)
+                        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(KakaPressStyle())
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 3)
-            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
         }
     }
 }
@@ -235,6 +233,8 @@ struct MemberRow: Identifiable {
 
 @MainActor
 private struct MemberList: View {
+    @State private var album: KakaPhotoAlbum?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: KakaNativeStore
     let section: MemberSection
     @State private var tab = 0
@@ -363,6 +363,7 @@ private struct MemberList: View {
                 Text(item.data.string("activityRule"))
             }
         }
+        .fullScreenCover(item: $album) { KakaPhotoViewer(album: $0) }
         .sheet(isPresented: $sharing) { KakaRoomSharing(text: invitation) }
         .sheet(isPresented: $creatingEvent, onDismiss: { Task { await load() } }) { PartyEventEditor() }
         .sheet(item: $selected, onDismiss: {
@@ -883,12 +884,10 @@ private struct MemberList: View {
                         .foregroundStyle(KakaTheme.muted).accessibilityHidden(true)
                 }
                 .multilineTextAlignment(.leading)
-                .padding(.vertical, 9)
-                .overlay(alignment: .bottom) {
-                    KakaTheme.line.frame(height: 0.5).padding(.leading, 64).allowsHitTesting(false)
-                }
+                .padding(12)
+                .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(KakaPressStyle())
         } else if section == .balance || section == .exchanges {
             VStack(spacing: 12) {
                 HStack(alignment: .top, spacing: 12) {
@@ -1218,33 +1217,47 @@ private extension MemberList {
                     }
                     if !row.string("title").isEmpty { Text(row.string("title")).font(.headline) }
                     if !row.string("textContent").isEmpty { Text(row.string("textContent")).lineLimit(5) }
-                    if !images.isEmpty {
-                        let columns = images.count == 1 ? 1 : (images.count == 2 || images.count == 4 ? 2 : 3)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
-                            ForEach(images.prefix(9).indices, id: \.self) { index in
-                                Color.clear.aspectRatio(images.count == 1 ? 1.12 : 1, contentMode: .fit)
-                                    .overlay { KakaNativeImage(asset: "line-photo.png", remote: images[index]).scaledToFill() }
-                                    .clipped().accessibilityHidden(true)
-                            }
-                        }.clipShape(RoundedRectangle(cornerRadius: 14))
-                    }
                 }.multilineTextAlignment(.leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(KakaPressStyle())
+            if !images.isEmpty { postImages(images) }
             if row.string("appId") != "0", let id = row.number("id"), id > 0 {
                 HStack(spacing: 20) {
                     Button { Task { await toggleLike(item, id: id) } } label: {
                         reaction("line-follow.png", count: row.number("likeNum") ?? 0)
                             .foregroundStyle(liked ? KakaTheme.liveAccent : KakaTheme.muted)
-                            .background(liked ? KakaTheme.liveAccent.opacity(0.12) : Color.clear, in: Capsule())
+                            .background(liked ? KakaTheme.liveAccent.opacity(0.12) : KakaTheme.base, in: Capsule())
+                            .scaleEffect(liked && !reduceMotion ? 1.06 : 1)
                     }.accessibilityLabel(liked ? "Unlike" : "Like").accessibilityAddTraits(liked ? .isSelected : [])
                     Button { selected = item } label: {
                         reaction("line-chat.png", count: row.number("commentNum") ?? 0)
                             .foregroundStyle(KakaTheme.muted)
                     }.accessibilityLabel("Comments")
-                }.buttonStyle(.plain).disabled(loading || changing)
+                }
+                .buttonStyle(KakaPressStyle())
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72), value: liked)
+                .disabled(loading || changing)
             }
-            KakaTheme.line.frame(height: 0.5)
         }
+        .padding(14)
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func postImages(_ images: [URL]) -> some View {
+        let count = images.count == 1 ? 1 : (images.count == 2 || images.count == 4 ? 2 : 3)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: count)
+        return LazyVGrid(columns: columns, spacing: 4) {
+            ForEach(images.prefix(9).indices, id: \.self) { index in
+                Button { album = KakaPhotoAlbum(images: images, start: index) } label: {
+                    Color.clear.aspectRatio(images.count == 1 ? 1.12 : 1, contentMode: .fit)
+                        .overlay { KakaNativeImage(asset: "line-photo.png", remote: images[index]).scaledToFill() }
+                        .clipped()
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KakaPressStyle())
+                .accessibilityLabel("View photo \(index + 1) of \(images.count)")
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     func reaction(_ image: String, count: Int64) -> some View {

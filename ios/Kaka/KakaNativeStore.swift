@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum KakaNativeTab: String, CaseIterable {
-    case live, voice, write, profile
+    case live, voice, write, messages, profile
 }
 
 enum KakaNativeRoute: Equatable {
@@ -67,12 +67,13 @@ final class KakaNativeStore: ObservableObject {
         }
     }
 
-    func signIn(_ method: KakaAccountStore.Login, accepted: Bool) async {
-        guard !busy, !restoring, session == nil else { return }
+    @discardableResult
+    func signIn(_ method: KakaAccountStore.Login, accepted: Bool) async -> KakaAccountStore.Failure? {
+        guard !busy, !restoring, session == nil else { return .unavailable }
         error = nil
-        guard accepted, KakaNativePolicy.terms.published != nil, KakaNativePolicy.privacy.published != nil else {
+        guard accepted, KakaWebPage.terms.published != nil, KakaWebPage.privacy.published != nil else {
             error = "Agree to the Terms of Use and Privacy Policy to continue."
-            return
+            return .invalidInput
         }
         busy = true
         defer { busy = false }
@@ -93,7 +94,9 @@ final class KakaNativeStore: ObservableObject {
             } else {
                 self.error = message(error)
             }
+            return (error as? KakaAccountStore.Failure) ?? .unavailable
         }
+        return nil
     }
 
     private func activate(_ account: KakaAccountStore.Session) async throws {
@@ -389,9 +392,21 @@ final class KakaNativeStore: ObservableObject {
     func expireIfNeeded(_ error: Error) {
         guard let token = session?.token, let failure = error as? KakaAccountStore.Failure,
               failure == .expired || failure == .sessionChanged else { return }
-        clearSession()
-        self.error = "Your session ended. Please log in again."
-        Task { await KakaRoomChat.signOut(session: token) }
+        // An old request may complete after logout and a subsequent login.
+        // Only the account actor can confirm that the currently displayed session ended.
+        Task { [weak self] in
+            do {
+                _ = try await KakaAccountStore.shared.remoteUserID(session: token)
+            } catch KakaAccountStore.Failure.sessionChanged {
+                guard let self, self.session?.token == token else { return }
+                self.clearSession()
+                self.error = "Your session ended. Please log in again."
+                await KakaRoomChat.signOut(session: token)
+            } catch {
+                guard let self, self.session?.token == token else { return }
+                self.notify(self.message(error))
+            }
+        }
     }
 
     private func clearSession() {
@@ -445,6 +460,7 @@ final class KakaNativeStore: ObservableObject {
         "verse-busy": "You’ve reached the writing limit. Please try again in a minute.",
         "verse-unavailable": "Couldn’t generate a verse right now. Please try again later.",
         "auth-input": "Check your account details and try again.",
+        "quick-rejected": "Quick sign-in didn’t work. Try your quick sign-in password if you have one, or go back to choose another method.",
         "auth-rejected": "We couldn’t sign you in. Please try again.",
         "service-unconfigured": "The service connection has not been configured.",
         "service-network": "Couldn’t reach the service. Check your connection and try again.",
@@ -478,15 +494,25 @@ final class KakaNativeStore: ObservableObject {
 }
 
 enum KakaTheme {
-    static let base = Color(red: 0.055, green: 0.059, blue: 0.071)
-    static let surface = Color(red: 0.106, green: 0.110, blue: 0.129)
-    static let control = Color(red: 0.155, green: 0.16, blue: 0.184)
-    static let ink = Color(red: 0.97, green: 0.97, blue: 0.98)
-    static let muted = Color(red: 0.68, green: 0.69, blue: 0.74)
-    static let accent = Color(red: 0.73, green: 0.70, blue: 1)
-    static let liveAccent = Color(red: 1, green: 0.51, blue: 0.57)
-    static let voiceAccent = Color(red: 0.40, green: 0.89, blue: 0.81)
-    static let line = Color.white.opacity(0.12)
+    // Browsing uses daylight colors. Immersive rooms opt into the night palette locally.
+    private static func adaptive(_ day: UInt32, _ night: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? night : day
+            return UIColor(red: CGFloat(rgb >> 16) / 255,
+                           green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+    }
+
+    static let base = adaptive(0xF5F6FC, 0x13121C)
+    static let surface = adaptive(0xFFFFFF, 0x272534)
+    static let control = adaptive(0xE8EAF5, 0x39384C)
+    static let ink = adaptive(0x1D1A32, 0xFAFAFF)
+    static let muted = adaptive(0x5B5D76, 0xC7C7DB)
+    static let accent = adaptive(0x613AD4, 0xC6B9FF)
+    static let liveAccent = adaptive(0xBA204F, 0xFF90A8)
+    static let voiceAccent = adaptive(0x006F64, 0x67E8D4)
+    static let line = ink.opacity(0.12)
 }
 
 // Keep media and list rows flat. Glass is reserved for controls above them.
@@ -619,61 +645,5 @@ struct KakaPortrait: View {
             .frame(width: size, height: size)
             .clipShape(Circle())
             .accessibilityHidden(true)
-    }
-}
-
-enum KakaNativePolicy: String, Identifiable {
-    case terms, privacy
-
-    var id: String { rawValue }
-    var title: String { self == .terms ? "Terms of Use" : "Privacy Policy" }
-
-    @MainActor var published: URL? {
-        let key = self == .terms ? "KakaTermsURL" : "KakaPrivacyURL"
-        let values = [Bundle.main.object(forInfoDictionaryKey: key) as? String,
-                      KakaServiceBridge.configuration[rawValue + "URL"]]
-        for case let value? in values {
-            if let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
-               url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
-               url.user == nil, url.password == nil {
-                return url
-            }
-        }
-        return nil
-    }
-}
-
-struct KakaNativePolicyView: View {
-    let policy: KakaNativePolicy
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack {
-                    Spacer()
-                    Button("Done") { dismiss() }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                Text(policy.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                if let url = policy.published {
-                    Link("Read \(policy.title)", destination: url)
-                        .foregroundStyle(KakaTheme.accent)
-                        .frame(minHeight: 44)
-                } else {
-                    Text("The \(policy.title) will be available here once published.")
-                        .foregroundStyle(KakaTheme.muted)
-                }
-            }
-            .frame(maxWidth: 540)
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .foregroundStyle(KakaTheme.ink)
-        .background(KakaTheme.base.ignoresSafeArea())
-        .preferredColorScheme(.dark)
     }
 }

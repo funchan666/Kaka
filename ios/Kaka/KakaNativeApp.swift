@@ -23,7 +23,7 @@ struct KakaNativeApp: View {
         }
         .environmentObject(store)
         .tint(KakaTheme.accent)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
         .task {
             if store.restoring { await store.restore() }
         }
@@ -111,7 +111,7 @@ private struct KakaWorkspaceView: View {
         let canNavigate: Bool
     }
 
-    private let tabs: [KakaNativeTab] = [.live, .voice, .write, .profile]
+    private let tabs = KakaNativeTab.allCases
     private struct DockLayout {
         let compact: Bool
         var itemHeight: CGFloat { compact ? 44 : 48 }
@@ -259,6 +259,8 @@ private struct KakaWorkspaceView: View {
             case .message(let account):
                 let recipient = try await KakaRoomChat.inboxRecipient(for: account, session: session)
                 guard pushRouteIsCurrent(tap, session: session) else { return }
+                // Keep an open room or profile in place underneath the conversation.
+                if store.route == nil { store.select(.messages) }
                 pushedChat = recipient
             case .room(let id, let voice):
                 let room = try await resolveNotificationRoom(id: id, voice: voice)
@@ -323,6 +325,7 @@ private struct KakaWorkspaceView: View {
             closeLivePlayer(room)
         })
         .id(room.id)
+        .environment(\.colorScheme, .dark)
         .frame(width: minimized ? miniWidth : viewport.width, height: minimized ? miniHeight : viewport.height)
         .padding(.trailing, minimized ? horizontalInset : 0)
         .padding(.bottom, minimized ? bottomInset : 0)
@@ -339,6 +342,7 @@ private struct KakaWorkspaceView: View {
         case .live: KakaNativeDirectoryView(kind: .live)
         case .voice: KakaNativeDirectoryView(kind: .voice)
         case .write: KakaNativeNotebookView()
+        case .messages: KakaInbox()
         case .profile: KakaNativeProfileView()
         }
     }
@@ -346,7 +350,7 @@ private struct KakaWorkspaceView: View {
     @ViewBuilder
     private func detailContent(_ route: KakaNativeRoute) -> some View {
         switch route {
-        case .room(let room): KakaNativeRoomView(room: room).id(room.id)
+        case .room(let room): KakaNativeRoomView(room: room).id(room.id).environment(\.colorScheme, .dark)
         case .host(let host):
             KakaNativeHostView(host: host).id(host.id)
                 .safeAreaInset(edge: .top, spacing: 4) { backBar }
@@ -372,27 +376,28 @@ private struct KakaWorkspaceView: View {
                     KakaNativeImage(asset: image)
                         .scaledToFit()
                         .frame(width: 26, height: 26)
-                        .foregroundStyle(selected ? tint : KakaTheme.ink.opacity(0.82))
+                        .foregroundStyle(selected ? tint : KakaTheme.muted)
+                        .scaleEffect(selected && !reduceMotion ? 1.09 : 1)
                         .frame(minWidth: 44, maxWidth: .infinity, minHeight: layout.itemHeight)
                         .background {
                             if selected {
                                 Capsule()
-                                    .fill(tint.opacity(0.19))
+                                    .fill(tint.opacity(0.13))
                                     .matchedGeometryEffect(id: "selected-tab", in: dockSelection)
                                     .allowsHitTesting(false)
                             }
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KakaPressStyle())
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.85), value: store.tab)
         .padding(layout.inset)
-        .frame(maxWidth: 352)
-        .kakaGlass(Capsule())
+        .frame(maxWidth: 344)
+        .kakaGlass(Capsule(), interactive: true)
         .padding(.horizontal, 16)
         .padding(.bottom, layout.bottom)
         .frame(maxWidth: .infinity)
@@ -401,7 +406,7 @@ private struct KakaWorkspaceView: View {
     private func dockTint(for tab: KakaNativeTab) -> Color {
         switch tab {
         case .live: return KakaTheme.liveAccent
-        case .voice: return KakaTheme.voiceAccent
+        case .voice, .messages: return KakaTheme.voiceAccent
         case .write, .profile: return KakaTheme.accent
         }
     }
@@ -411,6 +416,7 @@ private struct KakaWorkspaceView: View {
         case .live: return ("Live", "line-live.png")
         case .voice: return ("Voice", "line-voice.png")
         case .write: return ("Write", "line-write.png")
+        case .messages: return ("Messages", "line-chat.png")
         case .profile: return ("Profile", "line-profile.png")
         }
     }
@@ -469,7 +475,7 @@ private struct KakaStartupView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 23.0 / 255, green: 21.0 / 255, blue: 51.0 / 255).ignoresSafeArea())
+        .background(KakaTheme.base.ignoresSafeArea())
     }
 }
 
@@ -503,205 +509,233 @@ struct KakaRhythmProgress: View {
 
 private struct KakaEntryView: View {
     @EnvironmentObject private var store: KakaNativeStore
-    @ScaledMetric(relativeTo: .largeTitle) private var headlineSize: CGFloat = 54
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var accepted = false
-    @State private var showingOptions = false
+    private enum Step { case welcome, methods, email, quickRetry }
+    @State private var step: Step = .welcome
+    @State private var quickPassword = ""
+    @State private var loginPage: KakaWebPage?
     @State private var email = ""
     @State private var password = ""
     @State private var appleNonce: String?
     @FocusState private var field: Field?
 
-    private enum Field { case email, password }
+    private enum Field { case email, password, quickPassword }
+    private var showingOptions: Bool { step != .welcome }
+    private var editingCredentials: Bool { step == .email || step == .quickRetry }
+    private var loginHeading: String {
+        switch step {
+        case .email: return "Sign in with email"
+        case .quickRetry: return "Quick sign-in"
+        default: return "Join Kaka"
+        }
+    }
     private var submitting: Bool { store.busy || appleNonce != nil }
     private var address: String { email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    private var movement: Animation? { reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88) }
 
     var body: some View {
         GeometryReader { viewport in
             let width = viewport.size.width
             let top = viewport.safeAreaInsets.top
             let height = viewport.size.height + top
-            if width >= 600 && width > height {
-                let photoWidth = width * 0.42
-                HStack(spacing: 0) {
-                    stage(width: photoWidth, height: height, wide: true)
-                        .overlay(alignment: .topLeading) {
-                            wordmark.padding(.top, top + 16).padding(.leading, 24)
+            let wide = width >= 740 && !textSize.isAccessibilitySize
+            let coverWidth = wide ? width * 0.45 : width
+            let coverHeight = wide ? height : photoHeight(width: width, height: height, top: top)
+            // Keep one form mounted as the available pane changes or the keyboard moves.
+            ScrollViewReader { reader in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        if !wide {
+                            photo(width: coverWidth, height: coverHeight, top: top)
                         }
-                    ScrollView {
-                        introduction(width: width - photoWidth - 48)
-                            .padding(24)
-                            .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                        VStack(alignment: .leading, spacing: 14) {
+                            if showingOptions {
+                                choices
+                            } else {
+                                welcome
+                            }
+                        }
+                        .frame(maxWidth: 440, alignment: .leading)
+                        .padding(.horizontal, width < 360 ? 16 : 24)
+                        .padding(.vertical, 22)
+                        .padding(.top, wide ? top : 0)
+                        .frame(maxWidth: .infinity, minHeight: wide ? height : max(0, height - coverHeight))
+                        .padding(.leading, wide ? coverWidth : 0)
                     }
-                    .padding(.top, top)
+                    .id("entry")
                 }
-                .ignoresSafeArea(.container, edges: .top)
-            } else {
-                let inset: CGFloat = width < 360 ? 16 : 24
-                let photoHeight = min(height * (height < 720 ? 0.55 : 0.66), width * 1.58)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        wordmark
-                            .padding(.top, top + 16)
-                            .frame(minHeight: photoHeight * 0.76, alignment: .topLeading)
-                        Spacer(minLength: 0)
-                        introduction(width: width - 2 * inset)
-                    }
-                    .frame(maxWidth: 440)
-                    .padding(.horizontal, inset)
-                    .padding(.bottom, 14)
-                    .frame(maxWidth: .infinity, minHeight: height)
-                    .background(alignment: .top) {
-                        stage(width: width, height: photoHeight, wide: false)
-                    }
+                .overlay(alignment: .leading) {
+                    if wide { photo(width: coverWidth, height: coverHeight, top: top) }
                 }
+                .onChange(of: step) { _ in reader.scrollTo("entry", anchor: .top) }
                 .ignoresSafeArea(.container, edges: .top)
             }
         }
+        .background(KakaTheme.surface.ignoresSafeArea())
         .foregroundStyle(KakaTheme.ink)
-        .sheet(isPresented: $showingOptions, onDismiss: {
-            password = ""
-            appleNonce = nil
-            store.error = nil
-        }) {
-            signInOptions
+        .onAppear { if store.error != nil { step = .methods } }
+        .sheet(item: $loginPage) { KakaWebReader(initial: $0) }
+    }
+
+    private func photoHeight(width: CGFloat, height: CGFloat, top: CGFloat) -> CGFloat {
+        let minimum = top + 76
+        if showingOptions {
+            return max(minimum, min(width * 0.76, height * (editingCredentials ? 0.25 : 0.37)))
         }
+        return max(minimum, min(width * 1.46, height * (textSize.isAccessibilitySize ? 0.40 : 0.615)))
     }
 
-    private var wordmark: some View {
-        Image("KakaWordmark")
-            .resizable()
-            .scaledToFit()
-            .frame(width: 96)
-            .foregroundStyle(.white)
-            .accessibilityLabel("Kaka")
-    }
-
-    private func stage(width: CGFloat, height: CGFloat, wide: Bool) -> some View {
-        Image("EntryStage")
+    private func photo(width: CGFloat, height: CGFloat, top: CGFloat) -> some View {
+        Image(showingOptions ? "LoginTogether" : "WelcomeFriends")
             .resizable()
             .scaledToFill()
             .frame(width: width, height: height)
             .clipped()
-            .mask {
-                // Keep the status bar and the headline legible over the stage lights.
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.48), location: 0),
-                    .init(color: .black, location: 0.22),
-                    .init(color: .black, location: wide ? 0.72 : 0.58),
-                    .init(color: .clear, location: 1)
-                ], startPoint: wide ? .leading : .top, endPoint: wide ? .trailing : .bottom)
-            }
             .accessibilityHidden(true)
-            .allowsHitTesting(false)
-    }
-
-    private func introduction(width: CGFloat) -> some View {
-        let size = headlineSize * min(1, max(0.75, width / 330))
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: -size * 0.12) {
-                Text("Your turn").tracking(-size * 0.035)
-                Text("on the mic.").italic().tracking(-size * 0.035)
-                    .foregroundStyle(KakaTheme.accent)
-            }
-            .font(.system(size: size, weight: .heavy))
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Your turn on the mic.")
-            .accessibilityAddTraits(.isHeader)
-
-            Text("Catch a live set, write a verse and try it out in a voice room.")
-                .font(.body)
-                .foregroundStyle(KakaTheme.ink.opacity(0.82))
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
-
-            actions.padding(.top, 22)
-        }
-        .frame(maxWidth: 440, alignment: .leading)
-    }
-
-    private var actions: some View {
-        VStack(spacing: 10) {
-            if !showingOptions { errorMessage }
-            Button {
-                signIn(.device)
-            } label: {
-                HStack(spacing: 8) {
-                    Text(store.busy ? "Signing in…" : "Sign in to Kaka")
-                        .fixedSize(horizontal: false, vertical: true)
-                    if accepted && !store.busy {
-                        KakaNativeImage(asset: "line-next.png")
-                            .frame(width: 18, height: 18)
-                            .accessibilityHidden(true)
+            .id(showingOptions)
+            .transition(reduceMotion ? .identity : .opacity)
+            .overlay(alignment: .top) {
+                HStack {
+                    if showingOptions {
+                        Button {
+                            field = nil
+                            store.error = nil
+                            password = ""
+                            quickPassword = ""
+                            withAnimation(movement) { step = editingCredentials ? .methods : .welcome }
+                        } label: {
+                            KakaGlyph("next", size: 21)
+                                .rotationEffect(.degrees(180))
+                                .frame(width: 46, height: 46)
+                                .kakaGlass(Circle(), interactive: true)
+                        }
+                        .buttonStyle(KakaPressStyle())
+                        .accessibilityLabel(editingCredentials ? "Other sign-in methods" : "Back to welcome")
+                        .disabled(submitting)
+                    } else {
+                        Image("KakaWordmark").resizable().scaledToFit()
+                            .frame(width: 90, height: 34)
+                            .accessibilityLabel("Kaka")
                     }
+                    Spacer()
+                    Button { field = nil; loginPage = .home } label: {
+                        KakaGlyph("info", size: 23)
+                            .frame(width: 46, height: 46)
+                            .kakaGlass(Circle(), interactive: true)
+                    }
+                    .buttonStyle(KakaPressStyle())
+                    .accessibilityLabel(KakaWebPage.home.title)
+                    .disabled(submitting)
                 }
+                .foregroundStyle(KakaTheme.ink)
+                .padding(.horizontal, 20).padding(.top, top + 10)
             }
-            .buttonStyle(KakaSignInButtonStyle())
-            .disabled(!accepted || submitting)
-            .accessibilityHint(accepted ? "" : "Accept the Terms of Use and Privacy Policy below to sign in.")
-            Button {
-                store.error = nil
-                showingOptions = true
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Apple, email or quick sign-in").font(.subheadline.weight(.semibold))
-                    KakaNativeImage(asset: "line-next.png")
-                        .frame(width: 15, height: 15)
-                        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("One hello.")
+            Text("New friends.").foregroundStyle(KakaTheme.accent)
+        }
+        .font(.system(.largeTitle, design: .rounded).weight(.heavy))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        Text("Meet people live, join a voice room or chat one on one.")
+            .font(.body)
+            .foregroundStyle(KakaTheme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+        Button {
+            withAnimation(movement) { step = .methods }
+        } label: {
+            HStack {
+                Text("Get started")
+                Spacer()
+                KakaGlyph("next", size: 21)
+            }
+        }
+        .buttonStyle(KakaSignInButtonStyle())
+        .padding(.top, 8)
+    }
+
+    @ViewBuilder
+    private var choices: some View {
+        Text(loginHeading)
+            .font(.system(.largeTitle, design: .rounded).weight(.bold))
+            .accessibilityAddTraits(.isHeader)
+        if let error = store.error {
+            Text(error).font(.callout).foregroundStyle(KakaTheme.liveAccent)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+        VStack(spacing: 10) {
+            if step == .quickRetry {
+                SecureField("Quick sign-in password (optional)", text: $quickPassword)
+                    .textContentType(.password)
+                    .focused($field, equals: .quickPassword)
+                    .submitLabel(.go)
+                    .onSubmit(submitQuick)
+                    .multilineTextAlignment(.leading)
+                    .padding(16).modifier(KakaControlSurface())
+                    .disabled(submitting)
+                Button("Try quick sign-in", action: submitQuick)
+                    .buttonStyle(KakaSignInButtonStyle())
+                    .disabled(!accepted || submitting)
+            } else if step == .email {
+                emailFields.disabled(submitting)
+                Button("Sign in", action: submitEmail)
+                    .buttonStyle(KakaSignInButtonStyle())
+                    .disabled(!accepted || submitting || address.isEmpty || password.isEmpty)
+            } else {
+                Button { signIn(.device) } label: {
+                    Text("Continue on this device")
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .contentShape(Rectangle())
+                .buttonStyle(KakaSignInButtonStyle())
+                .disabled(!accepted || submitting)
+                .accessibilityHint(accepted ? "" : "Accept the terms below to sign in.")
+
+                SignInWithAppleButton(.signIn, onRequest: prepareApple, onCompletion: finishApple)
+                    .signInWithAppleButtonStyle(.black)
+                    .frame(height: 54)
+                    .clipShape(Capsule())
+                    .disabled(!accepted || submitting)
+
+                method("Quick sign-in", icon: "signal") { submitQuick() }
+                    .disabled(!accepted || submitting)
+                method("Continue with email", icon: "profile") {
+                    store.error = nil
+                    withAnimation(movement) { step = .email }
+                }
+                .disabled(submitting)
             }
-            .buttonStyle(.plain)
-            .disabled(submitting)
+            if submitting {
+                HStack {
+                    KakaRhythmProgress(title: "Signing in…").accessibilityHidden(true)
+                    Text("Signing in…").font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(KakaTheme.accent)
+                .accessibilityAddTraits(.updatesFrequently)
+            }
             policyControls
         }
         .multilineTextAlignment(.center)
     }
 
-    @ViewBuilder
-    private var errorMessage: some View {
-        if let error = store.error {
-            Text(error)
-                .font(.callout)
-                .foregroundStyle(KakaTheme.liveAccent)
-                .accessibilityAddTraits(.updatesFrequently)
-        }
-    }
-
-    private var signInOptions: some View {
-        KakaRoomSheet(title: "Sign in to Kaka", locked: submitting) {
-            SignInWithAppleButton(.signIn, onRequest: prepareApple, onCompletion: finishApple)
-                .signInWithAppleButtonStyle(.white)
-                .frame(height: 52)
-                .clipShape(Capsule())
-                .disabled(!accepted || submitting)
-
-            Button { signIn(.quick) } label: {
-                Text("Quick sign-in")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .background(KakaTheme.control, in: Capsule())
+    private func method(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                KakaGlyph(icon, size: 21).foregroundStyle(KakaTheme.accent)
+                Text(title).font(.headline)
+                Spacer(minLength: 0)
+                KakaGlyph("next", size: 15).foregroundStyle(KakaTheme.muted)
             }
-            .buttonStyle(.plain)
-            .disabled(!accepted || submitting)
-            .accessibilityHint("Use the quick login for this device.")
-
-            Text("Sign in with email").font(.headline).padding(.top, 12)
-            Text("New to Kaka? We’ll create an account with your email and password.")
-                .font(.subheadline).foregroundStyle(KakaTheme.muted)
-            emailFields.disabled(submitting)
-            errorMessage
-            Button("Continue with email") { submitEmail() }
-                .buttonStyle(KakaSignInButtonStyle())
-                .disabled(!accepted || submitting || address.isEmpty || password.isEmpty)
-            if submitting {
-                KakaRhythmProgress(title: "Signing in…").frame(maxWidth: .infinity)
-            }
-            policyControls.frame(maxWidth: .infinity)
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(KakaTheme.base, in: Capsule())
         }
-        .interactiveDismissDisabled(submitting)
+        .buttonStyle(KakaPressStyle())
     }
 
     private var emailFields: some View {
@@ -721,12 +755,27 @@ private struct KakaEntryView: View {
                 .submitLabel(.go)
                 .onSubmit { submitEmail() }
                 .padding(16).modifier(KakaControlSurface())
-            Text("Use 6–64 characters.").font(.footnote).foregroundStyle(KakaTheme.muted)
+            Text("Use 6–64 characters. If you’re new, signing in creates your account.")
+                .font(.footnote).foregroundStyle(KakaTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .multilineTextAlignment(.leading)
+    }
+
+    private func submitQuick() {
+        guard accepted, !submitting else {
+            if !accepted { field = nil }
+            return
+        }
+        signIn(.quick(password: quickPassword.isEmpty ? nil : quickPassword))
+        quickPassword = ""
     }
 
     private func submitEmail() {
-        guard !submitting else { return }
+        guard accepted, !submitting else {
+            if !accepted { field = nil }
+            return
+        }
         guard KakaAccountStore.validEmail(address) else {
             store.error = "Enter a valid email address."
             field = .email
@@ -742,9 +791,14 @@ private struct KakaEntryView: View {
     }
 
     private func signIn(_ method: KakaAccountStore.Login) {
-        guard !submitting else { return }
+        guard accepted, !submitting else { return }
         field = nil
-        Task { await store.signIn(method, accepted: accepted) }
+        Task {
+            let failure = await store.signIn(method, accepted: accepted)
+            if failure == .quickRejected {
+                withAnimation(movement) { step = .quickRetry }
+            }
+        }
     }
 
     private func prepareApple(_ request: ASAuthorizationAppleIDRequest) {
@@ -781,7 +835,7 @@ private struct KakaEntryView: View {
 
     @ViewBuilder
     private var policyControls: some View {
-        if let terms = KakaNativePolicy.terms.published, let privacy = KakaNativePolicy.privacy.published {
+        if let terms = KakaWebPage.terms.published, let privacy = KakaWebPage.privacy.published {
             consent(terms: terms, privacy: privacy)
         } else {
             Text("We can’t load the Terms of Use and Privacy Policy. Please try again later.")
@@ -792,7 +846,7 @@ private struct KakaEntryView: View {
     private func consent(terms: URL, privacy: URL) -> some View {
         HStack(spacing: 0) {
             Button {
-                accepted.toggle()
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { accepted.toggle() }
                 store.error = nil
             } label: {
                 KakaNativeImage(asset: "line-check.png")
@@ -809,7 +863,7 @@ private struct KakaEntryView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KakaPressStyle())
             .disabled(submitting)
             .accessibilityLabel("Accept the Terms of Use and Privacy Policy")
             .accessibilityValue(accepted ? "Checked" : "Unchecked")
@@ -820,14 +874,20 @@ private struct KakaEntryView: View {
                 .tint(KakaTheme.accent)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .environment(\.openURL, OpenURLAction { url in
+                    guard let page = KakaWebPage.match(url) else { return .discarded }
+                    field = nil
+                    loginPage = page
+                    return .handled
+                })
         }
     }
 
     private func agreement(terms: URL, privacy: URL) -> AttributedString {
-        var termsLink = AttributedString(KakaNativePolicy.terms.title)
+        var termsLink = AttributedString(KakaWebPage.terms.title)
         termsLink.link = terms
         termsLink.swiftUI.underlineStyle = .single
-        var privacyLink = AttributedString(KakaNativePolicy.privacy.title)
+        var privacyLink = AttributedString(KakaWebPage.privacy.title)
         privacyLink.link = privacy
         privacyLink.swiftUI.underlineStyle = .single
         var text = AttributedString("I accept the ")
@@ -841,18 +901,20 @@ private struct KakaEntryView: View {
 private struct KakaSignInButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 29, style: .continuous)
-        return configuration.label
+        configuration.label
             .font(.headline.weight(.bold))
-            .foregroundStyle(KakaTheme.base)
+            .foregroundStyle(enabled ? Color.white : KakaTheme.accent)
             .padding(.horizontal, 24)
             .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, minHeight: 58)
-            .kakaGlass(shape, tint: KakaTheme.accent, interactive: true)
-            .opacity(enabled ? 1 : 0.74)
-            .contentShape(shape)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(enabled ? KakaTheme.accent : KakaTheme.accent.opacity(0.12), in: Capsule())
+            .contentShape(Capsule())
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .opacity(configuration.isPressed ? 0.82 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: configuration.isPressed)
     }
 }
 

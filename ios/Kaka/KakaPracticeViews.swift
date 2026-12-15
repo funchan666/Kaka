@@ -12,6 +12,7 @@ enum KakaPracticeTool: String, Identifiable {
 }
 
 struct KakaPracticeShelf: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scene
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var today = KakaWritingPrompt.daily(at: Date())
@@ -27,16 +28,14 @@ struct KakaPracticeShelf: View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
                 KakaRoomActionGroup {
-                    Text(alternate == nil ? "Daily four" : "Four-bar challenge")
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
+                    KakaSectionHeading(alternate == nil ? "Daily four" : "Four-bar challenge")
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 14) {
                         if alternate != nil {
-                            PracticeLink("Today") { alternate = nil }
+                            PracticeLink("Today") { switchPrompt(nil) }
                         }
                         PracticeLink("Shuffle") {
-                            alternate = KakaWritingPrompt.deck.filter { $0 != prompt && $0 != today }.randomElement()
+                            switchPrompt(KakaWritingPrompt.deck.filter { $0 != prompt && $0 != today }.randomElement())
                         }
                     }
                 }
@@ -44,17 +43,19 @@ struct KakaPracticeShelf: View {
                     write(prompt)
                 } label: {
                     VStack(alignment: .leading, spacing: 10) {
+                        Spacer(minLength: typeSize.isAccessibilitySize ? 20 : 70)
                         Text(prompt.title)
-                            .font(.title.weight(.bold))
+                            .font(.system(.title, design: .rounded).weight(.heavy))
+                            .tracking(-0.7)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(prompt.words.joined(separator: "  ·  "))
-                            .font(.system(.body, design: .rounded).weight(.semibold))
+                            .font(.headline.weight(.bold))
                             .foregroundStyle(KakaTheme.accent)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 12) {
                             Text("Use all three words in four bars.")
                                 .font(.subheadline)
-                                .foregroundStyle(KakaTheme.muted)
+                                .foregroundStyle(.white.opacity(0.9))
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                             KakaNativeImage(asset: "line-pencil.png").scaledToFit()
@@ -67,25 +68,39 @@ struct KakaPracticeShelf: View {
                     }
                     .multilineTextAlignment(.leading)
                     .padding(18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 240, alignment: .bottomLeading)
+                    .foregroundStyle(.white)
+                    .background {
+                        KakaEditorialPhoto(asset: "WritingSession", alignment: .top, hasCaption: true)
+                            .overlay {
+                                LinearGradient(colors: [.clear, .black.opacity(0.55), .black.opacity(0.84)],
+                                               startPoint: .top, endPoint: .bottom)
+                            }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(KakaPressStyle())
+                .environment(\.colorScheme, .dark)
+                .id(prompt.title)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97)))
                 if let draftID = saved[prompt.title] {
                     PracticeLink("Open saved four") { resume(draftID) }
                 }
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Warm up").font(.headline).accessibilityAddTraits(.isHeader)
-                    .padding(.bottom, 6)
-                entry(.relay, "Freestyle solo or pass the phone", "line-mic.png")
-                divider
-                entry(.quiz, "Find the rhyme in eight rounds", "line-ranks.png")
-                divider
-                entry(.bank, "Browse sounds and pick a pair", "line-bookmark.png")
-                divider
-                entry(.tempo, "Find your BPM or test your timing", "line-signal.png")
+            VStack(alignment: .leading, spacing: 12) {
+                KakaSectionHeading("Warm up")
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                          count: typeSize >= .xxLarge ? 1 : 2), spacing: 10) {
+                    KakaActionTile(title: KakaPracticeTool.relay.rawValue, detail: "Solo or take turns",
+                                   icon: "mic", tint: KakaTheme.liveAccent) { show(.relay) }
+                    KakaActionTile(title: KakaPracticeTool.quiz.rawValue, detail: "Eight quick rounds",
+                                   icon: "ranks", tint: KakaTheme.accent) { show(.quiz) }
+                    KakaActionTile(title: KakaPracticeTool.bank.rawValue, detail: "Pick a rhyming pair",
+                                   icon: "bookmark", tint: KakaTheme.accent) { show(.bank) }
+                    KakaActionTile(title: KakaPracticeTool.tempo.rawValue, detail: "Test your timing",
+                                   icon: "signal", tint: KakaTheme.voiceAccent) { show(.tempo) }
+                }
             }
         }
         .onChange(of: scene) { if $0 == .active { refreshDay() } }
@@ -98,12 +113,8 @@ struct KakaPracticeShelf: View {
         if today != day { today = day; alternate = nil }
     }
 
-    private var divider: some View {
-        KakaTheme.line.frame(height: 0.5).padding(.leading, typeSize.isAccessibilitySize ? 0 : 35)
-    }
-
-    private func entry(_ kind: KakaPracticeTool, _ note: String, _ asset: String) -> some View {
-        KakaStudioRow(title: kind.rawValue, detail: note, icon: asset, grouped: true) { show(kind) }
+    private func switchPrompt(_ next: KakaWritingPrompt?) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.26)) { alternate = next }
     }
 }
 

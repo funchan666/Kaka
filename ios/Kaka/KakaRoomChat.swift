@@ -70,7 +70,7 @@ final class KakaRoomChat {
         _ = try await accounts.remoteUserID(session: session)
         try Task.checkCancellation()
         guard signIn.isSignedIn(session: session, account: identity.account) else {
-            throw KakaAccountStore.Failure.sessionChanged
+            throw KakaAccountStore.Failure.unavailable
         }
         let blocked = signIn.blockedAccounts(session: session)
         return Set(people.compactMap { person in
@@ -91,7 +91,7 @@ final class KakaRoomChat {
         try await signIn.refreshBlocks(session: session)
         try Task.checkCancellation()
         guard signIn.isSignedIn(session: session, account: identity.account) else {
-            throw KakaAccountStore.Failure.sessionChanged
+            throw KakaAccountStore.Failure.unavailable
         }
         let blocked = signIn.blockedAccounts(session: session)
         let page: InboxPage = try await SDKCallback.perform { completion in
@@ -121,12 +121,34 @@ final class KakaRoomChat {
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         try Task.checkCancellation()
         guard signIn.isSignedIn(session: session, account: identity.account) else {
-            throw KakaAccountStore.Failure.sessionChanged
+            throw KakaAccountStore.Failure.unavailable
         }
         let newlyBlocked = signIn.blockedAccounts(session: session)
         return InboxPage(rows: page.rows.filter { !newlyBlocked.contains($0.account) }, nextOffset: page.nextOffset)
         #else
         throw KakaAccountStore.Failure.unavailable
+        #endif
+    }
+
+    // Observe deliveries only while the list is visible. Re-read the filtered conversation
+    // list instead of showing a push payload or changing any conversation's read state.
+    static func watchInbox(session: UUID, refresh: @MainActor () async -> Void) async {
+        #if canImport(NIMSDK)
+        guard let identity = try? await KakaAccountStore.shared.roomMessagingIdentity(session: session),
+              !Task.isCancelled, ChatSignIn.shared.isSignedIn(session: session, account: identity.account) else { return }
+        let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let service = NIMSDK.shared().v2MessageService
+        let listener = InboxListener(account: identity.account, changes: continuation)
+        service.add(listener)
+        defer {
+            service.remove(listener)
+            continuation.finish()
+        }
+        for await _ in events {
+            do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+            guard ChatSignIn.shared.isSignedIn(session: session, account: identity.account) else { return }
+            await refresh()
+        }
         #endif
     }
 
@@ -281,7 +303,7 @@ final class KakaRoomChat {
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         try Task.checkCancellation()
         guard ChatSignIn.shared.isSignedIn(session: session, account: identity.account) else {
-            throw KakaAccountStore.Failure.sessionChanged
+            throw KakaAccountStore.Failure.unavailable
         }
         NIMSDK.shared().updateApnsToken(token)
         #endif
@@ -766,6 +788,20 @@ final class KakaRoomChat {
         let rate: String?
         let approved: Bool
         let messages: [DirectRecord]
+    }
+
+    private final class InboxListener: NSObject, V2NIMMessageListener {
+        let account: String
+        let changes: AsyncStream<Void>.Continuation
+
+        init(account: String, changes: AsyncStream<Void>.Continuation) {
+            self.account = account
+            self.changes = changes
+        }
+
+        func onReceive(_ values: [V2NIMMessage]) {
+            if values.contains(where: { $0.receiverId == account }) { changes.yield(()) }
+        }
     }
 
     private final class DirectListener: NSObject, V2NIMMessageListener {

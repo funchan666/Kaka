@@ -6,7 +6,7 @@ actor KakaAccountStore {
 
     enum Login: Sendable {
         case device
-        case quick
+        case quick(password: String?)
         case email(String, String)
         case apple(identityToken: String, rawNonce: String, userID: String, nickname: String?)
     }
@@ -48,6 +48,7 @@ actor KakaAccountStore {
     enum Failure: String, Error {
         case invalidInput = "auth-input"
         case authRejected = "auth-rejected"
+        case quickRejected = "quick-rejected"
         case sessionChanged = "session-changed"
         case storage = "storage-error"
         case unavailable = "service-unavailable"
@@ -438,7 +439,8 @@ actor KakaAccountStore {
             } catch let retryFault as KakaRemoteClient.Fault where retryFault.isExpired {
                 // A concurrent refresh may have already installed a newer credential.
                 let current = try matchingWorkspace(session, client: client)
-                if current.credentials.access == updated.access { try expire(session) }
+                guard current.credentials.access == updated.access else { throw Failure.rejected }
+                try expire(session)
                 throw Failure.expired
             }
         }
@@ -470,7 +472,8 @@ actor KakaAccountStore {
             updated = try await pending.task.value
         } catch let fault as KakaRemoteClient.Fault where fault.isExpired {
             let latest = try matchingWorkspace(current.token, client: client)
-            if latest.credentials.access == current.credentials.access { try expire(current.token) }
+            guard latest.credentials.access == current.credentials.access else { return latest.credentials }
+            try expire(current.token)
             throw Failure.expired
         }
         var latest = try matchingWorkspace(current.token, client: client)

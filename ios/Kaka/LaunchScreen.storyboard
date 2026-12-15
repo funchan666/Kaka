@@ -28,7 +28,7 @@
                             </imageView>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="Bcu-3y-fUS"/>
-                        <color key="backgroundColor" red="0.090196" green="0.082353" blue="0.2" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <color key="backgroundColor" red="0.960784" green="0.964706" blue="0.988235" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
                         <constraints>
                             <constraint firstItem="KkA-1m-AGE" firstAttribute="centerX" secondItem="Bcu-3y-fUS" secondAttribute="centerX" id="KkA-1m-CTX"/>
                             <constraint firstItem="KkA-1m-AGE" firstAttribute="centerY" secondItem="Bcu-3y-fUS" secondAttribute="centerY" id="KkA-1m-CTY"/>

@@ -4,7 +4,7 @@ iOS 主屏幕图标使用用户提供的原图。SwiftUI 继续使用资源目�
 
 两张原创图集与[生成提示词和切片顺序](../assets/navigation/line-icons.json)保存在 [assets/navigation](../assets/navigation)。Xcode 通过 App Artwork 文件夹引用收录切片。
 
-登录页的[素材与生成提示词](../assets/brand/entry-prompts.json)记录了演出照片和基于 Kaka 品牌图制作的单色字标。字标按模板渲染为白色。
+[早期品牌素材](../assets/brand/entry-prompts.json)记录了演出照片和原有单色字标。新版欢迎、登录与资料封面使用为 Kaka 新制的三张社交场景照片。字标跟随前景色。
 
 ## 历史资源
 
@@ -30,7 +30,10 @@ iOS 主屏幕图标使用用户提供的原图。SwiftUI 继续使用资源目�
 | --- | --- | --- |
 | `AppIcon` | 40 至 1024 像素 | iOS 主屏幕图标 |
 | `KakaBrand` | 480 × 480 | 系统 Launch 和 SwiftUI 启动层 |
-| `EntryStage` | 1122 × 1402 | 一键登录页的舞台照片 |
+| `WelcomeFriends` | 1024 × 1536 | 欢迎页，晴空下的朋友合影 |
+| `LoginTogether` | 1536 × 1024 | 登录选择页，两人在咖啡馆一起看手机 |
+| `SocialCover` | 1774 × 887 | 资料页，海边的三位朋友 |
+| `EntryStage` | 1122 × 1402 | 旧版一键登录页的舞台照片 |
 | `KakaWordmark` | 2172 × 724 | 一键登录页的透明字标 |
 | `StartupRhythm` | 192 × 72 | 系统 Launch 和应用启动的原创节拍键 |
 | `Dock-stage`、`Dock-voice`、`Dock-notebook`、`Dock-crate` | 各 84 × 84 | 直播、语音房、写词和个人页的底栏图标 |

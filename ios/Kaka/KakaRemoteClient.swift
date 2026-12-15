@@ -244,10 +244,15 @@ struct KakaRemoteClient: Sendable {
             }
             return try await gateway(.authAppleLogin(identityToken: identityToken, rawNonce: rawNonce,
                                                      appleUserId: userID, nickname: nickname))
-        case .quick:
+        case .quick(let password):
             // Quick issues a loginToken, not a refreshable Bearer session. Never substitute it
             // for an accessToken or accept a different account from the device exchange.
-            let quick = try Self.object(await gateway(.authLoginQuick(deviceNo: device)))
+            let quick: [String: Any]
+            do {
+                quick = try Self.object(await gateway(.authLoginQuick(deviceNo: device, password: password)))
+            } catch Fault.rejected(let code) where code != 429 && !(500...599).contains(code) {
+                throw KakaAccountStore.Failure.quickRejected
+            }
             guard let token = quick["token"] as? String, !token.isEmpty,
                   (quick["deviceNo"] as? String)?.lowercased() == device,
                   let user = Self.userID(quick["userId"]), user > 0 else { throw Fault.response }
@@ -391,6 +396,12 @@ struct KakaRemoteClient: Sendable {
         let result = envelope["result"] ?? NSNull()
         if let encrypted = result as? String, !encrypted.isEmpty {
             if route != nil && (encrypted.utf8.count % 32 != 0 || !encrypted.allSatisfy(\.isHexDigit)) {
+                // Some v2 responses wrap an object or array in a JSON string.
+                // Unwrap one container only, preserving ordinary text and scalar IDs.
+                let payload = Data(encrypted.utf8)
+                if (try? JSONSerialization.jsonObject(with: payload, options: [])) != nil {
+                    return payload
+                }
                 return try Self.json(encrypted)
             }
             let plaintext = try cipher.decryptHex(encrypted)

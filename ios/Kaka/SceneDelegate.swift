@@ -25,7 +25,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: KakaHostedScene(scene: scene))
         window.backgroundColor = UIColor(KakaTheme.base)
-        window.overrideUserInterfaceStyle = .dark
+        window.overrideUserInterfaceStyle = .light
         return window
     }
 }

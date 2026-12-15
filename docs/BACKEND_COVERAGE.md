@@ -12,13 +12,13 @@
 
 | 用户入口 | 接口 | 行为 |
 | --- | --- | --- |
-| Sign in to Kaka | `/_v2/auth/device/login` | 使用钥匙串里的设备号 |
+| Continue on this device | `/_v2/auth/device/login` | 使用钥匙串里的设备号 |
 | Apple | `/_v2/auth/apple/login` | 原生授权返回 identityToken，随原始 nonce 提交 |
 | Email | `/_v2/auth/email/login` | 邮箱密码，未注册时自动开户 |
-| Quick | `/_v2/auth/login/quick` | 仅返回 token、设备和用户标识，当前按同设备同用户再取完整会话，需确认网关对 loginToken 的处理 |
+| Quick sign-in | `/_v2/auth/login/quick` | 默认提交设备号。该请求被拒后可选填密码重试。按同设备、同用户进行会话交换，需联调确认网关对 loginToken 的处理 |
 | 账号设置 | 发送验证码、邮箱或手机绑定、注销 | 手机区号和号码分开传。验证码用于绑定，没有短信登录接口 |
 
-四个入口共用协议勾选和重复提交保护。Apple 登录需在对应 App ID 与描述文件启用 [Sign in with Apple](https://developer.apple.com/documentation/xcode/configuring-sign-in-with-apple)。已有旧会话保留恢复及退出兼容逻辑，不合并不同账号。
+未登录时，欢迎页的 Get started 打开四种登录方式。四个入口共用协议勾选和重复提交保护。Apple 登录需在对应 App ID 与描述文件启用 [Sign in with Apple](https://developer.apple.com/documentation/xcode/configuring-sign-in-with-apple)。已有旧会话保留恢复及退出兼容逻辑，不合并不同账号。云信掉线和旧请求被拒不会单独触发退出，清空本次登录前由账号服务确认会话状态。
 
 ## 业务入口
 

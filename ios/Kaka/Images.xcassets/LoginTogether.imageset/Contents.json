@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "LoginTogether.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

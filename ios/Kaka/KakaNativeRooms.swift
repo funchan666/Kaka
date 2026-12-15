@@ -250,6 +250,7 @@ struct KakaNativeDirectoryView: View {
     @State private var openedCampaign: KakaDirectoryCampaign?
     @State private var campaignSession: UUID?
     @State private var campaignRequestID = UUID()
+    @State private var showingShortcuts = false
     @State private var showingDirectoryRankings = false
     @State private var showingVoiceCreation = false
     @State private var showingEvents = false
@@ -508,10 +509,20 @@ struct KakaNativeDirectoryView: View {
         ScrollView {
             // Keep the search field in one hierarchy when the keyboard or a fold changes the viewport.
             LazyVStack(spacing: 0, pinnedViews: viewport.height >= 420 && !textSize.isAccessibilitySize ? [.sectionHeaders] : []) {
+                VStack(spacing: 6) {
+                    KakaMasthead { directoryTools }
+                    if showingShortcuts {
+                        directoryShortcuts.transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .padding(.horizontal, gutter + 4)
+                .padding(.top, 6)
+                .frame(maxWidth: 720)
+
                 Section {
                     directoryContent(viewport: viewport, gutter: gutter)
                 } header: {
-                    directoryControls(width: viewport.width)
+                    directoryControls
                         .padding(.horizontal, gutter)
                         .frame(maxWidth: 720)
                         .frame(maxWidth: .infinity)
@@ -558,6 +569,10 @@ struct KakaNativeDirectoryView: View {
                 }
                 .id(KakaDirectoryHostResults.Scope(source: source, session: session, refresh: hostRefresh))
             }
+            if kind == .live, !searching, filter == .all,
+               liveRegion == nil, category == nil {
+                hostRail
+            }
             if let room = personalVoiceRoom {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Your room")
@@ -574,6 +589,49 @@ struct KakaNativeDirectoryView: View {
         .padding(.bottom, 20)
         .frame(maxWidth: 720)
         .frame(maxWidth: .infinity)
+    }
+
+    // Use the current feed, never stale room cache entries or fabricated online counts.
+    @ViewBuilder
+    private var hostRail: some View {
+        let people = liveHosts
+        if people.count >= 3 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 10) {
+                    ForEach(people) { host in
+                        Button { store.open(.host(host)) } label: {
+                            VStack(spacing: 5) {
+                                KakaPortrait(url: host.portrait, size: 55)
+                                    .padding(3)
+                                    .overlay(Circle().strokeBorder(feedTint.opacity(0.68), lineWidth: 1.6))
+                                Text(host.name)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(KakaTheme.ink)
+                                    .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
+                            }
+                            .frame(width: textSize.isAccessibilitySize ? 128 : 71)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(KakaPressStyle())
+                        .accessibilityLabel("View \(host.name)’s profile")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .accessibilityLabel("Meet the hosts")
+        }
+    }
+
+    private var liveHosts: [KakaNativeHost] {
+        var seen = Set<Int64>()
+        var hosts: [KakaNativeHost] = []
+        for room in visibleRooms {
+            guard let host = room.host, host.portrait != nil, !host.name.isEmpty,
+                  seen.insert(host.id).inserted else { continue }
+            hosts.append(host)
+            if hosts.count == 12 { break }
+        }
+        return hosts
     }
 
     private func roomResults(viewport: CGSize) -> some View {
@@ -598,7 +656,7 @@ struct KakaNativeDirectoryView: View {
                     voiceDirectoryFeedback(columns: columns, width: viewport.width)
                 }
             } else {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: kind == .voice ? 0 : 8) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: kind == .voice ? 10 : 8) {
                     ForEach(shownRooms) { room in
                         if kind == .live {
                             liveRoomButton(room, viewportHeight: viewport.height)
@@ -633,61 +691,28 @@ struct KakaNativeDirectoryView: View {
         kind == .live ? KakaTheme.liveAccent : KakaTheme.voiceAccent
     }
 
-    private func directoryControls(width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            if textSize.isAccessibilitySize || width < (kind == .voice ? 304 : 274) {
-                primaryFilterBar
-                directoryTools.frame(maxWidth: .infinity, alignment: .trailing)
-            } else {
-                HStack(spacing: 8) {
-                    primaryFilterBar
-                    directoryTools
-                }
-            }
+    private var directoryControls: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            primaryFilterBar
             if searching { searchField }
             if kind == .live || (!searching && filter == .all) { secondaryFilters }
         }
-        .padding(.top, 4)
-        .padding(.bottom, 5)
+        .padding(.bottom, 6)
     }
 
     private var primaryFilterBar: some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 16) {
                     ForEach(filters) { item in
                         Button { selectFilter(item) } label: {
-                            Text(feedLabel(item))
-                                .font(.callout.weight(filter == item ? .bold : .medium))
-                                .foregroundStyle(filter == item ? KakaTheme.ink : KakaTheme.muted)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .frame(minWidth: 44, minHeight: 45)
-                                .overlay(alignment: .bottom) {
-                                    if filter == item {
-                                        Capsule().fill(feedTint)
-                                            .frame(width: 20, height: 3)
-                                            .matchedGeometryEffect(id: "active-feed", in: filterSelection)
-                                            .allowsHitTesting(false)
-                                    }
-                                }
-                                .contentShape(Rectangle())
+                            KakaChannelLabel(title: feedLabel(item), selected: filter == item,
+                                             tint: feedTint, selection: filterSelection)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(item.name)
                         .accessibilityAddTraits(filter == item ? .isSelected : [])
                         .id(item)
-                    }
-                    directoryShortcut(kind == .voice ? "Top room" : "Watch rewards", task: false)
-                    directoryShortcut("Task room", task: true)
-                    if kind == .voice {
-                        Button("Events") {
-                            searchFocused = false
-                            showingEvents = true
-                        }
-                        .font(.callout.weight(.medium))
-                        .buttonStyle(.plain)
-                        .foregroundStyle(KakaTheme.accent)
-                        .frame(minWidth: 44, minHeight: 45)
                     }
                 }
             }
@@ -698,12 +723,32 @@ struct KakaNativeDirectoryView: View {
         }
     }
 
+    private var directoryShortcuts: some View {
+        KakaRoomActionGroup {
+            directoryShortcut(kind == .voice ? "Top room" : "Watch rewards", task: false)
+            directoryShortcut("Task room", task: true)
+            if kind == .voice {
+                Button {
+                    searchFocused = false
+                    showingEvents = true
+                } label: {
+                    shortcutLabel("Events", icon: "line-bookmark.png")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 8)
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
     private var directoryTools: some View {
         HStack(spacing: 0) {
             directoryTool(searching ? "line-close.png" : "line-search.png",
                           label: searching ? "Close search" : (kind == .voice ? "Search voice rooms" : "Search rooms or hosts"),
                           size: searching ? 17 : 21) {
-                searching.toggle()
+                showingShortcuts = false
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { searching.toggle() }
                 searchFocused = searching
                 if !searching { query = "" }
                 else if kind == .voice {
@@ -721,9 +766,15 @@ struct KakaNativeDirectoryView: View {
                     showingVoiceCreation = true
                 }
             }
+            directoryTool("line-more.png", label: "Room shortcuts",
+                          tint: showingShortcuts ? feedTint : KakaTheme.ink) {
+                searchFocused = false
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { showingShortcuts.toggle() }
+            }
+            .accessibilityValue(showingShortcuts ? "Expanded" : "Collapsed")
         }
         .padding(.horizontal, 2)
-        .kakaGlass(Capsule())
+        .kakaGlass(Capsule(), interactive: true)
     }
 
     private func directoryTool(_ asset: String, label: String, size: CGFloat = 21,
@@ -736,7 +787,7 @@ struct KakaNativeDirectoryView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KakaPressStyle())
         .accessibilityLabel(label)
     }
 
@@ -818,15 +869,16 @@ struct KakaNativeDirectoryView: View {
             Text(title)
                 .font(.footnote.weight(selected ? .semibold : .medium))
                 .foregroundStyle(selected ? KakaTheme.base : KakaTheme.ink.opacity(0.82))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 5)
-                .frame(minWidth: 44, minHeight: 30)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .frame(minWidth: 44, minHeight: 34)
                 .background(selected ? feedTint : KakaTheme.surface, in: Capsule())
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: selected)
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KakaPressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -1258,7 +1310,7 @@ struct KakaNativeDirectoryView: View {
     }
 
     private func spotlightHeight(_ width: CGFloat) -> CGFloat {
-        max(spotlightCaptionHeight, min(184, width / 2.65))
+        max(spotlightCaptionHeight + 12, min(220, width / 2.16))
     }
 
     private func featuredRoomButton(_ room: KakaNativeRoom, width: CGFloat, height: CGFloat) -> some View {
@@ -1267,7 +1319,7 @@ struct KakaNativeDirectoryView: View {
         return Button { open(room) } label: {
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !compact, height >= spotlightCaptionHeight + 30,
+                    if !compact, height >= spotlightCaptionHeight + 48,
                        let host = room.host, let name = roomHostName(room) {
                         HStack(spacing: 6) {
                             if let portrait = host.portrait { KakaPortrait(url: portrait, size: 23) }
@@ -1275,11 +1327,12 @@ struct KakaNativeDirectoryView: View {
                         }
                     }
                     Text(room.title)
-                        .font(.title3.weight(.bold))
+                        .font(.system(.title2, design: .rounded).weight(.bold))
+                        .tracking(-0.4)
                         .lineLimit(2)
                     Text(action)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(feedTint)
+                        .foregroundStyle(Color.white.opacity(0.94))
                         .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
                         .layoutPriority(1)
                 }
@@ -1289,8 +1342,9 @@ struct KakaNativeDirectoryView: View {
                     KakaNativeImage(asset: room.kind.actionArt)
                         .scaledToFit()
                         .frame(width: 22, height: 22)
-                        .frame(width: 46, height: 46)
-                        .kakaGlass(Circle())
+                        .foregroundStyle(KakaTheme.base)
+                        .frame(width: 48, height: 48)
+                        .kakaGlass(Circle(), tint: feedTint)
                         .accessibilityHidden(true)
                 }
             }
@@ -1301,7 +1355,7 @@ struct KakaNativeDirectoryView: View {
                 KakaRoomArt(asset: room.kind.art, remote: room.cover, ratio: width / max(1, height),
                             cropAlignment: room.kind == .live ? KakaDirectoryLayout.coverAlignment : .center)
                     .overlay {
-                        LinearGradient(colors: [.black.opacity(0.14), .black.opacity(0.86)],
+                        LinearGradient(colors: [.black.opacity(compact ? 0.4 : 0.02), .black.opacity(0.47), .black.opacity(0.85)],
                                        startPoint: .topTrailing, endPoint: .bottomLeading)
                     }
             }
@@ -1314,29 +1368,45 @@ struct KakaNativeDirectoryView: View {
     }
 
     private func liveStatusBadge(_ room: KakaNativeRoom, viewportHeight: CGFloat) -> some View {
-        HStack(spacing: 5) {
-            GeometryReader { geometry in
-                let frame = geometry.frame(in: CoordinateSpace.named(Self.scrollSpace))
-                let animates = cardMotionIsVisible(frame, viewportHeight: viewportHeight, tab: .live)
-                TimelineView(.animation(minimumInterval: 0.1, paused: !animates)) { context in
-                    KakaNativeImage(asset: "line-signal.png")
-                        .scaledToFit()
-                        .foregroundStyle(KakaTheme.liveAccent)
-                        .opacity(animates ? 0.84 + 0.16 * sin(context.date.timeIntervalSinceReferenceDate * 3) : 1)
+        HStack(alignment: .top, spacing: 4) {
+            HStack(spacing: 4) {
+                GeometryReader { geometry in
+                    let frame = geometry.frame(in: CoordinateSpace.named(Self.scrollSpace))
+                    let animates = cardMotionIsVisible(frame, viewportHeight: viewportHeight, tab: .live)
+                    TimelineView(.animation(minimumInterval: 0.1, paused: !animates)) { context in
+                        let phase = context.date.timeIntervalSinceReferenceDate * 4 + Double(room.serverID % 9)
+                        let scale: CGFloat = animates ? CGFloat(0.88 + 0.22 * sin(phase)) : 1
+                        KakaNativeImage(asset: "line-signal.png")
+                            .scaledToFit()
+                            .scaleEffect(x: 1, y: scale)
+                            .opacity(animates ? 0.86 + 0.14 * sin(phase) : 1)
+                    }
                 }
+                .frame(width: 13, height: 13)
+                Text(room.listedInDuel ? "PK" : "LIVE")
+                    .font(.caption2.weight(.heavy).italic())
             }
-            .frame(width: 12, height: 12)
-            Text(room.listedInDuel ? "PK" : "LIVE").font(.caption2.weight(.bold))
-                .foregroundStyle(room.listedInDuel ? KakaTheme.liveAccent : KakaTheme.ink)
+            .foregroundStyle(KakaTheme.base)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(room.listedInDuel ? KakaTheme.accent : KakaTheme.liveAccent,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .layoutPriority(1)
+            Spacer(minLength: 0)
             if let viewers = room.viewers, viewers > 0 {
-                Text(viewers.formatted()).font(.caption2.monospacedDigit().weight(.medium))
+                HStack(spacing: 4) {
+                    KakaNativeImage(asset: "line-people.png")
+                        .scaledToFit().frame(width: 13, height: 13)
+                    Text(viewers.formatted(.number.notation(.compactName)))
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.62), in: Capsule())
             }
         }
-        .foregroundStyle(KakaTheme.ink)
         .lineLimit(1)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(Color.black.opacity(0.68), in: Capsule())
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -1383,23 +1453,25 @@ struct KakaNativeDirectoryView: View {
     }
 
     private func liveCaption(_ room: KakaNativeRoom, description: String?) -> some View {
-        HStack(spacing: 7) {
-            if let portrait = room.host?.portrait, textSize <= .xLarge {
-                KakaPortrait(url: portrait, size: 28)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(room.title)
-                    .font(.subheadline.weight(.bold))
-                    .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
-                if let description {
-                    Text(description)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.86))
-                        .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                if let portrait = room.host?.portrait, textSize <= .xLarge {
+                    KakaPortrait(url: portrait, size: 24)
                 }
+                Text(room.title)
+                    .font(.headline.weight(.bold))
+                    .tracking(-0.3)
+                    .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
+            }
+            if let description {
+                Text(description)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(textSize.isAccessibilitySize ? KakaTheme.muted : Color.white.opacity(0.93))
+                    .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
             }
         }
-        .foregroundStyle(.white)
+        .multilineTextAlignment(.leading)
+        .foregroundStyle(textSize.isAccessibilitySize ? KakaTheme.ink : Color.white)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -1430,10 +1502,21 @@ struct KakaNativeDirectoryView: View {
             HStack(spacing: 12) {
                 KakaRoomArt(asset: room.kind.art, remote: room.cover, ratio: 1)
                     .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                VStack(alignment: .leading, spacing: 5) {
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        if !room.locked {
+                            voiceActionIcon(room, size: 17, viewportHeight: viewportHeight)
+                                .frame(width: 29, height: 29)
+                                .background(KakaTheme.voiceAccent, in: Circle())
+                                .padding(2)
+                                .background(KakaTheme.base, in: Circle())
+                                .offset(x: 4, y: 4)
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 6) {
                     Text(room.title)
-                        .font(.headline)
+                        .font(.headline.weight(.bold))
+                        .tracking(-0.25)
                         .foregroundStyle(KakaTheme.ink)
                         .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
                     if let description {
@@ -1446,17 +1529,9 @@ struct KakaNativeDirectoryView: View {
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if !room.locked, textSize <= .xLarge {
-                    voiceActionIcon(room, size: 20, viewportHeight: viewportHeight)
-                        .frame(width: 36, height: 36)
-                        .background(KakaTheme.voiceAccent.opacity(0.12), in: Circle())
-                }
             }
-            .padding(.vertical, 12)
-            .overlay(alignment: .bottom) {
-                KakaTheme.line.frame(height: 0.5).padding(.leading, side + 12)
-                    .allowsHitTesting(false)
-            }
+            .padding(12)
+            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(KakaRoomCardPressStyle())
@@ -1472,7 +1547,7 @@ struct KakaNativeDirectoryView: View {
             if !photos.isEmpty, textSize <= .xLarge, !room.locked {
                 HStack(spacing: -6) {
                     ForEach(photos, id: \.self) { url in
-                        KakaPortrait(url: url, size: 20)
+                        KakaPortrait(url: url, size: 23)
                             .padding(1.5)
                             .background(KakaTheme.base, in: Circle())
                     }
@@ -1499,6 +1574,10 @@ struct KakaNativeDirectoryView: View {
             Text(tag)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(room.locked ? KakaTheme.accent : KakaTheme.voiceAccent)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background((room.locked ? KakaTheme.accent : KakaTheme.voiceAccent).opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
                 .layoutPriority(room.locked ? 2 : 0)
         }
@@ -1525,8 +1604,9 @@ struct KakaNativeDirectoryView: View {
                 let phase = context.date.timeIntervalSinceReferenceDate * 2.2 + Double(room.serverID % 7)
                 KakaNativeImage(asset: "line-signal.png")
                     .scaledToFit()
-                    .foregroundStyle(KakaTheme.voiceAccent)
-                    .opacity(animates ? 0.85 + 0.15 * sin(phase) : 1)
+                    .foregroundStyle(KakaTheme.base)
+                    .scaleEffect(animates ? CGFloat(0.98 + 0.12 * sin(phase * 2)) : 1)
+                    .opacity(animates ? 0.82 + 0.18 * sin(phase) : 1)
             }
         }
         .frame(width: size, height: size)
@@ -1536,7 +1616,7 @@ struct KakaNativeDirectoryView: View {
 
     private func cardMotionIsVisible(_ frame: CGRect, viewportHeight: CGFloat, tab: KakaNativeTab) -> Bool {
         viewportHeight > 0 && frame.maxY > 0 && frame.minY < viewportHeight
-            && !reduceMotion && scenePhase == .active && store.tab == tab && store.route == nil
+            && !reduceMotion && scenePhase == .active && store.tab == tab && store.route == nil && !store.hasOpenSheet
     }
 
     private func directoryShortcut(_ title: String, task: Bool) -> some View {
@@ -1544,11 +1624,24 @@ struct KakaNativeDirectoryView: View {
             searchFocused = false
             Task { await suggestedRoom(task: task) }
         } label: {
-            HStack(spacing: 4) {
-                KakaNativeImage(asset: task ? "line-gift.png" : kind.art).frame(width: 16, height: 16)
-                Text(title).font(.callout.weight(.medium))
-            }.frame(minHeight: 45)
-        }.buttonStyle(.plain).disabled(findingRoom)
+            shortcutLabel(title, icon: task ? "line-gift.png" : kind.art)
+        }
+        .buttonStyle(.plain)
+        .disabled(findingRoom)
+    }
+
+    private func shortcutLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: 5) {
+            KakaNativeImage(asset: icon)
+                .scaledToFit().frame(width: 17, height: 17)
+                .foregroundStyle(feedTint)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private func suggestedRoom(task: Bool) async {
@@ -2125,7 +2218,7 @@ private enum KakaDirectoryLayout {
     static let coverAlignment = Alignment(horizontal: .center, vertical: VerticalAlignment(CoverFocus.self))
 
     static func voiceCover(for textSize: DynamicTypeSize) -> CGFloat {
-        textSize.isAccessibilitySize ? 48 : 80
+        textSize.isAccessibilitySize ? 52 : 88
     }
 
     static func galleryRatio(for textSize: DynamicTypeSize) -> CGFloat {
@@ -2168,7 +2261,7 @@ private struct KakaDirectoryLoading: View {
                         .frame(height: spotlightHeight)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                LazyVGrid(columns: columns, alignment: .leading, spacing: kind == .voice ? 0 : 8) {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: kind == .voice ? 10 : 8) {
                     ForEach(0..<(columns.count * (kind == .voice ? 3 : 1)), id: \.self) { _ in
                         if kind == .voice {
                             let side = KakaDirectoryLayout.voiceCover(for: textSize)
@@ -2247,7 +2340,7 @@ struct KakaRoomButton: View {
             .background(selected ? KakaTheme.accent : KakaTheme.control, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KakaPressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -2468,6 +2561,8 @@ struct KakaNativeRoomView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject private var media = KakaNativeRoomRuntime.shared.media
     let room: KakaNativeRoom
     let isMinimized: Bool
@@ -2514,6 +2609,7 @@ struct KakaNativeRoomView: View {
     @State private var hideAfterConfirm = false
     @State private var cueExpanded = false
     @State private var voiceAnnouncementExpanded = false
+    @State private var voiceGiftTarget: Int64?
     @State private var metronome: KakaRoomMetronome?
     @State private var metronomeStart: Task<Void, Never>?
     @State private var beat: Int?
@@ -2637,7 +2733,9 @@ struct KakaNativeRoomView: View {
                     KakaRoomGiftSheet(room: current, visit: visit, initialGiftID: selectedLiveGiftID)
                 }
             case .voiceGifts:
-                if let visit { KakaVoiceGiftSheet(room: current, visit: visit) }
+                if let visit {
+                    KakaVoiceGiftSheet(room: current, visit: visit, requestedUser: voiceGiftTarget)
+                }
             case .giftWall:
                 if let host = current.host { KakaHostGiftWallSheet(host: host) }
             case .wishlist:
@@ -2992,7 +3090,7 @@ struct KakaNativeRoomView: View {
         return HStack(spacing: 0) {
             duelSide(name: host, score: duel.hostScore, isHost: true)
             VStack(spacing: 1) {
-                Text("PK").font(.subheadline.weight(.black))
+                Text("PK").font(.headline.weight(.heavy).italic())
                 if let clock {
                     Text(verbatim: clock).font(.caption2.monospacedDigit().weight(.semibold))
                 }
@@ -3018,7 +3116,7 @@ struct KakaNativeRoomView: View {
         return VStack(alignment: isHost ? .leading : .trailing, spacing: 1) {
             Text(verbatim: name).font(.caption.weight(.semibold))
             if let score {
-                Text(score.formatted()).font(.subheadline.monospacedDigit().weight(.bold))
+                Text(score.formatted()).font(.headline.monospacedDigit().weight(.heavy))
                     .foregroundStyle(accent)
             }
         }
@@ -3077,10 +3175,7 @@ struct KakaNativeRoomView: View {
                 if let portrait = current.host?.portrait, !textSize.isAccessibilitySize {
                     KakaPortrait(url: portrait, size: 42)
                 }
-                Text("Leave live room?")
-                    .font(.headline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+                KakaSectionHeading("Leave live room?")
                     .accessibilityFocused($liveExitHeadingFocused)
                 Spacer(minLength: 0)
                 roomCloseButton(label: "Keep watching") { showingLiveExit = false }
@@ -3127,7 +3222,7 @@ struct KakaNativeRoomView: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(emphasized ? KakaTheme.base : KakaTheme.ink)
-            .background(emphasized ? KakaTheme.accent : KakaTheme.control, in: shape)
+            .background(emphasized ? KakaTheme.liveAccent : KakaTheme.control, in: shape)
             .contentShape(shape)
         }
         .buttonStyle(KakaRoomCardPressStyle())
@@ -3158,13 +3253,9 @@ struct KakaNativeRoomView: View {
 
     private func roomHostProfile(_ host: KakaNativeHost) -> some View {
         KakaRoomSheet(title: "Host profile", locked: false) {
-            roomHostCover(host)
-            if !host.bio.isEmpty {
-                Text(host.bio)
-                    .font(.subheadline)
-                    .foregroundStyle(KakaTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 3)
+            KakaProfileIdentity(portrait: host.portrait, name: host.name, style: host.style, bio: host.bio, cover: current.cover) {
+                roomFollowButton(host)
+                    .background(KakaTheme.base.opacity(0.8), in: Circle())
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 220 : 134), spacing: 8)], spacing: 8) {
                 roomQuickAction("Message", artwork: "line-chat.png") { activeSheet = .messageHost }
@@ -3178,21 +3269,6 @@ struct KakaNativeRoomView: View {
             }
         }
         .modifier(KakaRoomUtilityPresentation())
-    }
-
-    private func roomHostCover(_ host: KakaNativeHost) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            if !textSize.isAccessibilitySize {
-                KakaPortrait(url: host.portrait, size: 64)
-            }
-            Text(host.name)
-                .font(.title3.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
-            roomFollowButton(host)
-        }
-        .padding(.vertical, 4)
     }
 
     private func loadRoomFollow() async {
@@ -3235,8 +3311,9 @@ struct KakaNativeRoomView: View {
                             .scaledToFit()
                             .frame(width: 14, height: 14)
                             .accessibilityHidden(true)
-                        Text("Live")
-                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(KakaTheme.liveAccent)
+                        Text(media.duel == nil ? "LIVE" : "PK")
+                            .font(.caption2.weight(.heavy).italic())
                             .foregroundStyle(KakaTheme.liveAccent)
                         if let viewers = current.viewers, viewers > 0 {
                             Text(viewers.formatted())
@@ -3518,7 +3595,7 @@ struct KakaNativeRoomView: View {
                 if let visit, connected {
                     VStack(alignment: .leading, spacing: 7) {
                         KakaNativeChatView(room: room, visit: visit, liveOverlayHeight: roomForChat,
-                                           onGifts: { activeSheet = .voiceGifts },
+                                           onGifts: { openVoiceGifts() },
                                            showsQuickReplies: true)
                             .id(visit)
                         if let invite = seatInvite {
@@ -3553,13 +3630,23 @@ struct KakaNativeRoomView: View {
                 guard connected, let visit, runtime.owns(visit) else { return nil }
                 return media.voiceBackground(roomID: room.serverID, session: session.token)
             }
-            if let background, KakaNativeImage.canDisplay(background) {
-                AsyncImage(url: background) { phase in
+            // Give the room its own colour while retaining a quiet, legible mic and chat area.
+            let custom: URL? = background.flatMap { KakaNativeImage.canDisplay($0) ? $0 : nil }
+            if !reduceTransparency, contrast != .increased, let url = custom ?? current.cover,
+               KakaNativeImage.canDisplay(url) {
+                AsyncImage(url: url) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                             .clipped()
-                            .overlay(KakaTheme.base.opacity(0.72))
+                            .blur(radius: custom == nil ? 32 : 0, opaque: true)
+                            .overlay {
+                                LinearGradient(colors: [
+                                    KakaTheme.base.opacity(0.57),
+                                    KakaTheme.base.opacity(0.64),
+                                    KakaTheme.base.opacity(0.88)
+                                ], startPoint: .top, endPoint: .bottom)
+                            }
                     }
                 }
             }
@@ -3596,10 +3683,16 @@ struct KakaNativeRoomView: View {
                         .font(.subheadline.weight(.bold))
                         .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
                         .accessibilityAddTraits(.isHeader)
-                    Text(voiceStatus)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(connected ? KakaTheme.voiceAccent : KakaTheme.muted)
-                        .accessibilityAddTraits(.updatesFrequently)
+                    HStack(spacing: 5) {
+                        if connected && !textSize.isAccessibilitySize {
+                            KakaNativeImage(asset: "line-voice.png")
+                                .scaledToFit().frame(width: 14, height: 14)
+                                .accessibilityHidden(true)
+                        }
+                        Text(voiceStatus).font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(connected ? KakaTheme.voiceAccent : KakaTheme.muted)
+                    .accessibilityAddTraits(.updatesFrequently)
                 }
             }
             .padding(.vertical, 7)
@@ -3669,11 +3762,20 @@ struct KakaNativeRoomView: View {
 
     private var voiceStageToolbar: some View {
         KakaRoomActionGroup {
-            Text("Mic seats")
-                .font(.title3.weight(.semibold))
-                .tracking(-0.4)
-                .accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                KakaSectionHeading("Mic seats")
+                if let stage = seat.stage, !seatRefreshFailed {
+                    let audio = stage.filter(\.audioSeat)
+                    let occupied = audio.filter { $0.occupant != nil }.count
+                    if !audio.isEmpty {
+                        Text("\(occupied)/\(audio.count)")
+                            .font(.caption.monospacedDigit().weight(.bold))
+                            .foregroundStyle(KakaTheme.voiceAccent)
+                            .accessibilityLabel("\(occupied) of \(audio.count) mic seats occupied")
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {
                 KakaStageIconButton(title: media.voiceAudioEnabled ? "Mute room audio" : "Unmute room audio",
                                     artwork: "line-voice.png",
@@ -3720,7 +3822,9 @@ struct KakaNativeRoomView: View {
 
     private var voiceAnnouncementCard: some View {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        return Button { voiceAnnouncementExpanded.toggle() } label: {
+        return Button {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { voiceAnnouncementExpanded.toggle() }
+        } label: {
             HStack(alignment: .top, spacing: 9) {
                 KakaNativeImage(asset: "line-chat.png")
                     .scaledToFit()
@@ -3754,6 +3858,20 @@ struct KakaNativeRoomView: View {
         .accessibilityValue(voiceAnnouncementExpanded ? "Expanded" : "Collapsed")
     }
 
+    private var hasVoiceGifts: Bool {
+        guard let visit, runtime.owns(visit), connected, let session = store.session?.token else { return false }
+        return media.isVoiceGiftAudience(roomID: room.serverID, session: session)
+    }
+
+    private func openVoiceGifts(for user: Int64? = nil) {
+        guard hasVoiceGifts else {
+            store.notify("Reconnect to the room to open gifts.")
+            return
+        }
+        voiceGiftTarget = user
+        activeSheet = .voiceGifts
+    }
+
     private func voiceSpeakers(_ positions: [KakaRealtimeMedia.VoiceStageSeat], width: CGFloat) -> some View {
         let maximumColumns = textSize.isAccessibilitySize || width < 276 ? 2 : width >= 510 ? 4 : 3
         let columnCount = max(1, min(positions.count, maximumColumns))
@@ -3761,7 +3879,16 @@ struct KakaNativeRoomView: View {
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 7, alignment: .top), count: columnCount)
         return LazyVGrid(columns: columns, spacing: 7) {
             ForEach(positions) { position in
-                voiceSpeaker(position, width: tileWidth)
+                if let user = position.occupant, position.index != seat.index, hasVoiceGifts {
+                    Button { openVoiceGifts(for: user) } label: {
+                        voiceSpeaker(position, width: tileWidth)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KakaPressStyle())
+                    .accessibilityHint("Choose a gift for this speaker")
+                } else {
+                    voiceSpeaker(position, width: tileWidth)
+                }
             }
         }
     }
@@ -3794,6 +3921,15 @@ struct KakaNativeRoomView: View {
                         .allowsHitTesting(false)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if !mine, position.occupant != nil, hasVoiceGifts {
+                    KakaGlyph("gift", size: 14)
+                        .foregroundStyle(KakaTheme.base)
+                        .frame(width: 25, height: 25)
+                        .background(KakaTheme.liveAccent, in: Circle())
+                }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: microphone)
             .overlay {
                 if let expression = seatExpressions[position.index], expression.user == position.occupant {
                     KakaVoiceExpressionArtwork(expression: expression.item)
@@ -3804,7 +3940,7 @@ struct KakaNativeRoomView: View {
                 }
             }
             Text(name)
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.bold))
                 .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
             if let status {
                 Text(status)
@@ -3837,18 +3973,19 @@ struct KakaNativeRoomView: View {
     }
 
     private func voiceSeatBadge(_ position: KakaRealtimeMedia.VoiceStageSeat) -> some View {
-        VStack(spacing: 4) {
-            KakaNativeImage(asset: "line-mic.png")
+        let available = position.audioSeat && !position.locked
+        let label = position.locked ? "\(position.index) · Locked" : (available ? "Seat \(position.index)" : "Unavailable")
+        return VStack(spacing: 5) {
+            KakaNativeImage(asset: available ? "line-mic.png" : "line-seat.png")
                 .scaledToFit()
-                .frame(width: 22, height: 22)
-                .foregroundStyle(position.locked ? KakaTheme.muted : KakaTheme.voiceAccent)
-                .frame(width: 44, height: 44)
-                .background(KakaTheme.control, in: Circle())
-                .opacity(position.locked ? 0.65 : 1)
+                .frame(width: 23, height: 23)
+                .foregroundStyle(available ? KakaTheme.voiceAccent : KakaTheme.muted)
+                .frame(width: 46, height: 46)
+                .background(available ? KakaTheme.voiceAccent.opacity(0.12) : KakaTheme.control, in: Circle())
                 .accessibilityHidden(true)
-            Text(position.locked ? "\(position.index) · Locked" : "Seat \(position.index)")
+            Text(label)
                 .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(position.locked ? KakaTheme.muted : KakaTheme.ink)
+                .foregroundStyle(available ? KakaTheme.ink : KakaTheme.muted)
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 3)
@@ -5884,7 +6021,6 @@ private struct KakaRoomTextSheet: View {
                 .disabled(working)
         } else {
             TextEditor(text: $text)
-                .colorScheme(.dark)
                 .disabled(working)
         }
     }
@@ -6349,6 +6485,7 @@ private struct KakaGiftTray<Items: View, Dock: View>: View {
         .background(KakaTheme.base.ignoresSafeArea())
         .foregroundStyle(KakaTheme.ink)
         .modifier(KakaGiftTrayPresentation())
+        .environment(\.colorScheme, .light)
         .interactiveDismissDisabled(locked)
         .onAppear { store.setSheet(sheetID, presented: true) }
         .onDisappear { store.setSheet(sheetID, presented: false) }
@@ -6356,11 +6493,8 @@ private struct KakaGiftTray<Items: View, Dock: View>: View {
 
     private var header: some View {
         HStack(spacing: 7) {
-            Text(title)
-                .font(.title3.weight(.bold))
+            KakaSectionHeading(title)
                 .layoutPriority(1)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if let refresh {
                 Button(action: refresh) {
@@ -6418,6 +6552,7 @@ private struct KakaGiftTrayPresentation: ViewModifier {
 }
 
 private struct KakaGiftTrayTile: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .caption) private var titleBand: CGFloat = 29
     let name: String
@@ -6434,6 +6569,8 @@ private struct KakaGiftTrayTile: View {
                 KakaNativeImage(asset: "line-gift.png", remote: picture)
                     .scaledToFit()
                     .frame(height: 54)
+                    .scaleEffect(selected && !reduceMotion ? 1.12 : 1)
+                    .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.65), value: selected)
                     .padding(.vertical, 6)
                     .padding(.horizontal, 5)
                     .frame(maxWidth: .infinity)
@@ -6441,7 +6578,10 @@ private struct KakaGiftTrayTile: View {
                         if selected {
                             KakaNativeImage(asset: "line-check.png")
                                 .scaledToFit()
-                                .frame(width: 15, height: 15)
+                                .frame(width: 13, height: 13)
+                                .foregroundStyle(KakaTheme.base)
+                                .padding(4)
+                                .background(accent, in: Circle())
                                 .padding(4)
                         }
                     }
@@ -6463,9 +6603,9 @@ private struct KakaGiftTrayTile: View {
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, minHeight: 42)
             }
-            .background(selected ? accent.opacity(0.12) : Color.clear, in: shape)
+            .background(selected ? accent.opacity(0.16) : KakaTheme.surface, in: shape)
             .overlay {
-                shape.strokeBorder(selected ? accent : .clear, lineWidth: 1.25)
+                shape.strokeBorder(selected ? accent : .clear, lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
             .contentShape(shape)
@@ -6668,6 +6808,9 @@ private struct KakaVoiceGiftSheet: View {
     @Environment(\.dynamicTypeSize) private var textSize
     let room: KakaNativeRoom
     let visit: UUID
+    let requestedUser: Int64?
+    @State private var appliedRequest = false
+    @State private var recipientUnavailable = false
 
     @State private var catalog: KakaVoiceGifts.Catalog?
     @State private var recipients: [KakaVoiceGifts.Recipient] = []
@@ -6731,6 +6874,9 @@ private struct KakaVoiceGiftSheet: View {
             }
         }
         .task { await load() }
+        .onChange(of: selectedPeople) { selection in
+            if !selection.isEmpty { recipientUnavailable = false }
+        }
         .sheet(isPresented: $showsWallet, onDismiss: { Task { await load() } }) { KakaStudioWalletView() }
     }
 
@@ -6744,6 +6890,10 @@ private struct KakaVoiceGiftSheet: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(KakaTheme.voiceAccent)
                 }
+            }
+            if recipientUnavailable {
+                Text("This speaker is no longer available. Pick someone on mic.")
+                    .font(.footnote).foregroundStyle(KakaTheme.liveAccent)
             }
             if recipients.isEmpty {
                 Text("Gifts can be sent to people currently on mic.")
@@ -6921,6 +7071,16 @@ private struct KakaVoiceGiftSheet: View {
             let people = try await runtime.media.voiceGiftRecipients(roomID: room.serverID, session: session)
             guard !Task.isCancelled, admitted(session) else { return }
             recipients = people
+            // Never redirect a gift to a new occupant of the same seat.
+            if let requestedUser, !appliedRequest {
+                appliedRequest = true
+                if let index = people.firstIndex(where: { $0.id == requestedUser }) {
+                    selectedPeople = [requestedUser]
+                    recipients = [people[index]] + people.filter { $0.id != requestedUser }
+                } else {
+                    recipientUnavailable = true
+                }
+            }
             categoryID = current.categories.first(where: \.preferred)?.id ?? current.categories.first?.id
             catalog = current
         } catch {
@@ -7159,6 +7319,7 @@ struct KakaRoomSheet<Content: View>: View {
         }
         .background(KakaTheme.base.ignoresSafeArea())
         .foregroundStyle(KakaTheme.ink)
+        .environment(\.colorScheme, .light)
         .onAppear { store.setSheet(sheetID, presented: true) }
         .onDisappear { store.setSheet(sheetID, presented: false) }
     }
@@ -7167,7 +7328,8 @@ struct KakaRoomSheet<Content: View>: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 if let portrait { KakaPortrait(url: portrait, size: 40) }
-                Text(title).font(.title3.weight(.semibold))
+                Text(title).font(.system(.title2, design: .rounded).weight(.bold))
+                    .tracking(-0.5)
                     .lineLimit(scrolls ? nil : 2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)

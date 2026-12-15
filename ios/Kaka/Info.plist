@@ -24,10 +24,8 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>KakaPrivacyURL</key>
-	<string></string>
-	<key>KakaTermsURL</key>
-	<string></string>
+	<key>KakaWebsiteURL</key>
+	<string>https://kaka-mic.pages.dev/</string>
 	<key>NIMPushCertificate</key>
 	<string>$(KAKA_NIM_APNS_CERTIFICATE)</string>
 	<key>LSRequiresIPhoneOS</key>
@@ -64,7 +62,7 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UIUserInterfaceStyle</key>
-	<string>Dark</string>
+	<string>Light</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>

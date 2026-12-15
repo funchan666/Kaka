@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "artist-session.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
