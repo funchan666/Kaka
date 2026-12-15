@@ -25,13 +25,13 @@ Party 使用 Kaka 主网关的原始路径和字段，复用当前登录会话�
 | 钱包、充值、补单 | `/r2/voyager/brief` 的 `starGems` 是余额。充值依次使用 `/r2/treasury/fuel-catalog`、`/r2/treasury/forge-ticket`、StoreKit、`/r2/treasury/confirm/lunar-acquire`、`/r2/treasury/ticket-phase`。 | Kaka 原生 StoreKit 读取实际价格、保存订单归属、核验回执和查询到账。余额只读真实账户值。商户需在 Kaka 的 App Store Connect 应用配置对应的产品，后端也须验证 Kaka bundle 的回执。 |
 | 礼物 | 直播礼物使用 `/comet/offering/fourth-array`、`/nebula/cheer/transmit`，语音礼物使用新版 `gift/getPartyRoomGift`（`apiVersion=2`，兼容旧礼物架）和 `gift/sendGift`。私聊和视频通话使用 `/comet/offering/third-array`、`/horizon/comms/tribute` 和 `/voyager/tribute`。礼物墙和心愿单来自 `/r2/voyager/identity-slate` 和 `/nebula/fan/requests`。 | 普通及 PK 直播、语音房、私聊和直播间拨出的视频通话可送礼。接听后仅在 `/voyager/dock` 核实为普通视频或直播私聊视频并匹配对端时可送礼。动画支持 GIF、APNG、普通 MP4/MOV、基础 VAP、VAPX 同源静态图片，以及 SVGA 2.x 和旧版 SVGA ZIP 的包内位图、遮罩与常用矢量及裁剪路径，包括椭圆弧。动态资料替换与旋转遮罩保留 VAP 底片。SVGA 音轨与外部素材未接入，真实礼物样本播放待验证。私聊及视频送礼仅在服务端确认扣款后播放。 |
 | VIP、签到、等级 | VIP 是账户字段 `cosmicPrivilege`、`starElite` 或有效 `stardustExpiry`，没有找到单独购买或激活接口。签到 `/beacon/arrival/brief` 和 `/beacon/arrival/execute`，等级 `/r2/voyager/rank-brief`。 | Wallet & rewards 包含签到和等级查询。服务端的资格与返回结果决定能否领取。参考的商城、背包、邀请入口是空分支，不构成业务契约。 |
-| AI 写词 | 新增 `POST /_v2/kaka/verse/generate`，见 [服务与部署说明](../server/README.md)。 | 全部构建使用 Kaka 鉴权网关。服务端向 Groq 请求结构化歌词，部署和线上联调待完成。 |
+| AI 写词 | iOS 直接请求 `POST https://api.groq.com/openai/v1/chat/completions`。 | 无需 Kaka 写词接口。客户端校验当前会话及返回的结构化歌词，退出时取消请求。Groq 鉴权失败不触发 Kaka 续签。 |
 | 设置与客服 | FAQ `/r2/voyager/liaison/anomalies`，在线客服 `/r2/voyager/liaison/console` 后进入 NIM 会话。通知分类、缓存维护、语言选择在参考工程本地。 | Profile 和活动入口的 Help center 均可查看 FAQ、复制内容或打开服务端确认的页面，以及向服务端指定的客服账号发送文字。账号设置可打开系统通知权限和通话记录。协议链接应对应 Kaka 的实际运营主体和数据处理。 |
 
 ## 配置与依赖
 
-- 设备登录、续签、退出、写词、Party 与直播 PK 读取使用主网关的原始 JSON 和 Kaka 的 appId。设备登录和续签免 Bearer 鉴权，其他 v2 路径使用当前用户会话。其余业务沿用原有协议。RTC、消息和 socket 参数从已认证的启动响应读取。
-- 客户端只持有实际运行所需的 app 标识、可公开连接参数及受会话绑定的短期票据。AI 提供方 key、对象存储服务端密钥和支付验证密钥由服务器负责。私有生产值不写进仓库或日志。
+- 设备登录、续签、退出、Party 与直播 PK 读取使用主网关的原始 JSON 和 Kaka 的 appId。设备登录和续签免 Bearer 鉴权，其他 v2 路径使用当前用户会话。其余业务沿用原有协议。RTC、消息和 socket 参数从已认证的启动响应读取。
+- Groq 使用构建 Mac 钥匙串中的专用密钥，见[写词配置与风险](../README.md#登录与写词)。共享密钥随安装包分发，可被提取。对象存储服务端密钥和支付验证密钥仍由服务器负责。私有生产值不写进仓库或日志。
 - StoreKit 原生回调关联账户、服务租户、SKU、订单和 Apple transaction ID。退到后台或退出登录时回执待处理记录仍保留，归属正确的账户恢复后继续结算。
 - SDK 的现有安装记录不能证明服务 entitlement 生效。RTC、IM、RTM、推送、对象存储和 App Store Connect 分别需要有效的应用配置。
 - APNs 需要 Kaka App ID 的 Push Notifications capability、匹配环境的签名配置和推送服务。NIM 投递使用与 Kaka bundle 匹配的 `KAKA_NIM_APNS_CERTIFICATE` 构建设置，客户端源码不包含证书密钥。
@@ -49,4 +49,4 @@ Party 使用 Kaka 主网关的原始路径和字段，复用当前登录会话�
 1. 检查未勾选时不能登录、两条协议可分别阅读、同设备重登和会话续期、既有邮箱会话恢复、切换账号时的本地数据隔离。
 2. 使用有权限的测试房间验证目录、进入、视频接收、语音接收、麦克风授权与回收、Room/RTC 离开和重连。双设备验证成员状态、实时消息、通话、屏蔽和举报结果。PK 覆盖进房已开战、观看中开战、右路无首帧、切换对手、清屏与小窗、切房以及结束恢复单路。
 3. 使用 Kaka 的沙盒商品验证取消、待批准、退款或失败、重复回调、离线重试和恢复。只有订单确认到账才结束购买交易，并与钱包查询核对。Gift、签到和付费媒体验证重复提交不重复扣款或发放。
-4. 用授权的写词代理验证登录要求、速率限制、结构化词谱、无网失败和用户取消。对远程发布、附件和私信分别验证访问权限、媒体校验及错误反馈。
+4. 用 Groq 直连验证 4、8、16 小节词谱、两种韵式、无网、无效密钥、429 限流和退出账号取消。确认请求不含 Kaka 用户凭证、设备号和房间 ID。客户端限制同一会话一次生成一首，每分钟最多发起五次，无法限制其他客户端使用共享密钥。对远程发布、附件和私信分别验证访问权限、媒体校验及错误反馈。
