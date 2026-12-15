@@ -13,6 +13,16 @@ private enum MemberSection: String, Identifiable {
     case balance = "Diamond history", exchanges = "Gem history", bonuses = "Recharge rewards", rebates = "Daily rebates"
     var id: String { rawValue }
 
+    var sheetArt: VavaSheetArt {
+        switch self {
+        case .blocked, .reports, .support: return .account
+        case .gifts, .packs, .bonuses: return .gift
+        case .hosts, .stars, .leaderboards, .games: return .live
+        case .balance, .exchanges, .rebates, .levels, .vip, .medals, .items, .vehicles, .tasks: return .studio
+        case .events, .online, .friends, .fans, .connections, .invite, .clubs, .cards: return .voice
+        }
+    }
+
     var tabs: [String] {
         switch self {
         case .hosts:
@@ -141,7 +151,7 @@ struct KakaMemberCenter: View {
     #endif
 
     var body: some View {
-        KakaRoomSheet(title: "Community", locked: false) {
+        KakaRoomSheet(title: "Community", locked: false, art: .live) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize >= .xxLarge ? 1 : 2), spacing: 10) {
                 KakaActionTile(title: "Moments", detail: "Photos & posts", icon: "photo", tint: KakaTheme.accent) {
                     dismiss()
@@ -262,7 +272,7 @@ private struct MemberList: View {
     private let size = 20
 
     var body: some View {
-        KakaRoomSheet(title: section.rawValue, locked: changing) {
+        KakaRoomSheet(title: section.rawValue, locked: changing, art: section.sheetArt) {
             if !section.tabs.isEmpty {
                 KakaSectionPicker(titles: section.tabs, selected: tab) { index in
                     // Never display the previous tab's actions against the new endpoint.
@@ -336,7 +346,7 @@ private struct MemberList: View {
         .task(id: [tab, period]) { await load() }
         .task(id: orderNumber) { await trackOrder() }
         .sheet(item: $checkout) { offer in
-            KakaRoomSheet(title: "Review purchase", locked: changing) {
+            KakaRoomSheet(title: "Review purchase", locked: changing, art: .studio) {
                 Text(offer.title).font(.title2.weight(.semibold))
                 Text(offer.price).font(.title.monospacedDigit())
                 KakaStudioButton(title: "Continue to App Store", emphasis: true) {
@@ -1105,7 +1115,7 @@ private struct MemberDetail: View {
     @State private var inviting = false
 
     var body: some View {
-        KakaRoomSheet(title: section.rawValue, locked: busy) {
+        KakaRoomSheet(title: section.rawValue, locked: busy, art: section.sheetArt) {
             if !error.isEmpty { Text(error).foregroundStyle(KakaTheme.liveAccent) }
             if !info.isEmpty {
                 switch section {
@@ -2032,12 +2042,13 @@ struct VavaSafetyCenter: View {
     @State private var selected: MemberSection?
 
     var body: some View {
-        KakaStudioSheet(title: "Safety & reports") {
+        KakaStudioSheet(title: "Safety & reports", art: .account) {
             KakaActionTile(title: "Blocked accounts", detail: "Review or unblock people",
                            icon: "stop", tint: KakaTheme.liveAccent) { selected = .blocked }
             KakaActionTile(title: "My reports", detail: "Check replies from support",
                            icon: "mail", tint: KakaTheme.accent) { selected = .reports }
         }
+        .modifier(VavaSheetPresentation(height: 442))
         .sheet(item: $selected) { section in MemberList(section: section) }
     }
 }

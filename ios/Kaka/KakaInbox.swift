@@ -455,11 +455,11 @@ struct VavaMemberSafety: View {
     @State private var feedback = ""
 
     var body: some View {
-        KakaStudioSheet(title: confirming ? "Block account?" : "Safety") {
+        KakaStudioSheet(title: confirming ? "Block account?" : "Safety", art: .account, locked: sending) {
             Text(name).font(.title3.bold()).fixedSize(horizontal: false, vertical: true)
             if confirming {
                 Text("You won’t see their chat messages. You can unblock them later in Safety & reports.")
-                KakaStudioButton(title: "Block account", icon: "line-stop.png", emphasis: true) {
+                KakaStudioButton(title: "Block account", icon: "line-stop.png", emphasis: true, destructive: true) {
                     submit(block: true)
                 }.disabled(sending)
                 KakaStudioButton(title: "Cancel") { confirming = false }.disabled(sending)

@@ -216,29 +216,28 @@
       "screen": "Vava",
       "source_file": "assets/brand/vava-logo-original.png",
       "runtime_asset": "ios/Kaka/Images.xcassets/VavaBrand.imageset/vava-logo.png",
-      "purpose": "欢迎、登录、直播和语音房页头与官网、协议页、浏览器标签共用用户提供的 Vava 彩色图标",
+      "purpose": "官网、协议页与浏览器标签使用 Vava 彩色图标，原生页面使用手写字标",
       "interactive": false,
       "action_route": "",
       "generated_with": "user-provided source",
       "referenced_by": [
         "ios/Kaka/Images.xcassets/VavaBrand.imageset/Contents.json",
-        "ios/Kaka/KakaEditorial.swift",
-        "ios/Kaka/KakaNativeApp.swift",
         "website/public/media/vava.png"
       ]
     },
     {
       "id": "launch-rhythm",
       "role": "startup_loader",
-      "screen": "Launch and recovery / Log in / Create an account / Room detail / Verse Lab",
-      "source_file": "assets/brand/vava-logo-original.png",
-      "runtime_asset": "ios/Kaka/Images.xcassets/VavaBrand.imageset/vava-logo.png",
-      "purpose": "启动页使用原色图标，应用内加载状态使用同一图标并随节拍轻微起伏。",
+      "screen": "Launch / Welcome / Sign in / Live / Voice / Loading",
+      "source_file": "assets/brand/archive/VavaWordmark.png",
+      "runtime_asset": "ios/Kaka/VavaWordmark.png",
+      "purpose": "启动和加载时蓝紫高光沿手写字标移动，欢迎、登录、直播和语音房页头使用同一字标的深色版本。",
       "interactive": false,
       "action_route": "",
-      "generated_with": "user-provided source",
+      "generated_with": "existing Vava artwork",
       "referenced_by": [
         "ios/Kaka/VavaLaunch.storyboard",
+        "ios/Kaka/KakaEditorial.swift",
         "ios/Kaka/KakaNativeApp.swift"
       ]
     },

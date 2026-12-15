@@ -155,18 +155,15 @@ struct KakaPracticeSheet: View {
     let setTempo: (Int) -> Void
 
     var body: some View {
-        KakaNativePane {
-            KakaStudioSheet(title: tool.rawValue) {
-                switch tool {
-                case .relay: WordRelayView(write: write)
-                case .quiz: RhymeRushView(write: write)
-                case .bank: RhymeBookView(write: lines.isEmpty ? write : nil)
-                case .tempo: TapTempoView(bpm: bpm, apply: setTempo)
-                case .stage: KakaSoloRehearsal(lines: lines, bpm: bpm)
-                }
+        KakaStudioSheet(title: tool.rawValue, art: tool == .stage || tool == .tempo ? .voice : .studio) {
+            switch tool {
+            case .relay: WordRelayView(write: write)
+            case .quiz: RhymeRushView(write: write)
+            case .bank: RhymeBookView(write: lines.isEmpty ? write : nil)
+            case .tempo: TapTempoView(bpm: bpm, apply: setTempo)
+            case .stage: KakaSoloRehearsal(lines: lines, bpm: bpm)
             }
         }
-        .background(KakaTheme.base.ignoresSafeArea())
     }
 }
 
@@ -189,12 +186,24 @@ private struct PracticeLink: View {
 }
 
 private struct PracticeWord: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let word: String
+
     var body: some View {
-        Text(word).font(.system(.largeTitle, design: .rounded).weight(.heavy))
+        Text(word)
+            .font(.system(.largeTitle, design: .rounded).weight(.heavy))
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 100)
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 116)
+            .id(word)
+            .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.94)))
+            .background {
+                KakaEditorialPhoto(asset: "VavaRipple")
+                    .overlay(.white.opacity(0.46))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: word)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -636,6 +645,7 @@ struct VavaStudioButton: View {
 }
 
 struct VavaFreestyleLink: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var presenting = false
     var compact = false
 
@@ -651,28 +661,31 @@ struct VavaFreestyleLink: View {
                 .contentShape(Rectangle())
             } else {
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("FREESTYLE").font(.caption.bold()).tracking(1.6)
-                        Text("Catch the beat")
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Freestyle")
                             .font(.system(.title2, design: .rounded).weight(.heavy))
-                        Text("New word every bar").font(.subheadline.weight(.medium))
+                        Text("A new word every bar")
+                            .font(.subheadline.weight(.medium))
                     }
-                    Spacer(minLength: 0)
-                    KakaGlyph("play", size: 21)
-                        .frame(width: 46, height: 46)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    KakaGlyph("play", size: 22)
                         .foregroundStyle(KakaTheme.accent)
-                        .background(.white, in: Circle())
+                        .frame(width: 48, height: 48)
+                        .background(KakaTheme.surface, in: Circle())
                 }
                 .padding(18)
-                .frame(minHeight: 125)
-                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 112)
+                .foregroundStyle(KakaTheme.ink)
                 .multilineTextAlignment(.leading)
                 .background {
-                    KakaEditorialPhoto(asset: "ArtistSession")
-                        .overlay(LinearGradient(colors: [.black.opacity(0.77), .black.opacity(0.12)],
+                    KakaEditorialPhoto(asset: "VavaFreestyleMic", alignment: .leading)
+                        .overlay(LinearGradient(colors: [.white.opacity(0.40), .white.opacity(0.55), .clear],
                                                 startPoint: .leading, endPoint: .trailing))
+                        .overlay(.white.opacity(typeSize >= .xxLarge ? 0.62 : 0))
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
+                .contentShape(Rectangle())
             }
         }
         .buttonStyle(KakaPressStyle())
@@ -726,7 +739,10 @@ struct VavaFreestyle: View {
             }
             .padding(.vertical, 30).padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
-            .background { KakaEditorialPhoto(asset: "VavaSky.jpg") }
+            .background {
+                KakaEditorialPhoto(asset: "VavaRipple")
+                    .overlay(.white.opacity(0.48))
+            }
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             if beat > 0 {
                 Text(words.prefix(position + 1).joined(separator: "  ·  "))

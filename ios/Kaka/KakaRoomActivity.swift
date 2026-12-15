@@ -135,7 +135,8 @@ struct KakaRoomActivity: View {
     }
 
     private var panel: some View {
-        KakaRoomSheet(title: room.title, locked: busy || currentOrder != nil) {
+        KakaRoomSheet(title: room.title, locked: busy || currentOrder != nil,
+                      art: room.kind == .voice ? .voice : .live, portrait: room.cover) {
             navigation
             if busy { KakaRhythmProgress(title: "Updating…") }
             if !note.isEmpty { Text(note).foregroundStyle(KakaTheme.accent) }

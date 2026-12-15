@@ -119,10 +119,12 @@ struct KakaStudioButton: View {
     let title: String
     var icon: String? = nil
     var emphasis = false
+    var destructive = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        let tint = destructive ? KakaTheme.liveAccent : KakaTheme.accent
+        return Button(role: destructive ? .destructive : nil, action: action) {
             HStack(spacing: 8) {
                 if let icon {
                     KakaNativeImage(asset: icon)
@@ -135,11 +137,11 @@ struct KakaStudioButton: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.center)
             }
-            .foregroundStyle(emphasis ? KakaTheme.base : KakaTheme.ink)
+            .foregroundStyle(emphasis ? KakaTheme.surface : (destructive ? tint : KakaTheme.ink))
             .padding(.horizontal, 15)
             .padding(.vertical, 11)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(emphasis ? KakaTheme.accent : KakaTheme.control, in: Capsule())
+            .background(emphasis ? tint : (destructive ? tint.opacity(0.08) : KakaTheme.control), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(KakaPressStyle())
@@ -165,33 +167,17 @@ private struct KakaStudioIconButton: View {
 }
 
 struct KakaStudioSheet<Content: View>: View {
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var store: KakaNativeStore
-    @State private var sheetID = UUID()
     let title: String
+    var art: VavaSheetArt = .studio
+    var locked = false
     @ViewBuilder let content: Content
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .top) {
-                    KakaSectionHeading(title).frame(minHeight: 44)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 10)
-                    KakaStudioIconButton(title: "Close", image: "line-close.png") { dismiss() }
-                        .kakaGlass(Circle(), interactive: true)
-                }
-                content
-            }
-            .frame(maxWidth: 520)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .frame(maxWidth: .infinity)
+        VavaSheetFrame(maxWidth: 556, spacing: 16) {
+            VavaSheetHeader(title: title, art: art, locked: locked, maxWidth: 556) { EmptyView() }
+        } content: {
+            content
         }
-        .foregroundStyle(KakaTheme.ink)
-        .background(VavaBackdrop())
-        .onAppear { store.setSheet(sheetID, presented: true) }
-        .onDisappear { store.setSheet(sheetID, presented: false) }
     }
 }
 
@@ -199,6 +185,7 @@ private struct KakaStudioDecision {
     let title: String
     let detail: String
     let button: String
+    var destructive = false
     let confirmed: () -> Void
 }
 
@@ -207,28 +194,21 @@ private struct KakaStudioDecisionSheet: View {
     let decision: KakaStudioDecision
 
     var body: some View {
-        KakaStudioSheet(title: decision.title) {
-            Text(decision.detail).foregroundStyle(KakaTheme.muted)
-            KakaStudioButton(title: decision.button, emphasis: true) {
+        KakaStudioSheet(title: decision.title, art: decision.destructive ? .account : .studio) {
+            Text(decision.detail)
+                .font(.body)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            KakaStudioButton(title: decision.button, emphasis: true, destructive: decision.destructive) {
                 dismiss()
                 decision.confirmed()
             }
             KakaStudioButton(title: "Cancel") { dismiss() }
         }
-        .modifier(KakaDecisionHeight())
-    }
-}
-
-private struct KakaDecisionHeight: ViewModifier {
-    @Environment(\.dynamicTypeSize) private var textSize
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) {
-            content.presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
-        } else {
-            content
-        }
+        .modifier(VavaSheetPresentation(height: 336))
     }
 }
 
@@ -809,36 +789,72 @@ struct KakaNativeNotebookView: View {
 
     private var settingsSheet: some View {
         KakaStudioSheet(title: "Verse settings") {
-            Text("Tempo").font(.headline)
-            TextField("60–180 BPM", text: $tempo)
-                .keyboardType(.numberPad)
-                .modifier(KakaStudioField())
-                .accessibilityLabel("Tempo in BPM")
+            KakaRoomActionGroup {
+                HStack(spacing: 10) {
+                    KakaGlyph("signal", size: 21).foregroundStyle(KakaTheme.voiceAccent)
+                    Text("Tempo").font(.headline)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    TextField("60–180", text: $tempo)
+                        .keyboardType(.numberPad)
+                        .font(.system(.title2, design: .rounded).weight(.bold).monospacedDigit())
+                        .foregroundStyle(KakaTheme.accent)
+                        .multilineTextAlignment(.trailing)
+                        .frame(minWidth: 72, minHeight: 44)
+                        .accessibilityLabel("Tempo in BPM")
+                    Text("BPM").font(.subheadline.bold()).foregroundStyle(KakaTheme.muted)
+                }
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 14)
+            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             choices("Style", values: ["freestyle", "story", "punch"], selection: $style) {
                 KakaStudioCopy.styles[$0] ?? $0
             }
             choices("Rhyme scheme", values: ["AABB", "ABAB"], selection: $scheme) { $0 }
             choices("Length", values: [4, 8, 16], selection: $length) { "\($0) bars" }
         }
+        .modifier(VavaSheetPresentation(height: 568))
     }
 
     private func choices<T: Hashable>(_ title: String, values: [T], selection: Binding<T>,
                                       label: @escaping (T) -> String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
-            ForEach(values, id: \.self) { value in
-                KakaStudioButton(title: label(value),
-                                 icon: value == selection.wrappedValue ? "line-check.png" : nil,
-                                 emphasis: value == selection.wrappedValue) {
-                    selection.wrappedValue = value
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            KakaRoomActionGroup {
+                ForEach(values, id: \.self) { value in
+                    let selected = value == selection.wrappedValue
+                    Button {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                            selection.wrappedValue = value
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if selected { KakaGlyph("check", size: 14) }
+                            Text(label(value))
+                                .font(.footnote.weight(.semibold))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .foregroundStyle(selected ? .white : KakaTheme.ink)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(selected ? KakaTheme.accent : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KakaPressStyle())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                .accessibilityAddTraits(value == selection.wrappedValue ? .isSelected : [])
             }
+            .padding(5)
+            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
         }
     }
 
     private var practiceSheet: some View {
-        KakaStudioSheet(title: "Rehearse in a room") {
+        KakaStudioSheet(title: "Rehearse in a room", art: .voice) {
             let choices = rooms.filter { $0.kind == .voice }
             if choices.isEmpty {
                 Text("No voice rooms are available right now.").foregroundStyle(KakaTheme.muted)
@@ -848,13 +864,14 @@ struct KakaNativeNotebookView: View {
                 }
             }
             ForEach(choices) { room in
-                KakaStudioButton(title: room.title, icon: "line-voice.png") {
+                KakaStudioRow(title: room.title, detail: room.format, icon: "line-voice.png", cover: room.cover) {
                     guard let score else { return }
                     choosingRoom = false
                     store.rehearse(score.record, in: room)
                 }
             }
         }
+        .modifier(VavaSheetPresentation())
     }
 
     private func fill(from room: KakaNativeRoom) {
@@ -932,7 +949,7 @@ struct KakaNativeNotebookView: View {
         if score != saved {
             decision = KakaStudioDecision(title: "Leave this draft?",
                 detail: "Your unsaved edits will be lost. Cancel to keep writing or save first.",
-                button: "Discard edits", confirmed: resetEditor)
+                button: "Discard edits", destructive: true, confirmed: resetEditor)
         } else {
             resetEditor()
         }
@@ -1210,7 +1227,7 @@ struct KakaNativeProfileView: View {
                 VStack(alignment: .leading, spacing: 17) {
                     KakaProfileIdentity(portrait: portrait, name: name, style: style, bio: bio,
                                         narrow: contentWidth < 280, coverBleed: fullCover ? gutter : 0,
-                                        coverTop: fullCover ? geometry.safeAreaInsets.top : 0) {
+                                        coverTop: fullCover ? geometry.safeAreaInsets.top : 0, personal: true) {
                         HStack(spacing: 8) {
                             VavaStudioButton()
                             KakaStageIconButton(title: "Messages", artwork: "line-chat.png", floating: true) {
@@ -1234,6 +1251,7 @@ struct KakaNativeProfileView: View {
                     }
                     shortcuts
                     library
+                    destinations(stacked: contentWidth < 298 || textSize >= .xxLarge)
                     VavaFreestyleLink()
                     KakaHostStrip(showCovers: true)
                     accountLinks
@@ -1269,8 +1287,7 @@ struct KakaNativeProfileView: View {
             case .safety:
                 VavaSafetyCenter()
             case .setList:
-                KakaNativePane { KakaSetList(drafts: drafts) }
-                    .background(VavaBackdrop())
+                KakaSetList(drafts: drafts)
             }
         }
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
@@ -1297,8 +1314,15 @@ struct KakaNativeProfileView: View {
 
     private var shortcuts: some View {
         let totalBars = drafts.reduce(0) { $0 + $1.bars.count }
-        return VStack(spacing: 14) {
-            KakaRoomActionGroup {
+        return KakaRoomActionGroup {
+            if drafts.isEmpty && savedRoomIDs.isEmpty {
+                emptyLibraryAction("Write a verse", icon: "write", color: KakaTheme.accent) {
+                    store.openStudio()
+                }
+                emptyLibraryAction("Find rooms", icon: "live", color: KakaTheme.voiceAccent) {
+                    store.select(.live)
+                }
+            } else {
                 profileMetric("Drafts", value: drafts.count, active: expanded == .drafts) {
                     if drafts.isEmpty { store.openStudio() } else { toggle(.drafts) }
                 }
@@ -1307,14 +1331,27 @@ struct KakaNativeProfileView: View {
                     if savedRoomIDs.isEmpty { store.select(.live) } else { toggle(.rooms) }
                 }
             }
-            .padding(9)
-            .kakaGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
-                                     count: textSize >= .xxLarge ? 1 : 2), spacing: 10) {
-                profileShortcut("Community", icon: "people", tint: KakaTheme.liveAccent) { panel = .community }
-                profileShortcut("Wallet", icon: "wallet", tint: KakaTheme.accent) { panel = .wallet }
-            }
         }
+        .padding(6)
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+    }
+
+    private func emptyLibraryAction(_ title: String, icon: String, color: Color,
+                                    action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                KakaGlyph(icon, size: 19)
+                Text(title).font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KakaPressStyle())
     }
 
     private func profileMetric(_ title: String, value: Int, active: Bool = false,
@@ -1327,7 +1364,7 @@ struct KakaNativeProfileView: View {
             }
             .padding(.vertical, 5)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(KakaTheme.accent.opacity(active ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 16))
+            .background(KakaTheme.accent.opacity(active ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 15))
             .contentShape(Rectangle())
         }
         .buttonStyle(KakaPressStyle())
@@ -1335,25 +1372,38 @@ struct KakaNativeProfileView: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func profileShortcut(_ title: String, icon: String, tint: Color,
-                                 action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 7) {
-                if icon == "wallet" {
-                    Image("VavaGem").resizable().scaledToFit().frame(width: 36, height: 36)
-                } else {
-                    KakaGlyph(icon, size: 25).frame(width: 32, height: 36)
+    private func destinations(stacked: Bool) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
+                                 count: stacked ? 1 : 2), spacing: 12) {
+            profileShortcut("Community", artwork: "VavaFriends") { panel = .community }
+            profileShortcut("Wallet", artwork: "VavaCrystal") { panel = .wallet }
+        }
+    }
+
+    private func profileShortcut(_ title: String, artwork: String, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: 0) {
+                KakaEditorialPhoto(asset: artwork)
+                    .aspectRatio(1.85, contentMode: .fit)
+                HStack(spacing: 6) {
+                    Text(title)
+                        .font(.system(.headline, design: .rounded).weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    KakaGlyph("next", size: 14)
                 }
-                Text(title).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+                .foregroundStyle(KakaTheme.ink)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(minHeight: 44)
+                .background(KakaTheme.surface)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .foregroundStyle(tint)
-            .frame(maxWidth: .infinity, minHeight: 62)
-            .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+            .clipShape(shape)
+            .contentShape(shape)
         }
         .buttonStyle(KakaPressStyle())
+        .accessibilityLabel(title)
     }
 
     private func toggle(_ kind: CollectionKind) {
@@ -1401,7 +1451,7 @@ struct KakaNativeProfileView: View {
                     KakaStudioIconButton(title: "Delete draft \(draft.topic)", image: "line-trash.png") {
                         decision = KakaStudioDecision(title: "Delete this draft?",
                                                       detail: "This will permanently remove “\(draft.topic)” from your drafts.",
-                                                      button: "Delete draft") { Task { await removeDraft(draft.id) } }
+                                                      button: "Delete draft", destructive: true) { Task { await removeDraft(draft.id) } }
                     }
                     .padding(.trailing, 6)
                     .disabled(changingRecords)
@@ -1462,9 +1512,9 @@ struct KakaNativeProfileView: View {
             KakaSectionHeading("Account & support")
                 .padding(.bottom, 8)
             profileLink("Account settings", icon: "line-sliders.png") { panel = .account }
-            rowDivider.padding(.leading, 36)
+            rowDivider.padding(.leading, 49)
             profileLink("Safety & reports", icon: "line-info.png") { panel = .safety }
-            rowDivider.padding(.leading, 36)
+            rowDivider.padding(.leading, 49)
             profileLink("Help center", icon: "line-help.png") { panel = .help }
         }
         .padding(16)
@@ -1476,8 +1526,10 @@ struct KakaNativeProfileView: View {
             HStack(spacing: 13) {
                 KakaNativeImage(asset: icon)
                     .scaledToFit()
-                    .frame(width: 23, height: 23)
+                    .frame(width: 20, height: 20)
                     .foregroundStyle(KakaTheme.accent)
+                    .frame(width: 36, height: 36)
+                    .background(KakaTheme.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.callout.weight(.medium))
@@ -1711,7 +1763,7 @@ private struct KakaStudioProfileEditor: View {
     }
 
     var body: some View {
-        KakaStudioSheet(title: "Edit profile") {
+        KakaStudioSheet(title: "Edit profile", art: .voice, locked: busy) {
             HStack(spacing: 13) {
                 KakaPortrait(url: portrait, size: 66)
                 KakaStudioButton(title: "Change photo", icon: "line-photo.png") {
@@ -1792,17 +1844,25 @@ private struct KakaStudioAccountView: View {
     @State private var error = ""
 
     var body: some View {
-        KakaStudioSheet(title: "Account settings") {
-            if let session = store.session {
-                Text(verbatim: session.email ?? "ID \(session.userID)").font(.subheadline).foregroundStyle(KakaTheme.muted)
+        KakaStudioSheet(title: "Account settings", art: .account, locked: busy) {
+            VStack(spacing: 0) {
+                KakaStudioRow(title: "Link email or phone", detail: store.session.map { $0.email ?? "ID \($0.userID)" },
+                              icon: "line-mail.png", grouped: true) { showingBinding = true }
+                KakaStudioRow(title: notifications.settingsTitle, icon: "line-chat.png", grouped: true) {
+                    if let token = store.session?.token { Task { await notifications.openSettings(session: token) } }
+                }
             }
-            KakaStudioRow(title: "Link email or phone", icon: "line-next.png") { showingBinding = true }
-            KakaStudioRow(title: KakaWebPage.terms.title, icon: "line-write.png") { selectedPage = .terms }
-            KakaStudioRow(title: KakaWebPage.privacy.title, icon: "line-info.png") { selectedPage = .privacy }
-            KakaStudioRow(title: KakaWebPage.home.title, icon: "line-signal.png") { selectedPage = .home }
-            KakaStudioRow(title: notifications.settingsTitle, icon: nil) {
-                if let token = store.session?.token { Task { await notifications.openSettings(session: token) } }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 5)
+            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+            VStack(spacing: 0) {
+                KakaStudioRow(title: KakaWebPage.terms.title, icon: "line-write.png", grouped: true) { selectedPage = .terms }
+                KakaStudioRow(title: KakaWebPage.privacy.title, icon: "line-info.png", grouped: true) { selectedPage = .privacy }
+                KakaStudioRow(title: KakaWebPage.home.title, icon: "line-signal.png", grouped: true) { selectedPage = .home }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 5)
+            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
             if notifications.registrationIssue {
                 Text("This device couldn’t register for push notifications.")
                     .font(.footnote).foregroundStyle(KakaTheme.muted)
@@ -1813,14 +1873,15 @@ private struct KakaStudioAccountView: View {
                                               button: "Sign out") { Task { await leave(deleting: false) } }
             }
             .disabled(busy)
-            KakaStudioButton(title: "Delete account", icon: "line-trash.png") {
+            KakaStudioButton(title: "Delete account", icon: "line-trash.png", destructive: true) {
                 decision = KakaStudioDecision(title: "Delete your account?",
                                               detail: "You will permanently lose access to this account. The service retains your account data.",
-                                              button: "Delete account") { Task { await leave(deleting: true) } }
+                                              button: "Delete account", destructive: true) { Task { await leave(deleting: true) } }
             }
             .disabled(busy)
             if busy { Text("Please wait…").foregroundStyle(KakaTheme.muted) }
         }
+        .modifier(VavaSheetPresentation(height: 570))
         .interactiveDismissDisabled(busy)
         .sheet(item: $selectedPage) { KakaWebReader(initial: $0) }
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
@@ -1860,6 +1921,7 @@ struct KakaStudioHelpView: View {
     }
 
     @EnvironmentObject private var store: KakaNativeStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var questions: [FAQ] = []
     @State private var expanded = Set<Int>()
     @State private var status = "Loading help topics…"
@@ -1868,33 +1930,65 @@ struct KakaStudioHelpView: View {
     @State private var copiedFAQ: Int?
     @State private var showingWebsite = false
 
+    private func helpTopic(_ faq: FAQ) -> some View {
+        let open = expanded.contains(faq.id)
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                    if !expanded.insert(faq.id).inserted { expanded.remove(faq.id) }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Text(verbatim: faq.title)
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    KakaGlyph("next", size: 16)
+                        .foregroundStyle(KakaTheme.accent)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(KakaPressStyle())
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
+                if !faq.answer.isEmpty {
+                    Text(verbatim: faq.answer)
+                        .font(.subheadline)
+                        .foregroundStyle(KakaTheme.muted)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                switch faq.action {
+                case .copy(let value):
+                    KakaStudioButton(title: copiedFAQ == faq.id ? "Copied" : "Copy answer") {
+                        UIPasteboard.general.string = value
+                        copiedFAQ = faq.id
+                    }
+                case .open(let target):
+                    KakaStudioButton(title: target.accessibilityLabel) { destination = target }
+                case nil:
+                    EmptyView()
+                }
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.top, 6)
+        .padding(.bottom, open ? 16 : 6)
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+    }
+
     var body: some View {
-        KakaStudioSheet(title: "Help center") {
-            KakaStudioButton(title: "Contact support", emphasis: true) { destination = .support }
+        KakaStudioSheet(title: "Help center", art: .voice) {
+            KakaStudioButton(title: "Contact support", icon: "line-chat.png", emphasis: true) { destination = .support }
             KakaStudioRow(title: KakaWebPage.home.title, icon: "line-signal.png") { showingWebsite = true }
                 .sheet(isPresented: $showingWebsite) { KakaWebReader(initial: .home) }
             if !status.isEmpty { Text(status).foregroundStyle(KakaTheme.muted) }
             if retry { KakaStudioButton(title: "Try again") { Task { await load() } } }
             ForEach(questions) { faq in
-                KakaStudioRow(title: faq.title, icon: nil) {
-                    if !expanded.insert(faq.id).inserted { expanded.remove(faq.id) }
-                }
-                if expanded.contains(faq.id) {
-                    if !faq.answer.isEmpty {
-                        Text(verbatim: faq.answer).font(.subheadline).foregroundStyle(KakaTheme.muted).padding(.horizontal, 10)
-                    }
-                    switch faq.action {
-                    case .copy(let value):
-                        KakaStudioButton(title: copiedFAQ == faq.id ? "Copied" : "Copy answer") {
-                            UIPasteboard.general.string = value
-                            copiedFAQ = faq.id
-                        }
-                    case .open(let target):
-                        KakaStudioButton(title: target.accessibilityLabel) { destination = target }
-                    case nil:
-                        EmptyView()
-                    }
-                }
+                helpTopic(faq)
             }
         }
         .task(id: store.session?.token) {
@@ -1907,7 +2001,7 @@ struct KakaStudioHelpView: View {
         .sheet(item: $destination) { target in
             switch target {
             case .support:
-                KakaStudioSheet(title: "Contact support") { KakaNativeChatView() }
+                KakaStudioSheet(title: "Contact support", art: .voice) { KakaNativeChatView() }
             case .wallet:
                 KakaStudioWalletView()
             case .backpack:
@@ -1989,7 +2083,7 @@ struct KakaStudioGiftBackpackView: View {
     private let pageSize = 20
 
     var body: some View {
-        KakaStudioSheet(title: "Gift backpack") {
+        KakaStudioSheet(title: "Gift backpack", art: .gift) {
             ForEach(gifts) { gift in
                 HStack(alignment: .top, spacing: 14) {
                     KakaNativeImage(asset: "line-gift.png", remote: gift.image)
@@ -2605,7 +2699,7 @@ struct KakaNativeHostView: View {
     private func askToBlock(_ block: Bool) {
         if block {
             decision = KakaStudioDecision(title: "Block \(current.name)?", detail: "Their messages will be hidden in room chat.",
-                                          button: "Block user") { Task { await applyBlock(true) } }
+                                          button: "Block user", destructive: true) { Task { await applyBlock(true) } }
         } else {
             Task { await applyBlock(false) }
         }
@@ -2670,7 +2764,7 @@ private struct KakaAccountLinkView: View {
     }
 
     var body: some View {
-        KakaRoomSheet(title: "Link email or phone", locked: working) {
+        KakaRoomSheet(title: "Link email or phone", locked: working, art: .account) {
             if linked {
                 Text("Linked successfully").font(.headline)
                 Text(verbatim: phone ? "+\(area) \(destination)" : destination)
@@ -2682,6 +2776,7 @@ private struct KakaAccountLinkView: View {
                 }
             }
         }
+        .modifier(VavaSheetPresentation())
         .interactiveDismissDisabled(working)
     }
 

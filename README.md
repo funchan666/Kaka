@@ -1,6 +1,6 @@
 # Vava
 
-[查看 Vava 前版横屏产品图（四个主入口）](docs/Vava-产品全景图.png)
+[查看 Vava 横屏产品全景图（启动、欢迎、登录、五个主页面及二三级页面）](docs/Vava-产品全景图.png)
 
 Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、参加语音派对、发动态、私聊和写词。客户端支持 Apple 登录和邮箱密码登录。设备保留当前已验证账号的房间书签、私人笔记和词谱草稿。
 
@@ -10,7 +10,7 @@ Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、�
 - 如果看到 `Library 'Pods-Kaka' not found`，先关闭单独打开的 `Kaka.xcodeproj` 窗口，再打开上面的工作区。工作区同时加载 Kaka 和 Pods 两个工程，Xcode 才能在链接前构建 `libPods-Kaka.a`。
 - `SceneDelegate.swift` 用 UIKit 建立窗口，SwiftUI 提供直播、语音房、动态、消息和个人页五个主入口。动态支持发布图文，也可从写词草稿中选取四句加入正文。写词面板可收起，返回后保留编辑进度。iOS 26 及以上的底栏和主操作使用系统 Liquid Glass。
 - 首次配置依赖时，在仓库根目录运行 `bundle install`，然后执行 `bundle exec pod install --project-directory=ios`。CocoaPods 负责 Agora 和 NIM 依赖。
-- Xcode 从 `ios/Kaka/images/controls` 收录线性控件图标，从 `ios/Kaka/Images.xcassets` 收录 AppIcon、VavaBrand 和其他原生图像资源。VavaLaunch.storyboard 和 SwiftUI 启动界面共享 VavaMicSky 背景与 VavaBrand 彩色图标。
+- Xcode 从 `ios/Kaka/images/controls` 收录线性控件图标，从 `ios/Kaka/Images.xcassets` 收录 AppIcon、VavaBrand 和其他原生图像资源。VavaLaunch.storyboard 和 SwiftUI 启动界面共享独立打包的 VavaMicSky.jpg 背景与 VavaWordmark.png 手写字标。
 
 ## 服务配置
 

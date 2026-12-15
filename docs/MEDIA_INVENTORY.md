@@ -1,10 +1,23 @@
 # 原生应用素材
 
-iOS 主屏幕、应用内品牌位置和官网统一使用[用户提供的 Vava 图标原图](../assets/brand/vava-logo-original.png)。启动背景和原色图标由系统与 SwiftUI 共用。日常操作使用 [controls](../ios/Kaka/images/controls) 的原创线性图标，远程头像、封面和礼物保留原色。
+iOS 主屏幕与官网使用[用户提供的 Vava 图标原图](../assets/brand/vava-logo-original.png)。系统与 SwiftUI 启动层共用[背景](../ios/Kaka/VavaMicSky.jpg)和[手写字标](../ios/Kaka/VavaWordmark.png)，两份图片独立打包。日常操作使用 [controls](../ios/Kaka/images/controls) 的原创线性图标，远程头像、封面和礼物保留原色。
 
 两张原创图集与[生成提示词和切片顺序](../assets/navigation/line-icons.json)保存在 [assets/navigation](../assets/navigation)。Xcode 通过 App Artwork 文件夹引用收录切片。
 
-[早期品牌素材](../assets/brand/entry-prompts.json)记录了演出照片和原有单色字标。[启动、欢迎与登录图的编辑记录](../assets/brand/vava-entry-prompts.json)包含原图、提示词和交付路径。[旧版横向字标](../assets/brand/archive)已移出应用和官网发布目录。
+[早期品牌素材](../assets/brand/entry-prompts.json)记录了演出照片和原有单色字标。[启动、欢迎与登录图的编辑记录](../assets/brand/vava-entry-prompts.json)包含原图、提示词和交付路径。[手写字标原图](../assets/brand/archive/VavaWordmark.png)用于启动、欢迎、登录、直播首页、语音房大厅与应用内加载提示。
+
+## 个人页与弹窗
+
+[八张素材预览](../assets/brand/vava-mixtape-preview.jpg)和[生成提示词及切片范围](../assets/brand/vava-mixtape-prompts.json)保存在品牌素材目录。应用通过 [Images.xcassets](../ios/Kaka/Images.xcassets) 加载独立图片。
+
+| 图片 | 尺寸 | 用途 |
+| --- | --- | --- |
+| `VavaDaybreak` | 1774 × 887 | 个人页通栏封面 |
+| `VavaFriends`、`VavaCrystal` | 各 624 × 415 | 社区、钱包入口 |
+| `VavaFreestyleMic` | 1254 × 412 | 即兴练习入口 |
+| `VavaVinyl`、`VavaParcel` | 各 1254 × 415 | 直播与礼物面板 |
+| `VavaRipple` | 1254 × 412 | 语音面板、即兴练习与接词 |
+| `VavaPrism` | 1254 × 415 | 写词、动态与创作工具 |
 
 ## 历史资源
 
@@ -29,14 +42,15 @@ iOS 主屏幕、应用内品牌位置和官网统一使用[用户提供的 Vava 
 | 资源 | 尺寸 | 用途 |
 | --- | --- | --- |
 | `AppIcon` | 40 至 1024 像素 | iOS 主屏幕图标 |
-| `VavaBrand` | 480 × 480 | 启动、加载、欢迎、登录、直播和语音房页头，官网与协议页同图 |
+| `VavaBrand` | 480 × 480 | 保留素材，与官网及协议页同图，原生界面不展示 |
+| `VavaWordmark.png` | 900 × 300 | 启动及加载动画，欢迎、登录、直播和语音房页头 |
 | `WelcomeFriends` | 887 × 1774 | 欢迎页，晴空下戴耳机的朋友与同伴 |
 | `LoginTogether` | 887 × 1774 | 登录选择和邮箱表单，两位朋友在户外球场用手麦即兴接词 |
 | `HostConversation` | 1536 × 1024 | 消息页的海边咖啡馆合照 |
 | `WritingSession` | 1536 × 1024 | 写词练习的多人合影 |
-| `SocialCover` | 1774 × 887 | 个人页，日落时分的海边合影 |
+| `SocialCover` | 1774 × 887 | 主播资料缺少房间封面时的海边合影 |
 | `EntryStage` | 1122 × 1402 | 旧版一键登录页的舞台照片 |
-| `VavaMicSky` | 911 × 1727 | 启动页和会话恢复界面的麦克风与浅蓝飘带 |
+| `VavaMicSky.jpg` | 911 × 1727 | 启动页和会话恢复界面的麦克风与浅蓝飘带 |
 | `VavaSky.jpg` | 911 × 1727 | 应用其他页面与钱包的浅蓝飘带 |
 | `VavaGem` | 540 × 540 | 钱包余额和钻石档位 |
 | `Dock-stage`、`Dock-voice`、`Dock-notebook`、`Dock-crate` | 各 84 × 84 | 旧版底栏图标 |

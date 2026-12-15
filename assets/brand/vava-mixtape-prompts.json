@@ -1,0 +1,116 @@
+{
+  "source": "Host-native image_gen",
+  "destination": "ios/Kaka/Images.xcassets",
+  "artwork": [
+    {
+      "prompt": {
+        "name": "VavaDaybreak",
+        "type": "photorealistic-natural",
+        "aspect_ratio": "wide panorama 2:1 landscape, full bleed, edge to edge",
+        "goal": "A single photographic cover for the personal profile of Vava, a bright contemporary freestyle and social iOS app. Beautiful youthful music streetwear editorial shot on 35mm film. No graphic interface, no writing of any kind.",
+        "layout": {
+          "scene": "Sunny California seaside skatepark, slightly low viewpoint on the top edge of a worn lavender painted concrete ledge, a hazy Pacific coastline and small palm silhouettes in the far distance. An unmistakably stylish pair of real sky blue and pearl silver on-ear headphones sits on the ledge with one bright translucent raspberry cassette placed by its side. The white headphone wire curls casually towards the left across the ledge.",
+          "composition": "Hero still life at x=66% y=61%. Headphones headband arcs up to 30% from top. Dramatic tight crop, earpieces catch the light, cassette clearly visible with two reels. Keep top 25% clean pale blue open sky for phone status bar. Leave the left 35% mostly open ocean, palm bokeh and bright sky, the lower left edge will be covered with a profile avatar. Place all objects on a horizontal plane. The visual focal point must fall in the mid-height band. Fresh physical photo, not digital art.",
+          "color": "delicious summer blues, cornflower, pale lilac, warm peach light on brushed metal, a hot cherry color note. Brilliant sky, film grain, a glint of direct sunlight, crisp shadows. No haze over the objects."
+        },
+        "avoid": "No humans, logos, patterns, symbols, typography, mockup, stickers, text, captions, UI, frame, watermarks, or artboard. No cartoons, CGI, 3D render or surreal levitation. No icons."
+      },
+      "assets": [
+        {
+          "name": "VavaDaybreak",
+          "rect": "full"
+        }
+      ]
+    },
+    {
+      "prompt": {
+        "name": "VavaMixtape",
+        "type": "photorealistic-natural",
+        "goal": "One original precisely aligned atlas of four photographic background plates for Vava music app. No typography. Contemporary Gen Z summer record label campaign art directed as product still life, punchy pastel colors, hard sunshine with soft bounce shadows, editorial analog photo texture, no CGI graphics.",
+        "layout": {
+          "format": "Square canvas. Three equal-height horizontal bands meeting at exactly y=33.33% and y=66.67%. Split ONLY TOP BAND exactly in half vertically at x=50%. The top two panels are each a 3:2 landscape and the other two panels are each a long 3:1 banner. All four rectangular images meet perfectly edge-to-edge. Full-bleed, flush; no gaps, borders or lines.",
+          "panels": [
+            {
+              "position": "upper left",
+              "background": "uniform pale guava pink",
+              "subject": "TWO small overlapping tilted square instant print photos of stylish diverse adult musician friends laughing together on a sunny beach street, real candid polaroid. Both photographs entirely in right 55% of THIS panel with faces in the UPPER RIGHT. Cropped by the right edge, white borders, playful. Keep lower left empty."
+            },
+            {
+              "position": "upper right",
+              "background": "uniform light lavender",
+              "subject": "a single oversized, brilliantly cut, real glass periwinkle and ice blue diamond in three quarter view with a few spectral reflections across the surface, cropped by the right edge. Fills upper right half only, keep lower left empty."
+            },
+            {
+              "position": "middle full width",
+              "background": "clean pale powder blue, subtle directional shafts of sun",
+              "subject": "A single real modern cobalt microphone with a silver grille and curly blue cable angled diagonally across the RIGHT THIRD, boldly oversized, extending off bottom right edge. Left 58% completely empty pale blue background."
+            },
+            {
+              "position": "bottom full width",
+              "background": "pale peach pink, very soft lavender shadows",
+              "subject": "one stylish small iridescent pink gift box with a raspberry metallic foil ribbon tied into a real elaborate bow and a few scattered gold confetti flecks, tilted on the RIGHT at x=73%, top of bow and bottom of box in frame. Left 60% clean and completely empty peach background."
+            }
+          ]
+        },
+        "constraints": "Keep left side of every asset light, quiet and clean for overlaid native labels. Vibrant realistic editorial photographs on pastel paper studio backdrops. STRICT zero words, letters, brands, labels, icons, buttons, UI, watermarks, mockup elements, dividers, or rounded corners. No crossovers between the panels."
+      },
+      "assets": [
+        {
+          "name": "VavaFriends",
+          "rect": "624x415+0+0"
+        },
+        {
+          "name": "VavaCrystal",
+          "rect": "624x415+630+0"
+        },
+        {
+          "name": "VavaFreestyleMic",
+          "rect": "1254x412+0+420"
+        },
+        {
+          "name": "VavaParcel",
+          "rect": "1254x415+0+839"
+        }
+      ]
+    },
+    {
+      "prompt": {
+        "name": "VavaAir",
+        "type": "stylized-concept",
+        "goal": "Single square production background texture atlas for a sunny mobile social music app. Exactly three ultra-wide abstract backgrounds stacked in equal horizontal rows, each a full 3:1 photo. Inspired by colorful analog music culture and a little bit of prismatic translucent glass, tactile physical close-up studio images for elegant iOS sheet headers.",
+        "layout": {
+          "format": "Three identical height panoramic strips meeting at EXACTLY y=1/3 and y=2/3. One image above the other with absolutely no margins or gaps. Every strip must have the LEFT 55 PERCENT nearly blank, pale and light, uniform, ready to host a dark title later. The signature photographic motif occurs at x=72 percent, center right. Upper left remains pastel. Motivated studio shadows and sunlight. Right edge blowout, creative cropping.",
+          "panels": [
+            {
+              "position": "top third",
+              "description": "Live music. Blush peach morning background, highly cropped translucent watermelon pink grooved vinyl LP spinning on the right, warm honey label, hints of bright sunlight reflecting and refracting across visible realistic grooves. Glossy tactile, no words. Warm coral with a pale pink background."
+            },
+            {
+              "position": "middle third",
+              "description": "Voice. Cool mint into sky blue. A single continuous glossy translucent wave of twisted, fluted ice blue and vivid aqua glass on the right sweeping in a smooth fluid S curve like an audio signal, faint lavender refraction and shimmery sunlight caustics. Most of the left completely clear."
+            },
+            {
+              "position": "bottom third",
+              "description": "Verse and community. Very light periwinkle lilac background. Right side has artistic close crop of the pure shiny silver surface of a single audio compact disc reflecting a small spectrum of radiant iris blue, heliotrope, salmon pink and pearl light. Clean and sophisticated. No label, no words."
+            }
+          ]
+        },
+        "constraints": "NO text, logos, app, people, outlines, gutters, buttons or UI. No harsh glare, black areas or darks. No collage or stickers. Every image extends fully to canvas edges."
+      },
+      "assets": [
+        {
+          "name": "VavaVinyl",
+          "rect": "1254x415+0+0"
+        },
+        {
+          "name": "VavaRipple",
+          "rect": "1254x412+0+420"
+        },
+        {
+          "name": "VavaPrism",
+          "rect": "1254x415+0+839"
+        }
+      ]
+    }
+  ]
+}

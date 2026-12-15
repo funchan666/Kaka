@@ -494,7 +494,7 @@ private struct KakaStartupView: View {
                     // Match the safe-area constraints in VavaLaunch.storyboard.
                     let width = min(204, geometry.size.width * 0.62, geometry.size.height * 1.2)
                     let center = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                    KakaRhythmProgress(title: "Opening Vava", size: width, wordmark: true)
+                    KakaRhythmProgress(title: "Opening Vava", launchWidth: width)
                         .position(center)
                     Text("It starts with a beat.")
                         .font(.system(size: 18, weight: .semibold))
@@ -507,7 +507,7 @@ private struct KakaStartupView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { KakaEditorialPhoto(asset: "VavaMicSky").ignoresSafeArea(.container) }
+        .background { KakaEditorialPhoto(asset: "VavaMicSky.jpg").ignoresSafeArea(.container) }
     }
 }
 
@@ -516,33 +516,26 @@ struct KakaRhythmProgress: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var startedAt = Date()
     let title: String
-    var size: CGFloat = 34
+    var launchWidth: CGFloat? = nil
     var paused = false
-    var wordmark = false
 
     var body: some View {
         let still = reduceMotion || paused || scenePhase != .active
+        let width = launchWidth ?? 60
+        let ink = launchWidth == nil ? KakaTheme.ink : Color.black
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { tick in
             let time = max(0, tick.date.timeIntervalSince(startedAt))
             let phase = still ? 0.0 : time.truncatingRemainder(dividingBy: 1.65) / 1.65
             let pulse = CGFloat((1 - cos(phase * 2 * .pi)) / 2)
-            if wordmark {
-                let sweep = min(phase / 0.78, 1) * 2 - 0.5
-                Image("VavaWordmark")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(LinearGradient(
-                        colors: [KakaTheme.accent, Color(red: 0.15, green: 0.48, blue: 0.98), KakaTheme.accent],
-                        startPoint: UnitPoint(x: sweep - 0.45, y: 0.4),
-                        endPoint: UnitPoint(x: sweep + 0.45, y: 0.6)))
-                    .offset(y: -size * 0.017 * pulse)
-            } else {
-                VavaBrandIcon(size: size)
-                    .scaleEffect(1 - 0.055 * pulse)
-                    .offset(y: -size * 0.035 * pulse)
-            }
+            let sweep = min(phase / 0.78, 1) * 2 - 0.5
+            VavaWordmark()
+                .foregroundStyle(LinearGradient(
+                    colors: [ink, KakaTheme.accent, Color(red: 0.15, green: 0.48, blue: 0.98), ink],
+                    startPoint: UnitPoint(x: sweep - 0.45, y: 0.4),
+                    endPoint: UnitPoint(x: sweep + 0.45, y: 0.6)))
+                .offset(y: -width * 0.017 * pulse)
         }
-        .frame(width: size, height: wordmark ? size / 3 : size)
+        .frame(width: width, height: launchWidth == nil ? 34 : width / 3)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .allowsHitTesting(false)
@@ -657,12 +650,7 @@ private struct KakaEntryView: View {
                 .accessibilityLabel(editingCredentials ? "Other sign-in methods" : "Back to welcome")
                 .disabled(submitting)
             }
-            Image("VavaWordmark")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 90, height: 34)
-                .foregroundStyle(.black)
-                .accessibilityLabel("Vava")
+            VavaWordmark.header
             Spacer()
             Button { field = nil; loginPage = .home } label: {
                 KakaGlyph("info", size: 23)

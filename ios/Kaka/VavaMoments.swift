@@ -559,7 +559,7 @@ private struct MomentComposer: View {
     }
 
     var body: some View {
-        KakaRoomSheet(title: "New post", locked: busy) {
+        KakaRoomSheet(title: "New post", locked: busy, art: .studio) {
             editor
             if !draft.photos.isEmpty { uploadedPhotos }
             tools
@@ -797,7 +797,7 @@ private struct MomentThread: View {
     private var canSend: Bool { !content.isEmpty && content.utf16.count <= 900 && !busy && allowsComments }
 
     var body: some View {
-        KakaRoomSheet(title: "Post", locked: busy) {
+        KakaRoomSheet(title: "Post", locked: busy, art: .studio) {
             MomentHeader(post: post, onBlock: { author in
                 timeline.hide(author)
                 dismiss()

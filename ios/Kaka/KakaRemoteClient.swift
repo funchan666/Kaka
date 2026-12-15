@@ -268,8 +268,11 @@ struct KakaRemoteClient: Sendable {
             ]
             switch route {
             case .authAppleLogin, .authEmailLogin, .authTokenRefresh,
-                 .configOpen, .configEntry, .imPublicChatroomId:
+                 .configOpen, .configEntry:
                 break
+            case .imPublicChatroomId:
+                // The signed-in gateway returns 40101 if this request drops the session bearer.
+                if let bearer, !bearer.isEmpty { fields["Authorization"] = "Bearer " + bearer }
             default:
                 guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
                 fields["Authorization"] = "Bearer " + bearer

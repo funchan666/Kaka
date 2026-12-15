@@ -1,16 +1,29 @@
 import SwiftUI
 
-struct VavaBrandIcon: View {
-    let size: CGFloat
+struct VavaWordmark: View {
+    private static let artwork = Bundle.main.url(forResource: "VavaWordmark", withExtension: "png")
+        .flatMap { UIImage(contentsOfFile: $0.path) }
+
+    static var header: some View {
+        VavaWordmark()
+            .frame(maxWidth: 90)
+            .frame(height: 34)
+            .foregroundStyle(.black)
+            .accessibilityLabel("Vava")
+    }
 
     var body: some View {
-        Image("VavaBrand")
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .frame(maxWidth: size, maxHeight: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
-            .accessibilityLabel("Vava")
+        if let artwork = Self.artwork {
+            Image(uiImage: artwork)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+        } else {
+            Text(verbatim: "Vava")
+                .font(.title.bold().italic())
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+        }
     }
 }
 
@@ -20,8 +33,8 @@ struct KakaMasthead<Actions: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            VavaBrandIcon(size: 44)
-            Spacer(minLength: 0)
+            VavaWordmark.header
+                .frame(maxWidth: .infinity, alignment: .leading)
             actions().fixedSize(horizontal: true, vertical: false)
         }
         .frame(minHeight: 44)
@@ -86,6 +99,158 @@ struct KakaEditorialPhoto: View {
     }
 }
 
+enum VavaSheetArt: String {
+    case live = "VavaVinyl"
+    case voice = "VavaRipple"
+    case studio = "VavaPrism"
+    case gift = "VavaParcel"
+    case account = "VavaSky.jpg"
+}
+
+// The photo belongs to the sheet chrome. Keep scrolling text on an opaque surface.
+struct VavaSheetHeader<Tools: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
+    let art: VavaSheetArt
+    let locked: Bool
+    var subtitle: String? = nil
+    var portrait: URL? = nil
+    var compact = false
+    var maxWidth: CGFloat = 640
+    var closeLabel = "Close"
+    @ViewBuilder let tools: () -> Tools
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let portrait, !typeSize.isAccessibilitySize {
+                KakaPortrait(url: portrait, size: compact ? 38 : 50)
+                    .padding(2)
+                    .background(KakaTheme.surface, in: Circle())
+            }
+            if art == .gift && typeSize >= .xxLarge {
+                VStack(alignment: .leading, spacing: 6) {
+                    heading
+                    tools()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                heading
+                if art != .gift { Spacer(minLength: 0) }
+                tools()
+                if art == .gift { Spacer(minLength: 0) }
+            }
+            KakaStageIconButton(title: closeLabel, artwork: "line-close.png", floating: true) {
+                dismiss()
+            }
+            .disabled(locked)
+            .fixedSize()
+        }
+        .foregroundStyle(KakaTheme.ink)
+        .padding(.horizontal, 18)
+        .padding(.top, compact ? 6 : 16)
+        .padding(.bottom, compact ? 6 : 14)
+        .frame(maxWidth: maxWidth, minHeight: compact ? 56 : 82)
+        .frame(maxWidth: .infinity)
+        .background {
+            KakaEditorialPhoto(asset: art.rawValue)
+                .opacity(contrast == .increased || typeSize.isAccessibilitySize ? 0.22 : 0.84)
+                .mask(LinearGradient(colors: [.black.opacity(0.56), .black.opacity(0.62), .black],
+                                     startPoint: .leading, endPoint: .trailing))
+                .background(KakaTheme.base)
+                .ignoresSafeArea(.container, edges: .top)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var heading: some View {
+        let canWrap = !compact && typeSize >= .xxLarge
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(compact ? .headline : .title2, design: .rounded).weight(.bold))
+                .tracking(-0.5)
+                .lineLimit(canWrap ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(KakaTheme.ink.opacity(0.82))
+            }
+        }
+    }
+}
+
+struct VavaSheetPresentation: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var fraction: CGFloat = 0.60
+    var height: CGFloat? = nil
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            let initial = height.map { PresentationDetent.height($0) } ?? .fraction(fraction)
+            content
+                .presentationDetents(typeSize >= .xxLarge ? [.large] : [initial, .large])
+                .presentationDragIndicator(.visible)
+        } else {
+            content
+        }
+    }
+}
+
+struct VavaSheetFrame<Header: View, Content: View>: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var sheetID = UUID()
+    var scrolls = true
+    var maxWidth: CGFloat = 640
+    var spacing: CGFloat = 14
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        KakaNativePane {
+            if scrolls {
+                GeometryReader { viewport in
+                    // Keep the same fields mounted when a keyboard or a fold shortens the sheet.
+                    let pin = viewport.size.height >= 400 && typeSize < .xxLarge
+                    ScrollView {
+                        LazyVStack(spacing: 0, pinnedViews: pin ? [.sectionHeaders] : []) {
+                            Section {
+                                panelContent
+                            } header: {
+                                header()
+                            }
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    header()
+                    panelContent
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .foregroundStyle(KakaTheme.ink)
+        .background(KakaTheme.base.ignoresSafeArea(.container))
+        .environment(\.colorScheme, .light)
+        .onAppear { store.setSheet(sheetID, presented: true) }
+        .onDisappear { store.setSheet(sheetID, presented: false) }
+    }
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: spacing, content: content)
+            .padding(.horizontal, 18)
+            .padding(.top, scrolls ? 16 : 6)
+            .padding(.bottom, scrolls ? 22 : 10)
+            .frame(maxWidth: maxWidth)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 struct KakaProfileIdentity<Accessory: View>: View {
     @Environment(\.dynamicTypeSize) private var textSize
     let portrait: URL?
@@ -96,6 +261,7 @@ struct KakaProfileIdentity<Accessory: View>: View {
     var cover: URL? = nil
     var coverBleed: CGFloat = 0
     var coverTop: CGFloat = 0
+    var personal = false
     @State private var photos: KakaPhotoAlbum?
     @ViewBuilder let accessory: () -> Accessory
 
@@ -113,7 +279,7 @@ struct KakaProfileIdentity<Accessory: View>: View {
     }
 
     private var identityCover: some View {
-        KakaEditorialPhoto(asset: "SocialCover", alignment: .trailing)
+        KakaEditorialPhoto(asset: personal ? "VavaDaybreak" : "SocialCover", alignment: .trailing)
             .overlay {
                 if let cover, KakaNativeImage.canDisplay(cover) {
                     GeometryReader { frame in
@@ -131,14 +297,18 @@ struct KakaProfileIdentity<Accessory: View>: View {
     }
 
     private var identityHeader: some View {
-        let side: CGFloat = narrow || textSize.isAccessibilitySize ? 62 : 82
+        let side: CGFloat = narrow || textSize.isAccessibilitySize ? 62 : (personal ? 88 : 82)
         return VStack(alignment: .leading, spacing: 8) {
-            identityCover
-                .frame(height: coverBleed > 0 ? coverTop + 144 : nil)
-                .aspectRatio(coverBleed > 0 ? nil : 2.65, contentMode: .fit)
-                .frame(minHeight: 112)
-                .clipShape(RoundedRectangle(cornerRadius: coverBleed > 0 ? 0 : 24, style: .continuous))
-                .padding(.horizontal, -coverBleed)
+            if coverBleed > 0 {
+                identityCover
+                    .frame(height: coverTop + 150)
+                    .padding(.horizontal, -coverBleed)
+            } else {
+                identityCover
+                    .aspectRatio(personal ? 2.3 : 2.65, contentMode: .fit)
+                    .frame(minHeight: 112)
+                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
             HStack(alignment: .bottom, spacing: 8) {
                 if let portrait, KakaNativeImage.canDisplay(portrait) {
                     Button {
@@ -150,16 +320,28 @@ struct KakaProfileIdentity<Accessory: View>: View {
                     }
                     .buttonStyle(KakaPressStyle())
                     .accessibilityLabel("View profile photo")
+                } else if personal, let first = name.first {
+                    Text(String(first).uppercased())
+                        .font(.system(size: side * 0.48, weight: .heavy, design: .rounded))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(KakaTheme.accent)
+                        .frame(width: side, height: side)
+                        .background(KakaTheme.control, in: Circle())
+                        .padding(4)
+                        .background(KakaTheme.base, in: Circle())
+                        .accessibilityHidden(true)
                 } else {
                     KakaPortrait(url: nil, size: side)
                         .padding(4)
                         .background(KakaTheme.base, in: Circle())
                 }
                 Spacer(minLength: 0)
-                accessory()
+                if !narrow { accessory() }
             }
-            .padding(.leading, 12)
+            .padding(.leading, personal ? 0 : 12)
             .padding(.top, -side * 0.48)
+            if narrow { accessory() }
             if !name.isEmpty {
                 Text(name)
                     .font(.system(.title, design: .rounded).weight(.heavy))

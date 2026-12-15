@@ -4,7 +4,7 @@
     {
       "asset": "VavaMicSky",
       "input": "ios/Kaka/VavaSky.jpg",
-      "file": "ios/Kaka/Images.xcassets/VavaMicSky.imageset/VavaMicSky.jpg",
+      "file": "ios/Kaka/VavaMicSky.jpg",
       "prompt": "Use case: precise-object-edit. Image 1 is the edit target. Preserve this exact luminous pastel sky-blue portrait wallpaper with its airy silk-like iridescent blue lilac ribbons. This is the background alone for a mobile app, no UI. One subtle adjustment for a freestyle hip-hop theme. At the bottom left, nest a single elegant miniature handheld MC microphone diagonally in the lower blue ribbon, as if floating between its silky strands. Its handle points down left, and its spherical finely woven silver grille points up to the right. Ice-blue pearlescent body, tiny cobalt ring, realistically scaled objects, soft refracted light. Let a bit of the translucent ribbon flow in front of its handle. Entire mic occupies only the lower quarter of the canvas, about 28 percent of the image width, centered at x=24%, y=81%. Keep it understated, luminous and legible. Preserve the exact central light negative space, the entire middle 40 percent of the image completely clean and blank for the app's live logo and text. Keep the same palette, gentle contrast, full bleed tall phone portrait aspect ratio about 1:2, no background change, no other objects. No text, no logos, no lettering, no musical notes, no graphics, no watermarks, no device frame."
     },
     {
