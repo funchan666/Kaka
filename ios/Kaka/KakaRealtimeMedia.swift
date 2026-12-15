@@ -854,20 +854,20 @@ final class KakaRealtimeMedia: ObservableObject {
     private func admit(_ mode: Mode, roomID: Int64, password: String?, session: UUID, attempt: UUID) async throws -> Admission {
         switch mode {
         case .live:
-            let result = try await service("/nebula/studio/retrieve", fields: ["habitatTag": roomID], session: session)
+            let result = try await service("/_v2/discover/live/room/get", fields: ["roomId": roomID], session: session)
             try verify(attempt)
-            let room = (result["venueBrief"] as? [String: Any]).flatMap {
-                Int64(text($0, "habitatTag", "orbitMark")) == roomID ? $0 : nil
+            let room = (result["detail"] as? [String: Any]).flatMap {
+                Int64(text($0, "roomId", "id")) == roomID ? $0 : nil
             } ?? result
-            guard Int64(text(room, "habitatTag", "orbitMark")) == roomID else { throw Failure.invalidRoom }
+            guard Int64(text(room, "roomId", "id")) == roomID else { throw Failure.invalidRoom }
             let profile = (room["anchor"] as? [String: Any]) ?? (room["anchorInfo"] as? [String: Any]) ?? room
-            let host = identifier(text(profile, "voyagerBadge", "orbitMark")) ?? identifier(text(room, "voyagerBadge"))
-            let channel = text(room, "studioRoute", "venueKey")
+            let host = identifier(text(profile, "userId", "id")) ?? identifier(text(room, "userId"))
+            let channel = text(room, "agoraChannelId", "channelId")
             guard let host, !channel.isEmpty else { throw Failure.invalidRoom }
-            let token = try await service("/nebula/relay/passcode", fields: ["habitatTag": roomID], session: session)
-            let issuedChannel = text(token, "venueKey")
-            let credential = text(token, "relayPass")
-            guard let listener = identifier(text(token, "starBadge")), listener != host, !credential.isEmpty,
+            let token = try await service("/_v2/discover/live/rtc/token", fields: ["roomId": roomID], session: session)
+            let issuedChannel = text(token, "channelId")
+            let credential = text(token, "rtcToken")
+            guard let listener = identifier(text(token, "uid")), listener != host, !credential.isEmpty,
                   issuedChannel.isEmpty || issuedChannel == channel else { throw Failure.invalidRoom }
             return Admission(mode: mode, roomID: roomID, session: session, channel: channel,
                              credential: credential, listener: listener, host: host)
@@ -1487,16 +1487,14 @@ final class KakaRealtimeMedia: ObservableObject {
                 do {
                     let token: [String: Any]
                     if admission.mode == .live {
-                        token = try await service("/nebula/relay/passcode", fields: ["habitatTag": admission.roomID], session: admission.session)
-                    } else if admission.mode == .voice {
+                        token = try await service("/_v2/discover/live/rtc/token", fields: ["roomId": admission.roomID], session: admission.session)
+                    } else {
                         token = try await service("/_v2/discover/rtc/user-token", session: admission.session)
                         guard identifier(text(token, "uid")) == admission.listener else { throw Failure.connection }
-                    } else {
-                        token = try await service("/nebula/relay/identity-pass", session: admission.session)
                     }
                     try verify(attempt)
-                    let credential = text(token, admission.mode == .voice ? "rtcToken" : "relayPass")
-                    let channel = text(token, admission.mode == .voice ? "channelId" : "venueKey")
+                    let credential = text(token, "rtcToken")
+                    let channel = text(token, "channelId")
                     guard !credential.isEmpty, channel.isEmpty || channel == admission.channel,
                           engine?.renewToken(credential) == 0 else { throw Failure.connection }
                 } catch {

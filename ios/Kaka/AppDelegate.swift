@@ -69,7 +69,6 @@ final class KakaPushNotifications: ObservableObject {
 
     struct Tap: Sendable {
         enum Destination: Sendable {
-            case calls
             case room(id: Int64, voice: Bool)
             case host(Int64)
             case message(account: String)
@@ -100,7 +99,6 @@ final class KakaPushNotifications: ObservableObject {
                 recipient = nil
             }
             switch payload["route"] as? String {
-            case "calls": destination = .calls
             case "live", "party":
                 guard let room = KakaRemoteClient.userID(payload["roomId"]), room > 0 else { return nil }
                 destination = .room(id: room, voice: payload["route"] as? String == "party")
@@ -233,7 +231,7 @@ final class KakaPushNotifications: ObservableObject {
                 let account = KakaAccountStore.shared
                 try await account.setPushToken(data, session: session)
                 guard !Task.isCancelled, self.session == session, permitsRegistration else { return }
-                let gatewayAcknowledged = (try? await account.call(path: "/r2/voyager/brief", body: Data("{}".utf8), session: session)) != nil
+                let gatewayAcknowledged = (try? await account.call(path: "/_v2/user/info", body: Data("{}".utf8), session: session)) != nil
                 guard !Task.isCancelled, self.session == session, permitsRegistration else { return }
                 if Self.messagingCertificate != nil { try await KakaRoomChat.updatePushToken(data, session: session) }
                 if gatewayAcknowledged, !Task.isCancelled, self.session == session { lastBinding = (session, data) }

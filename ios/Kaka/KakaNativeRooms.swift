@@ -14,22 +14,22 @@ struct KakaNativeHost: Identifiable, Equatable {
     let style: String
 
     static func fields(in source: [String: Any]) -> [String: Any] {
-        ["venueBrief", "astralPortrait", "detail", "profile", "user"].lazy.compactMap {
+        ["detail", "profile", "user"].lazy.compactMap {
             source[$0] as? [String: Any]
         }.first ?? source
     }
 
     static func parse(_ source: [String: Any], expectedID: Int64? = nil, party: Bool = false) -> Self? {
         let value = fields(in: source)
-        let remoteID = KakaRoomFields.id(value, keys: party ? ["userId", "id"] : ["voyagerBadge", "orbitMark"])
+        let remoteID = KakaRoomFields.id(value, keys: party ? ["ownerId", "userId"] : ["userId", "id"])
         if let expectedID, let remoteID, expectedID != remoteID { return nil }
         guard let id = remoteID ?? expectedID, id > 0 else { return nil }
-        let name = KakaRoomFields.text(value, "nickname", "castMoniker", "nickName", "hostName", "ownerName")
+        let name = KakaRoomFields.text(value, "nickname", "nickName", "hostName", "ownerName")
         return Self(
             id: id,
             name: name.isEmpty ? "Host" : name,
-            bio: KakaRoomFields.text(value, "cipherSeal", "showSummary", "signature", "description"),
-            portrait: KakaRoomFields.url(KakaRoomFields.text(value, "cometGlyph", "spotlightFace", "icon", "avatar")),
+            bio: KakaRoomFields.text(value, "signature", "liveDescribe", "description"),
+            portrait: KakaRoomFields.url(KakaRoomFields.text(value, "icon", "avatar")),
             style: KakaRoomFields.text(value, "rapStyle", "style")
         )
     }
@@ -77,7 +77,8 @@ struct KakaNativeRoom: Identifiable, Equatable {
 
     static func parse(_ value: [String: Any], kind: Kind) -> Self? {
         let party = kind == .voice
-        guard let id = KakaRoomFields.id(value, keys: party ? ["id", "roomId"] : ["habitatTag", "orbitMark"]),
+        guard let id = KakaRoomFields.id(value, keys: party ? ["id", "roomId"] : ["roomId", "id"]),
+              party || KakaRemoteClient.userID(value["liveRoomState"]) != 1,
               !party || ![0, 2].contains(KakaRemoteClient.userID(value["roomStatus"]) ?? 1) else { return nil }
         var hostData: [String: Any]
         if party {
@@ -92,13 +93,13 @@ struct KakaNativeRoom: Identifiable, Equatable {
             hostData = (value["anchor"] as? [String: Any]) ?? (value["anchorInfo"] as? [String: Any]) ?? value
         }
         let host = KakaNativeHost.parse(hostData,
-                                        expectedID: KakaRoomFields.id(value, keys: [party ? "ownerId" : "voyagerBadge"]),
+                                        expectedID: KakaRoomFields.id(value, keys: [party ? "ownerId" : "userId"]),
                                         party: party)
-        let label = party ? KakaRoomFields.text(value, "roomName") : KakaRoomFields.text(value, "programTitle", "roomName")
+        let label = party ? KakaRoomFields.text(value, "roomName") : KakaRoomFields.text(value, "liveName", "roomName")
         let title = label.isEmpty ? (host?.name ?? "Room \(id)") : label
-        let cover = party ? KakaRoomFields.text(value, "roomAvatar", "bigImgUrl") : KakaRoomFields.text(value, "stageBackdrop", "roomCover")
+        let cover = party ? KakaRoomFields.text(value, "roomAvatar", "bigImgUrl") : KakaRoomFields.text(value, "backgroundImgUrl", "roomCover")
         let rawBPM = Int(KakaRoomFields.text(value, "bpm"))
-        let viewers = Int(KakaRoomFields.text(value, "fanGather", "onlineNum", "onlineCount", "memberCount"))
+        let viewers = Int(KakaRoomFields.text(value, "joinNum", "onlineNum", "onlineCount", "memberCount"))
         let topic = KakaRoomFields.text(value, "topic")
         let format = KakaRoomFields.text(value, party ? "roomType" : "format")
         let style = KakaRoomFields.text(value, "style")
@@ -110,18 +111,18 @@ struct KakaNativeRoom: Identifiable, Equatable {
             bpm: rawBPM.flatMap { (60...180).contains($0) ? $0 : nil },
             viewers: viewers.flatMap { $0 >= 0 ? $0 : nil },
             topic: topic.isEmpty ? title : topic,
-            description: KakaRoomFields.text(value, "description", "showSummary", "roomSubtitle", "greetingMessage", "announcement"),
+            description: KakaRoomFields.text(value, "description", "liveDescribe", "roomSubtitle", "greetingMessage", "announcement"),
             exercise: KakaRoomFields.text(value, "exercise"),
             style: style.isEmpty ? "freestyle" : style,
             directoryLocale: KakaRoomFields.directoryLocale(value, party: party),
-            listedInDuel: !party && (KakaRemoteClient.userID(value["pkStatus"] ?? value["beaconCondition"]) ?? 0) > 0,
+            listedInDuel: !party && (KakaRemoteClient.userID(value["pkStatus"]) ?? 0) > 0,
             voiceHeat: party ? KakaRemoteClient.userID(value["heatValue"]) : nil,
             voiceLanguage: party ? KakaRoomFields.text(value, "roomLanguage", "languageCode") : "",
             voiceRegion: party ? KakaRoomFields.text(value, "region") : "",
             locked: party && (KakaRemoteClient.userID(value["roomStatus"]) == 3 ||
                 ["lockRoomFlag", "lockFlag", "needPassword", "isLock", "locked"].contains { KakaRoomFields.flag(value[$0]) }),
             needsPassword: party && KakaVoiceManagementContext.flag(value, "needPassword") == true,
-            channel: KakaRoomFields.text(value, "studioRoute", "venueKey", "agoraChannelId")
+            channel: KakaRoomFields.text(value, "agoraChannelId", "channelId")
         )
     }
 }
@@ -233,6 +234,8 @@ struct KakaNativeDirectoryView: View {
     @State private var campaignRequestID = UUID()
     @State private var showingDirectoryRankings = false
     @State private var showingVoiceCreation = false
+    @State private var showingEvents = false
+    @State private var findingRoom = false
     @State private var roomToOpenAfterCreation: (room: KakaNativeRoom, session: UUID)?
     @GestureState private var draggingSpotlight = false
 
@@ -253,6 +256,7 @@ struct KakaNativeDirectoryView: View {
     private struct FeedScope: Equatable {
         let session: UUID?
         let region: Int64?
+        let followedLive: Bool
         let voiceOperation: String
         let language: String?
         let query: String
@@ -265,7 +269,9 @@ struct KakaNativeDirectoryView: View {
         if usePersonalList && filter == .following { operation = "voice.followed" }
         else if usePersonalList && filter == .recent { operation = "voice.recent" }
         else { operation = "listVoiceRooms" }
-        return FeedScope(session: store.session?.token, region: liveRegion?.id, voiceOperation: operation,
+        return FeedScope(session: store.session?.token, region: liveRegion?.id,
+                         followedLive: kind == .live && filter == .following && liveRegion == nil,
+                         voiceOperation: operation,
                          language: operation == "listVoiceRooms" && term.isEmpty ? voiceLanguage?.code : nil,
                          query: term)
     }
@@ -375,6 +381,7 @@ struct KakaNativeDirectoryView: View {
         }
         switch filter {
         case .following:
+            if feed.followedLive { return matching }
             return matching.filter { $0.host.map { store.followedIDs.contains($0.id) } ?? false }
         case .watched:
             return matching.enumerated().filter { $0.element.viewers != nil }.sorted {
@@ -422,6 +429,7 @@ struct KakaNativeDirectoryView: View {
                 campaignSelection = nil
                 openedCampaign = nil
             }
+            if kind == .live && filter == .following && !feed.followedLive { await loadFollowing() }
             if !feed.query.isEmpty {
                 do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
             }
@@ -454,6 +462,7 @@ struct KakaNativeDirectoryView: View {
             }
         }
         .sheet(isPresented: $showingDirectoryRankings) { KakaRankingSheet(voiceDirectory: kind == .voice) }
+        .sheet(isPresented: $showingEvents) { KakaPartyEvents() }
         .sheet(isPresented: $showingVoiceCreation, onDismiss: openRoomAfterCreation) {
             KakaVoiceCreation { room in
                 guard let session = store.session?.token else { return }
@@ -508,7 +517,7 @@ struct KakaNativeDirectoryView: View {
             await load()
             await loadCampaigns(force: true)
             await loadDirectoryMetadata(force: true)
-            if kind == .live && filter == .following { await loadFollowing() }
+            if kind == .live && filter == .following && !feed.followedLive { await loadFollowing() }
         }
     }
 
@@ -645,6 +654,18 @@ struct KakaNativeDirectoryView: View {
                         .accessibilityLabel(item.name)
                         .accessibilityAddTraits(filter == item ? .isSelected : [])
                         .id(item)
+                    }
+                    directoryShortcut(kind == .voice ? "Top room" : "Watch rewards", task: false)
+                    directoryShortcut("Task room", task: true)
+                    if kind == .voice {
+                        Button("Events") {
+                            searchFocused = false
+                            showingEvents = true
+                        }
+                        .font(.callout.weight(.medium))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(KakaTheme.accent)
+                        .frame(minWidth: 44, minHeight: 45)
                     }
                 }
             }
@@ -804,11 +825,11 @@ struct KakaNativeDirectoryView: View {
             requiresManualPaging = false
             filter = item
         }
-        if kind == .live && item == .following { Task { await loadFollowing() } }
+        if kind == .live && item == .following && !feed.followedLive { Task { await loadFollowing() } }
     }
 
     private var checkingFollowing: Bool {
-        kind == .live && filter == .following && (loadingFollowing || (!store.followingLoaded && followingError.isEmpty))
+        kind == .live && filter == .following && !feed.followedLive && (loadingFollowing || (!store.followingLoaded && followingError.isEmpty))
     }
 
     private var waitingForRooms: Bool {
@@ -827,7 +848,7 @@ struct KakaNativeDirectoryView: View {
             directoryStatusPanel(title, detail: loadFailure.message) {
                 directoryStateButton("Try again", prominent: true) { Task { await load(loadFailure.operation) } }
             }
-        } else if filter == .following, !followingError.isEmpty {
+        } else if filter == .following, !feed.followedLive, !followingError.isEmpty {
             directoryStatusPanel("Couldn’t load followed hosts", detail: followingError) {
                 directoryStateButton("Try again", prominent: true) { Task { await loadFollowing() } }
                 directoryStateButton("Browse all live rooms") { selectFilter(.all) }
@@ -869,6 +890,7 @@ struct KakaNativeDirectoryView: View {
                 ? ("No live rooms found yet", "Check more rooms to see the rest of the lineup.")
                 : ("The stage is quiet", "Refresh to check if anyone has gone live.")
         case .following:
+            if feed.followedLive { return ("Nobody you follow is live", "Check back later or explore other rooms.") }
             if store.followedIDs.isEmpty {
                 return ("Find your first host", "Follow a host from any live room to find their streams here.")
             }
@@ -940,7 +962,7 @@ struct KakaNativeDirectoryView: View {
         } else if let loadFailure {
             Text(loadFailure.message).font(.footnote).foregroundStyle(KakaTheme.muted)
             directoryStateButton("Try again") { Task { await load(loadFailure.operation) } }
-        } else if filter == .following, !followingError.isEmpty {
+        } else if filter == .following, !feed.followedLive, !followingError.isEmpty {
             Text(followingError).font(.footnote).foregroundStyle(KakaTheme.muted)
             directoryStateButton("Retry following") { Task { await loadFollowing() } }
         } else if hasMore {
@@ -1140,10 +1162,10 @@ struct KakaNativeDirectoryView: View {
             if kind == .voice {
                 response = try await store.request("voice.banners")
             } else {
-                response = try await store.request("directory.campaigns", ["cosmicModes": [2]])
+                response = try await store.request("directory.campaigns", ["types": [2]])
             }
             guard !Task.isCancelled, campaignRequestID == request, store.session?.token == session else { return }
-            let rows = KakaRoomFields.rows(response, keys: [kind == .voice ? "rows" : "gridBands"])
+            let rows = KakaRoomFields.rows(response, keys: [kind == .voice ? "rows" : "rows"])
             var seen = Set<String>()
             campaigns = rows.compactMap { KakaDirectoryCampaign($0, party: kind == .voice) }.filter { item in
                 if case .voiceRoom(let id) = item.destination, store.isHidden("party-\(id)") { return false }
@@ -1441,6 +1463,53 @@ struct KakaNativeDirectoryView: View {
             && !reduceMotion && scenePhase == .active && store.tab == tab && store.route == nil
     }
 
+    private func directoryShortcut(_ title: String, task: Bool) -> some View {
+        Button {
+            searchFocused = false
+            Task { await suggestedRoom(task: task) }
+        } label: {
+            HStack(spacing: 4) {
+                KakaNativeImage(asset: task ? "line-gift.png" : kind.art).frame(width: 16, height: 16)
+                Text(title).font(.callout.weight(.medium))
+            }.frame(minHeight: 45)
+        }.buttonStyle(.plain).disabled(findingRoom)
+    }
+
+    private func suggestedRoom(task: Bool) async {
+        guard !findingRoom else { return }
+        findingRoom = true
+        defer { findingRoom = false }
+        do {
+            let destination: KakaNativeRoom? = try await store.withAPI { api in
+                if kind == .voice {
+                    let id: Int64?
+                    if task { id = try await api.taskPartyRoom().roomId }
+                    else { id = try await api.partyRoomTop1RoomId().roomId }
+                    guard let id, id > 0 else { return nil }
+                    return KakaNativeRoom.voiceInvitation(roomID: id)
+                }
+                var fields: KakaMemberFields
+                if task {
+                    let response = try await api.taskSupportPoolLiveRoom()
+                    fields = response.raw as? KakaMemberFields ?? [:]
+                    fields["userId"] = response.anchorId
+                } else {
+                    fields = try await api.luckySlotsEnterLiveRoom().raw as? KakaMemberFields ?? [:]
+                }
+                return KakaNativeRoom.parse(fields, kind: .live)
+            }
+            guard store.route == nil, store.tab == (kind == .live ? .live : .voice) else { return }
+            guard let destination, !store.isHidden(destination.id), !store.isLiveEnded(destination) else {
+                store.notify("No eligible room is available right now.")
+                return
+            }
+            store.remember([destination])
+            if kind == .live {
+                store.openLive(destination, lineup: [destination] + results.filter { $0.id != destination.id })
+            } else { open(destination) }
+        } catch { store.notify(store.message(error)) }
+    }
+
     private func open(_ room: KakaNativeRoom) {
         if room.kind == .live {
             store.openLive(room, lineup: results)
@@ -1478,9 +1547,11 @@ struct KakaNativeDirectoryView: View {
         let next = append ? page + 1 : 1
         do {
             let source: Any
-            if live {
-                var input: [String: Any] = ["stagePage": next, "folioScale": 10, "desertSector": false]
-                if let region = target.region { input["castTerritories"] = String(region) }
+            if target.followedLive {
+                source = try await store.withAPI { try await $0.userFollowAnchorsLive(currentPage: next, pageSize: 10).raw }
+            } else if live {
+                var input: [String: Any] = ["currentPage": next, "pageSize": 10, "isMiddleEast": false]
+                if let region = target.region { input["countryIds"] = String(region) }
                 source = try await store.request(target.region == nil ? "listLiveRooms" : "listLiveRoomsByRegion", input)
             } else {
                 var input: [String: Any] = ["pageSize": 20]
@@ -1495,7 +1566,7 @@ struct KakaNativeDirectoryView: View {
             }
             guard !Task.isCancelled, target == feed, roomRequest == request else { return }
             let values = KakaRoomFields.rows(source, keys: live
-                ? ["gridBands", "records", "roster", "data", "result", "nebulaPieces"]
+                ? ["rows", "records", "roster", "data", "result", "items"]
                 : ["rows", "records", "list", "data", "result", "items"])
             var result = append ? rooms : []
             for room in values.compactMap({ KakaNativeRoom.parse($0, kind: kind) }) {
@@ -1505,7 +1576,7 @@ struct KakaNativeDirectoryView: View {
                     result.append(room)
                 }
             }
-            let count = (source as? [String: Any]).flatMap { Int(KakaRoomFields.text($0, "cosmicSum")) } ?? 0
+            let count = (source as? [String: Any]).flatMap { Int(KakaRoomFields.text($0, "total")) } ?? 0
             let previousResultCount = append ? results.count : 0
             if live {
                 hasMore = (!append || result.count > rooms.count)
@@ -1538,13 +1609,13 @@ struct KakaNativeDirectoryView: View {
         regionRequest = request
         regionLoadFailed = false
         do {
-            let source = try await store.request("listLiveRegions", ["signalKind": 1])
+            let source = try await store.request("listLiveRegions", ["type": 1])
             guard !Task.isCancelled, regionRequest == request, store.session?.token == token else { return }
             var seen: Set<Int64> = []
-            liveRegions = KakaRoomFields.rows(source, keys: ["gridBands", "records", "roster", "data", "result", "nebulaPieces"])
+            liveRegions = KakaRoomFields.rows(source, keys: ["rows", "records", "roster", "data", "result", "items"])
                 .prefix(200).compactMap { row in
-                    let name = KakaRoomFields.text(row, "hostNation")
-                    guard !name.isEmpty, let id = KakaRoomFields.id(row, keys: ["orbitMark"]), seen.insert(id).inserted else { return nil }
+                    let name = KakaRoomFields.text(row, "anchorCountryCode")
+                    guard !name.isEmpty, let id = KakaRoomFields.id(row, keys: ["id"]), seen.insert(id).inserted else { return nil }
                     return LiveRegion(id: id, name: String(name.prefix(48)))
                 }
             regionSession = token
@@ -1696,16 +1767,13 @@ private struct KakaDirectoryHostResults: View {
             }
             try Task.checkCancellation()
             let (payload, pageSize) = try await requestPage(current.page)
-            let rows = KakaRoomFields.rows(payload, keys: ["gridBands", "records", "roster", "data", "result", "nebulaPieces"])
+            let rows = KakaRoomFields.rows(payload, keys: ["rows", "records", "roster", "data", "result", "items"])
             guard rows.count <= pageSize else { throw KakaAccountStore.Failure.rejected }
             var nextSeen = seen
             let people = rows.compactMap { row -> (host: KakaNativeHost, account: String)? in
                 guard let host = KakaNativeHost.parse(row), nextSeen.insert(host.id).inserted else { return nil }
                 let fields = KakaNativeHost.fields(in: row)
-                if case .newHosts = source, KakaRoomFields.text(fields, "spotlightRank", "tierTitle").uppercased() != "NEW" {
-                    return nil
-                }
-                return (host, fields["relayCode"] as? String ?? "")
+                return (host, fields["yxAccid"] as? String ?? "")
             }
             let allowed = try await KakaRoomChat.visibleDiscoveryHosts(
                 people.map { ($0.host.id, $0.account) }, session: session
@@ -1714,7 +1782,7 @@ private struct KakaDirectoryHostResults: View {
             hosts.append(contentsOf: people.filter { allowed.contains($0.host.id) }.map(\.host))
             let didAdvance = nextSeen.count > seen.count
             seen = nextSeen
-            let total = KakaRemoteClient.userID((payload as? [String: Any])?["cosmicSum"])
+            let total = KakaRemoteClient.userID((payload as? [String: Any])?["total"])
             let offset = (current.page - 1) * pageSize
             hasMore = didAdvance && (total.map { $0 > Int64(offset + rows.count) } ?? (rows.count == pageSize))
             loading = false
@@ -1730,12 +1798,12 @@ private struct KakaDirectoryHostResults: View {
         case .search(let query):
             let isID = !query.isEmpty && query.utf8.allSatisfy { (48...57).contains($0) }
             let payload = try await store.request(query.isEmpty ? "directory.peopleSuggestions" : "directory.peopleSearch", [
-                "stageRule": query, "signalKind": isID ? "0" : "1", "folioIndex": page, "folioScale": 20,
+                "condition": query, "type": isID ? "0" : "1", "pageNum": page, "pageSize": 20,
             ])
             return (payload, 20)
         case .newHosts(let region):
-            var input: [String: Any] = ["stagePage": page, "folioScale": 10]
-            if let region { input["encoreToken"] = region }
+            var input: [String: Any] = ["currentPage": page, "pageSize": 10]
+            if let region { input["countryIds"] = String(region) }
             return (try await store.request("directory.newHosts", input), 10)
         }
     }
@@ -1826,13 +1894,13 @@ struct KakaDirectoryCampaign: Identifiable {
             id = KakaRoomFields.id(fields, keys: ["id"]).map(String.init) ?? art.absoluteString
             return
         }
-        if let type = KakaRemoteClient.userID(fields["signalKind"]), type != 2 { return nil }
-        guard let art = KakaRoomFields.url(KakaRoomFields.text(fields, "cometImage")) else { return nil }
+        if let type = KakaRemoteClient.userID(fields["type"]), type != 2 { return nil }
+        guard let art = KakaRoomFields.url(KakaRoomFields.text(fields, "picUrl")) else { return nil }
         self.art = art
-        id = KakaRoomFields.id(fields, keys: ["orbitMark"]).map(String.init) ?? art.absoluteString
-        let action = KakaRoomFields.text(fields, "stageLink").trimmingCharacters(in: .whitespacesAndNewlines)
+        id = KakaRoomFields.id(fields, keys: ["id"]).map(String.init) ?? art.absoluteString
+        let action = KakaRoomFields.text(fields, "directUrl").trimmingCharacters(in: .whitespacesAndNewlines)
         let destination: Destination?
-        switch KakaRemoteClient.userID(fields["stageTap"]) {
+        switch KakaRemoteClient.userID(fields["clickType"]) {
         case 0:
             destination = Self.internalDestination(action)
         case 1:
@@ -2219,6 +2287,12 @@ final class KakaNativeRoomRuntime {
                 leave(visit)
                 throw CancellationError()
             }
+            if room.kind == .voice {
+                Task { @MainActor [weak self] in
+                    guard self?.owns(visit) == true else { return }
+                    _ = try? await KakaAccountStore.shared.call(.partyRoomOpenEffect(roomId: room.serverID), session: session)
+                }
+            }
         } catch {
             leave(visit)
             throw error
@@ -2228,11 +2302,6 @@ final class KakaNativeRoomRuntime {
     func owns(_ visit: UUID) -> Bool { owner == visit }
 
     func settle() async { await release?.value }
-
-    func leaveForCall() async {
-        if let owner { leave(owner) }
-        await settle()
-    }
 
     func leave(_ visit: UUID) {
         guard owner == visit else { return }
@@ -2336,11 +2405,14 @@ struct KakaNativeRoomView: View {
     @State private var voiceRelockCheck: Task<Void, Never>?
     @State private var lastVoiceRelockAt = -Double.infinity
     @State private var seat = SeatStatus()
+    @State private var seatInvite: (id: String, seat: Int64)?
+    @State private var answeringInvite = false
     @State private var lastSeatNoticeRefresh = -Double.infinity
     @State private var updatingSeat = false
     @State private var seatRefreshFailed = false
     @State private var activeSheet: RoomSheet?
     @State private var showingLiveExit = false
+    @State private var minutesToReward: Int64?
     @State private var liveExitID = UUID()
     @AccessibilityFocusState private var liveExitHeadingFocused: Bool
     @State private var prefersCleanLiveView = false
@@ -2348,15 +2420,11 @@ struct KakaNativeRoomView: View {
     @State private var roomGift: RoomGiftBanner?
     @StateObject private var giftEffects = KakaRoomGiftEffects()
     @State private var seatExpressions: [Int64: SeatExpression] = [:]
-    @State private var callPermitted = false
-    @State private var callUnlocked = false
     @State private var activeLiveSeconds: TimeInterval = 0
-    @State private var sentLiveMessages = 0
     @State private var liveMessagingRoom = ""
     @State private var liveChatReady = false
     @State private var liveViewingVisit: UUID?
     @State private var reportedLiveViewingVisit: UUID?
-    @State private var resumeAfterPrivateCall = false
     @State private var changingSavedRooms = false
     @State private var followableHostID: Int64?
     @State private var changingFollow = false
@@ -2377,7 +2445,7 @@ struct KakaNativeRoomView: View {
     }
 
     private enum RoomSheet: String, Identifiable {
-        case notes, report, gifts, voiceGifts, giftWall, wishlist, ranking, privateCall, hide, options, people, hostProfile, messageHost, info, share, voiceManagement, voiceInvite, voiceMusic, voiceExpressions
+        case roomActivity, notes, report, gifts, voiceGifts, giftWall, wishlist, ranking, hide, options, people, hostProfile, messageHost, info, share, voiceManagement, voiceInvite, voiceMusic, voiceExpressions
         var id: Self { self }
     }
 
@@ -2457,6 +2525,13 @@ struct KakaNativeRoomView: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: roomGift?.id)
         }
         .overlay { if showingLiveExit { liveExitOptions } }
+        .task(id: showingLiveExit) {
+            guard showingLiveExit, connected, room.kind == .live, !isMinimized, let visit,
+                  let info = try? await store.withAPI({ try await $0.luckySlotsRetainPopup() }),
+                  info.show == true, let minutes = info.remainMinutes, minutes > 0,
+                  self.visit == visit, showingLiveExit, !Task.isCancelled else { return }
+            minutesToReward = minutes
+        }
         .accessibilityAction(.escape) {
             if showingLiveExit { showingLiveExit = false }
             else { exitRoom() }
@@ -2466,16 +2541,17 @@ struct KakaNativeRoomView: View {
             do { try await Task.sleep(nanoseconds: 3_600_000_000) } catch { return }
             if roomGift?.id == id { roomGift = nil }
         }
-        .sheet(item: $activeSheet, onDismiss: resumeLiveAfterCall) { sheet in
+        .sheet(item: $activeSheet) { sheet in
             switch sheet {
+            case .roomActivity:
+                if let visit { KakaRoomActivity(room: current, visit: visit, voice: voiceManagementContext) }
             case .notes:
                 KakaRoomTextSheet(mode: .note, room: current)
             case .report:
                 KakaRoomTextSheet(mode: .report, room: current)
             case .gifts:
                 if let visit {
-                    KakaRoomGiftSheet(room: current, visit: visit, initialGiftID: selectedLiveGiftID,
-                                      onSent: { callUnlocked = true })
+                    KakaRoomGiftSheet(room: current, visit: visit, initialGiftID: selectedLiveGiftID)
                 }
             case .voiceGifts:
                 if let visit { KakaVoiceGiftSheet(room: current, visit: visit) }
@@ -2485,18 +2561,6 @@ struct KakaNativeRoomView: View {
                 if let visit { KakaLiveWishlistSheet(room: current, visit: visit) }
             case .ranking:
                 if let visit { KakaRoomRankingSheet(room: current, visit: visit) }
-            case .privateCall:
-                if current.kind == .live, let session = store.session?.token {
-                    KakaPrivateCallSheet(room: current, session: session, ownsRoom: {
-                        guard let visit else { return false }
-                        return callPermitted && callUnlocked && scenePhase == .active && runtime.owns(visit)
-                            && store.session?.token == session
-                    }, suspendRoom: {
-                        resumeAfterPrivateCall = true
-                        stopConnection(preservingLiveVisit: true)
-                        await runtime.settle()
-                    })
-                }
             case .hide:
                 KakaRoomTextSheet(mode: .hide, room: current, onHidden: { hideAfterConfirm = true })
             case .options:
@@ -2538,6 +2602,7 @@ struct KakaNativeRoomView: View {
         .onChange(of: media.voiceLayoutRevision) { _ in
             guard room.kind == .voice, connected, let visit, runtime.owns(visit) else { return }
             seat = SeatStatus()
+            seatInvite = nil
             seatRefreshFailed = false
             Task { await updateSeat("voiceSeat.status") }
         }
@@ -2554,9 +2619,6 @@ struct KakaNativeRoomView: View {
         }
         .task(id: current.host?.id) {
             await loadRoomFollow()
-        }
-        .task(id: monitoringCallUnlock) {
-            await waitForLiveCallUnlock()
         }
         .task(id: watchingLiveVisit) {
             if let visit = watchingLiveVisit { await watchLiveEnding(visit) }
@@ -2604,7 +2666,6 @@ struct KakaNativeRoomView: View {
             let height = geometry.size.height
             let compact = textSize >= .xxxLarge || geometry.size.width < 370
             let inPK = connected && media.duel != nil
-            let showsCallShortcut = height >= (inPK ? 590 : 390) && callPermitted && callUnlocked
             let reservedHeight: CGFloat = inPK ? (compact ? 520 : 455) : (compact || !displayingLiveVideo ? 330 : 252)
             let chatHeight = min(158, height * 0.24, max(0, height - reservedHeight))
             VStack(spacing: 8) {
@@ -2618,14 +2679,10 @@ struct KakaNativeRoomView: View {
                 }
                 if let visit, connected {
                     let announcement = height >= (inPK ? 680 : 430) ? liveAnnouncement : nil
-                    if announcement != nil || showsCallShortcut {
+                    if announcement != nil {
                         HStack(alignment: .bottom, spacing: 8) {
                             if let announcement { liveAnnouncementCard(announcement) }
                             Spacer(minLength: 0)
-                            if showsCallShortcut {
-                                KakaStageIconButton(title: "Private video call", artwork: "line-video.png",
-                                                    accent: KakaTheme.liveAccent) { activeSheet = .privateCall }
-                            }
                         }
                     }
                     KakaNativeChatView(room: current, visit: visit, liveOverlayHeight: chatHeight,
@@ -2634,7 +2691,7 @@ struct KakaNativeRoomView: View {
                                        onMessageHost: current.host == nil ? nil : { activeSheet = .messageHost },
                                        isMinimized: isMinimized || cleanLiveView,
                                        controlsSuspended: showingLiveExit,
-                                       stacksRoomDock: geometry.size.width < 330, onMessageSent: recordLiveMessage)
+                                       stacksRoomDock: geometry.size.width < 330)
                         .id(visit)
                 } else {
                     roomOptionsButton.frame(maxWidth: .infinity, alignment: .trailing)
@@ -2822,38 +2879,6 @@ struct KakaNativeRoomView: View {
         }
     }
 
-    private var monitoringCallUnlock: UUID? {
-        guard room.kind == .live, callPermitted, !callUnlocked, displayingLiveVideo,
-              scenePhase == .active, !isMinimized, activeSheet == nil, !showingLiveExit else { return nil }
-        return visit
-    }
-
-    private func waitForLiveCallUnlock() async {
-        guard let activeVisit = monitoringCallUnlock else { return }
-        let began = ProcessInfo.processInfo.systemUptime
-        let remaining = max(0, 60 - activeLiveSeconds)
-        defer {
-            if visit == activeVisit {
-                activeLiveSeconds = min(60, activeLiveSeconds + max(0, ProcessInfo.processInfo.systemUptime - began))
-            }
-        }
-        do { try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) } catch { return }
-        if monitoringCallUnlock == activeVisit { callUnlocked = true }
-    }
-
-    private func recordLiveMessage() {
-        sentLiveMessages = min(4, sentLiveMessages + 1)
-        if sentLiveMessages >= 4 { callUnlocked = true }
-    }
-
-    private func resumeLiveAfterCall() {
-        guard resumeAfterPrivateCall else { return }
-        resumeAfterPrivateCall = false
-        guard case .room(let routed) = store.route, routed.id == room.id else { return }
-        entryPending = true
-        startConnection()
-    }
-
     @ViewBuilder
     private func duelScore(_ duel: KakaRealtimeMedia.LiveDuel) -> some View {
         if let deadline = duel.countdownEndsAtUptime, scenePhase == .active {
@@ -2917,6 +2942,7 @@ struct KakaNativeRoomView: View {
         KakaStageIconButton(title: room.kind == .live ? "Leave live room" : "Leave voice room",
                             artwork: "line-close.png", inRail: inRail) {
             if room.kind == .live, connected, onMinimize != nil {
+                minutesToReward = nil
                 showingLiveExit = true
             } else {
                 exitRoom()
@@ -2970,6 +2996,10 @@ struct KakaNativeRoomView: View {
             .padding(.leading, 18)
             .padding(.trailing, 8)
             .padding(.top, 8)
+            if let minutesToReward {
+                Text("\(minutesToReward) min until your next watch reward")
+                    .font(.subheadline).foregroundStyle(KakaTheme.muted).padding(.horizontal, 18)
+            }
             KakaRoomActionGroup {
                 liveExitChoice("Exit room", artwork: "line-close.png", emphasized: false, action: exitRoom)
                 if connected, let onMinimize {
@@ -3189,6 +3219,10 @@ struct KakaNativeRoomView: View {
                     if connected || connecting { stopRoomUtilityRow }
                 }
             }
+            if connected, visit != nil {
+                roomUtilityRow(room.kind == .voice ? "Programs & activities" : "Live activity",
+                               artwork: "line-ranks.png") { activeSheet = .roomActivity }
+            }
             roomUtilitySection("Your library") { personalActions }
             if room.kind == .live {
                 roomUtilitySection("Room safety") {
@@ -3220,9 +3254,6 @@ struct KakaNativeRoomView: View {
             }
             if room.kind == .live, connected {
                 roomQuickAction("Gift wishlist", artwork: "line-gift.png") { activeSheet = .wishlist }
-                if callPermitted && callUnlocked {
-                    roomQuickAction("Private video call", artwork: "line-video.png") { activeSheet = .privateCall }
-                }
             }
         }
     }
@@ -3397,6 +3428,9 @@ struct KakaNativeRoomView: View {
                                            onGifts: { activeSheet = .voiceGifts },
                                            showsQuickReplies: true)
                             .id(visit)
+                        if let invite = seatInvite {
+                            invitationControls(invite)
+                        }
                         KakaRoomActionGroup { voiceSeatButtons }
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
@@ -3776,6 +3810,36 @@ struct KakaNativeRoomView: View {
         return room.kind == .live ? "Resume live" : "Resume audio"
     }
 
+    private func invitationControls(_ invite: (id: String, seat: Int64)) -> some View {
+        let available = seat.stage?.contains { $0.index == invite.seat && $0.audioSeat && $0.occupant == nil && !$0.locked } == true
+        return KakaRoomActionGroup {
+            Text(available ? "Join mic \(invite.seat)?" : "Seat \(invite.seat) isn’t available for audio.")
+            if available {
+                KakaRoomButton(title: "Accept", asset: "line-seat.png") { Task { await respond(invite, accept: true) } }
+            }
+            KakaRoomButton(title: "Decline") { Task { await respond(invite, accept: false) } }
+        }.disabled(answeringInvite || updatingSeat)
+    }
+
+    private func respond(_ invite: (id: String, seat: Int64), accept: Bool) async {
+        guard !answeringInvite, seatInvite?.id == invite.id, let context = voiceManagementContext,
+              let state = context.state(in: store), state.hasRoomIdentity else { return }
+        if accept {
+            guard seat.stage?.contains(where: {
+                $0.index == invite.seat && $0.audioSeat && $0.occupant == nil && !$0.locked
+            }) == true else { return }
+        }
+        answeringInvite = true
+        defer { answeringInvite = false }
+        do {
+            let result = try await store.request(.partySeatRespondInvite(roomId: context.roomID, yxRoomId: state.messagingRoom,
+                seatIndex: Int(invite.seat), inviteId: invite.id, action: accept ? 1 : 2, roomTempId: state.templateID))
+            guard result as? Bool == true else { throw KakaAccountStore.Failure.rejected }
+            if context == voiceManagementContext { await updateSeat("voiceSeat.status") }
+        } catch { connectionError = store.message(error) }
+        if seatInvite?.id == invite.id { seatInvite = nil }
+    }
+
     @ViewBuilder
     private var voiceSeatButtons: some View {
         KakaRoomButton(title: seat.index > 0 ? "Leave seat" : seat.queued ? "Leave queue" : "Take a seat",
@@ -3918,9 +3982,6 @@ struct KakaNativeRoomView: View {
         if room.kind == .live {
             if liveViewingVisit == nil { liveViewingVisit = newVisit }
             activeLiveSeconds = 0
-            sentLiveMessages = 0
-            callUnlocked = false
-            callPermitted = false
             liveMessagingRoom = ""
             liveChatReady = false
         }
@@ -3947,6 +4008,10 @@ struct KakaNativeRoomView: View {
                         store.notify(reason)
                     case .voiceRelocked(let time):
                         checkVoiceRelock(time: time, visit: newVisit, session: session)
+                    case .seatInvitation(let id, let index, let template):
+                        guard let state = voiceManagementContext?.state(in: store),
+                              template == nil || state.templateID == template else { return }
+                        seatInvite = (id, index)
                     case .voiceSeatsChanged:
                         let now = ProcessInfo.processInfo.systemUptime
                         guard !updatingSeat, now - lastSeatNoticeRefresh >= 1 else { return }
@@ -4034,13 +4099,13 @@ struct KakaNativeRoomView: View {
     }
 
     private func refreshLive(visit expected: UUID, session: UUID) async throws {
-        let source = try await store.request("getLiveRoom", ["habitatTag": room.serverID])
+        let source = try await store.request("getLiveRoom", ["roomId": room.serverID])
         guard visit == expected, store.session?.token == session, !Task.isCancelled else { throw CancellationError() }
         if source is NSNull { throw KakaAccountStore.Failure.liveRoomEnded }
         guard let fields = source as? [String: Any] else { throw RoomFailure.unavailable }
-        let keys = ["habitatTag", "orbitMark"]
+        let keys = ["roomId", "id"]
         let own = KakaRoomFields.id(fields, keys: keys) == room.serverID
-        guard let values = own ? fields : fields["venueBrief"] as? [String: Any],
+        guard let values = own ? fields : fields["detail"] as? [String: Any],
               let fresh = KakaNativeRoom.parse(values, kind: .live), fresh.serverID == room.serverID else {
             throw RoomFailure.unavailable
         }
@@ -4049,9 +4114,8 @@ struct KakaNativeRoomView: View {
         }
         if !room.channel.isEmpty, !fresh.channel.isEmpty, room.channel != fresh.channel { throw RoomFailure.changed }
         details = fresh
-        liveMessagingRoom = KakaRoomFields.text(values, "chamberGlyph")
-        if liveMessagingRoom.isEmpty { liveMessagingRoom = KakaRoomFields.text(fields, "chamberGlyph") }
-        callPermitted = KakaRoomFields.flag(fields["cipherAccess"] ?? values["cipherAccess"])
+        liveMessagingRoom = KakaRoomFields.text(values, "yxRoomId")
+        if liveMessagingRoom.isEmpty { liveMessagingRoom = KakaRoomFields.text(fields, "yxRoomId") }
         store.remember([fresh])
     }
 
@@ -4060,11 +4124,11 @@ struct KakaNativeRoomView: View {
         let channel = details.channel
         while ownsLiveObservation(expected, room: details, hostID: host.id, session: session) {
             do {
-                let fields = try await store.request("live.condition", ["venueKey": channel]) as? [String: Any]
+                let fields = try await store.request("live.condition", ["channelId": channel]) as? [String: Any]
                 guard ownsLiveObservation(expected, room: details, hostID: host.id, session: session) else { return }
-                let reportedChannel = fields?["venueKey"]
+                let reportedChannel = fields?["channelId"]
                 if reportedChannel == nil || reportedChannel as? String == channel,
-                   let flag = fields?["onstage"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), !flag.boolValue {
+                   let flag = fields?["alive"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID(), !flag.boolValue {
                     finishEndedLive()
                     return
                 }
@@ -4086,7 +4150,7 @@ struct KakaNativeRoomView: View {
               runtime.chat.isConnectedToLiveRoom(visit: expected, roomID: details.serverID,
                                                  channel: liveMessagingRoom, session: session) else { return }
         reportedLiveViewingVisit = logicalVisit
-        _ = try? await store.request("live.entryEffect", ["hostIdentity": host.id])
+        _ = try? await store.request("live.entryEffect", ["anchorUserId": host.id])
     }
 
     private func ownsLiveObservation(_ expected: UUID, room: KakaNativeRoom, hostID: Int64, session: UUID) -> Bool {
@@ -4141,6 +4205,7 @@ struct KakaNativeRoomView: View {
         connected = false
         updatingSeat = false
         seat = SeatStatus()
+        seatInvite = nil
         lastSeatNoticeRefresh = -Double.infinity
         seatRefreshFailed = false
         showingLiveExit = false
@@ -4216,465 +4281,6 @@ struct KakaNativeRoomView: View {
         metronome?.stop()
         metronome = nil
         beat = nil
-    }
-}
-
-private struct KakaCallIdentity: View {
-    let name: String
-    let portrait: URL?
-    var caption: String? = nil
-
-    var body: some View {
-        HStack(spacing: 14) {
-            if let portrait {
-                KakaPortrait(url: portrait, size: 56)
-            } else {
-                KakaNativeImage(asset: "line-video.png")
-                    .scaledToFit()
-                    .frame(width: 32, height: 32)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(name)
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let caption {
-                    Text(caption)
-                        .font(.subheadline)
-                        .foregroundStyle(KakaTheme.muted)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 8)
-    }
-}
-
-struct KakaCallAction: View {
-    let title: String
-    let artwork: String
-    var prominence: Color? = nil
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                KakaNativeImage(asset: artwork)
-                    .scaledToFit()
-                    .frame(width: 25, height: 25)
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .frame(minHeight: 48)
-            .frame(maxWidth: .infinity)
-            .foregroundStyle(prominence == nil ? KakaTheme.ink : KakaTheme.base)
-            .modifier(KakaControlSurface(fill: prominence ?? KakaTheme.control))
-            .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .opacity(isEnabled ? 1 : 0.52)
-        }
-        .buttonStyle(KakaRoomCardPressStyle())
-    }
-}
-
-private struct KakaCallRate: View {
-    let quote: KakaLivePrivateCall.Quote
-    var incoming = false
-
-    var body: some View {
-        let entryCost = NSDecimalNumber(decimal: quote.entryCost).stringValue
-        let minuteCost = NSDecimalNumber(decimal: quote.minuteCost).stringValue
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Call rates")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(KakaTheme.accent)
-                .accessibilityAddTraits(.isHeader)
-            if incoming {
-                Text("\(minuteCost) diamonds per minute")
-                    .font(.headline)
-            } else {
-                Text(quote.entryMinutes > 0
-                     ? "First \(quote.entryMinutes) min · \(entryCost) diamonds"
-                     : "Connection costs \(entryCost) diamonds")
-                    .font(.headline)
-                Text("Then \(minuteCost) diamonds per minute.")
-                    .font(.subheadline)
-                    .foregroundStyle(KakaTheme.muted)
-            }
-        }
-        .monospacedDigit()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(15)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-}
-
-@MainActor
-private struct KakaPrivateCallSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var call = KakaLivePrivateCall()
-    @StateObject private var giftEffects = KakaRoomGiftEffects()
-    @State private var showingGifts = false
-    let room: KakaNativeRoom
-    let session: UUID
-    let ownsRoom: () -> Bool
-    let suspendRoom: () async -> Void
-
-    var body: some View {
-        KakaRoomSheet(title: call.phase == .offer ? "Private video call" : room.host?.name ?? "Private video call",
-                      locked: call.holdsRoom) {
-            if call.phase == .offer {
-                offer
-            } else {
-                KakaPrivateCallConversation(call: call, returnTitle: "Back to live", finished: { dismiss() },
-                                            giftEffects: giftEffects, showingGifts: $showingGifts,
-                                            recipientName: room.host?.name ?? "the host")
-            }
-        }
-        .modifier(KakaRoomGiftEffectOverlay(effects: giftEffects, accepting: acceptsGiftEffects,
-                                            presenting: acceptsGiftEffects && !showingGifts))
-        .interactiveDismissDisabled(call.holdsRoom)
-        .task { await call.loadOffer(room: room, session: session, ownsRoom: ownsRoom) }
-        .onChange(of: scenePhase) { phase in
-            if phase == .background, call.phase != .waiting { Task { await call.hangUp() } }
-        }
-        .onDisappear {
-            giftEffects.clear()
-            Task { await call.hangUp() }
-        }
-    }
-
-    private var acceptsGiftEffects: Bool { call.phase == .active && scenePhase == .active && !reduceMotion }
-
-    @ViewBuilder
-    private var offer: some View {
-        KakaCallIdentity(name: room.host?.name ?? room.title, portrait: room.host?.portrait)
-        if !call.feedback.isEmpty {
-            Text(call.feedback).font(.subheadline).foregroundStyle(KakaTheme.muted)
-        }
-        if call.checking {
-            KakaRhythmProgress(title: "Checking the call price")
-                .padding(.vertical, 12)
-        } else if let quote = call.quote {
-            KakaCallRate(quote: quote)
-            KakaCallAction(title: "Start video call", artwork: "line-video.png", prominence: KakaTheme.accent) {
-                Task { await call.start(room: room, session: session, ownsRoom: ownsRoom, suspendRoom: suspendRoom) }
-            }
-        } else {
-            KakaCallAction(title: "Check the offer", artwork: "line-next.png") {
-                Task { await call.loadOffer(room: room, session: session, ownsRoom: ownsRoom) }
-            }
-        }
-    }
-}
-
-@MainActor
-struct KakaIncomingCallPane: View {
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject var call: KakaLivePrivateCall
-    let stillActive: () -> Bool
-    let suspendRoom: () async -> Void
-    let dismiss: () -> Void
-
-    @State private var showingWallet = false
-    @State private var showingGifts = false
-    @StateObject private var giftEffects = KakaRoomGiftEffects()
-
-    var body: some View {
-        ZStack {
-            KakaTheme.base.opacity(0.94).ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if call.phase == .incoming {
-                        incomingOffer
-                    } else {
-                        Text(call.incomingCaller?.name ?? "Private video call")
-                            .font(.title2.weight(.bold))
-                            .accessibilityAddTraits(.isHeader)
-                        KakaPrivateCallConversation(call: call, returnTitle: "Close", finished: dismiss,
-                                                    giftEffects: giftEffects, showingGifts: $showingGifts,
-                                                    recipientName: call.incomingCaller?.name ?? "the caller")
-                    }
-                }
-                .frame(maxWidth: 500, alignment: .leading)
-                .padding(22)
-                .frame(maxWidth: .infinity)
-            }
-            .padding(.vertical, 10)
-        }
-        .modifier(KakaRoomGiftEffectOverlay(effects: giftEffects, accepting: acceptsGiftEffects,
-                                            presenting: acceptsGiftEffects && !showingGifts && !showingWallet))
-        .onDisappear { giftEffects.clear() }
-        .foregroundStyle(KakaTheme.ink)
-        .task { await call.loadIncomingOffer() }
-        .sheet(isPresented: $showingWallet) { KakaStudioWalletView() }
-        .accessibilityAction(.escape) {
-            if call.phase == .finished { dismiss() }
-            else { Task { await call.hangUp() } }
-        }
-    }
-
-    private var acceptsGiftEffects: Bool { call.phase == .active && scenePhase == .active && !reduceMotion }
-
-    @ViewBuilder
-    private var incomingOffer: some View {
-        let caller = call.incomingCaller
-        KakaCallIdentity(name: caller?.name ?? "Incoming video call", portrait: caller?.portrait,
-                         caption: caller?.name == nil ? nil : "Incoming video call")
-        if !call.feedback.isEmpty {
-            Text(call.feedback).font(.subheadline).foregroundStyle(KakaTheme.muted)
-        }
-        if call.checking {
-            KakaRhythmProgress(title: "Checking incoming call")
-                .padding(.vertical, 12)
-        } else if let quote = call.quote {
-            KakaCallRate(quote: quote, incoming: true)
-            KakaCallAction(title: "Accept video call", artwork: "line-video.png", prominence: KakaTheme.accent) {
-                Task { await call.acceptIncoming(stillActive: stillActive, suspendRoom: suspendRoom) }
-            }
-        } else {
-            KakaCallAction(title: "Check the call", artwork: "line-next.png") {
-                Task { await call.loadIncomingOffer() }
-            }
-        }
-        KakaRoomActionGroup {
-            KakaCallAction(title: "Decline", artwork: "line-stop.png") { Task { await call.hangUp() } }
-            if call.quote != nil && !call.checking {
-                KakaCallAction(title: "Wallet", artwork: "line-wallet.png") { showingWallet = true }
-            }
-        }
-    }
-}
-
-@MainActor
-private struct KakaPrivateCallConversation: View {
-    @EnvironmentObject private var store: KakaNativeStore
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @ObservedObject var call: KakaLivePrivateCall
-    let returnTitle: String
-    let finished: () -> Void
-    let giftEffects: KakaRoomGiftEffects
-    @Binding var showingGifts: Bool
-    var recipientName = "the host"
-    @State private var showingWallet = false
-    @State private var draft = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            conversation
-        }
-        .sheet(isPresented: $showingWallet, onDismiss: {
-            call.setRechargeWalletVisible(false)
-            Task { await call.refreshRechargeStatus() }
-        }) {
-            KakaStudioWalletView()
-        }
-        .sheet(isPresented: $showingGifts) {
-            KakaPeerGiftSheet(recipientName: recipientName, showsQuantity: true, loadCatalog: {
-                try await call.callGiftCatalog()
-            }, sendGift: { gift, quantity in
-                try await call.sendCallGift(gift, quantity: quantity)
-            }, onGiftSent: { effect in
-                guard call.phase == .active, scenePhase == .active, !reduceMotion else { return }
-                giftEffects.enqueue(effect, time: Date().timeIntervalSince1970)
-                showingGifts = false
-                store.notify("Gift sent.")
-            })
-        }
-        .onChange(of: call.phase) { phase in
-            if phase != .active { showingGifts = false }
-        }
-    }
-
-    @ViewBuilder
-    private var conversation: some View {
-        if call.phase == .connecting || call.phase == .active {
-            video
-        }
-        callStatus
-        if call.phase == .waiting {
-            KakaRoomActionGroup {
-                KakaCallAction(title: "Open wallet", artwork: "line-wallet.png", prominence: KakaTheme.accent) {
-                    if call.setRechargeWalletVisible(true) { showingWallet = true }
-                }
-                .disabled(call.resumingRecharge)
-                KakaCallAction(title: "Check balance", artwork: "line-check.png") {
-                    Task { await call.refreshRechargeStatus() }
-                }
-                .disabled(call.resumingRecharge || call.checkingRecharge)
-            }
-        }
-        if call.phase == .finished {
-            KakaCallAction(title: returnTitle, artwork: "line-close.png", action: finished)
-        } else if call.phase != .ending {
-            KakaRoomActionGroup {
-                if call.canOpenCallGifts {
-                    KakaCallAction(title: "Gifts", artwork: "line-gift.png") { showingGifts = true }
-                }
-                KakaCallAction(title: "End call", artwork: "line-stop.png", prominence: KakaTheme.liveAccent) {
-                    Task { await call.hangUp() }
-                }
-            }
-        }
-        if call.phase == .active || call.phase == .waiting { callChat }
-    }
-
-    private var video: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let previewShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return Color.black
-            .aspectRatio(verticalSizeClass == .compact ? 2.2 : 1.1, contentMode: .fit)
-            .frame(maxWidth: 530)
-            .overlay {
-                KakaNativeVideo(media: call.media, showsDuel: false)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                GeometryReader { geometry in
-                    let previewWidth = min(100, geometry.size.width * 0.24, geometry.size.height * 0.32)
-                    KakaCallSelfPreview(video: call.media.localCallVideoView)
-                        .frame(width: previewWidth, height: previewWidth * 1.3)
-                        .background(KakaTheme.base)
-                        .clipShape(previewShape)
-                        .overlay { previewShape.strokeBorder(.white.opacity(0.34)) }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                }
-            }
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(KakaTheme.line).allowsHitTesting(false) }
-            .frame(maxWidth: .infinity)
-            .accessibilityHidden(true)
-    }
-
-    private var callStatus: some View {
-        HStack(alignment: .center, spacing: 11) {
-            KakaNativeImage(asset: call.phase == .waiting ? "line-wallet.png" : "line-signal.png")
-                .scaledToFit()
-                .frame(width: 29, height: 29)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(status)
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityAddTraits(.updatesFrequently)
-                if let remaining = call.secondsRemaining {
-                    Text("\(remaining) sec in the current interval")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(KakaTheme.muted)
-                }
-                if call.phase == .waiting, let remaining = call.rechargeSecondsRemaining {
-                    Text("\(remaining) sec to add diamonds")
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(KakaTheme.liveAccent)
-                }
-                if !call.feedback.isEmpty {
-                    Text(call.feedback).font(.footnote).foregroundStyle(KakaTheme.muted)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(13)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-    }
-
-    private var callChat: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Label {
-                Text("Call chat").font(.subheadline.weight(.semibold))
-            } icon: {
-                KakaNativeImage(asset: "line-chat.png")
-                    .scaledToFit()
-                    .frame(width: 22, height: 22)
-                    .accessibilityHidden(true)
-            }
-            .accessibilityAddTraits(.isHeader)
-            ForEach(call.callMessages.suffix(8)) { message in
-                Text(message.isLocal ? "You · \(message.text)" : message.text)
-                    .font(.footnote)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .foregroundStyle(message.isLocal ? KakaTheme.muted : KakaTheme.ink)
-                    .background(message.isLocal ? KakaTheme.accent.opacity(0.10) : KakaTheme.base,
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .frame(maxWidth: .infinity, alignment: message.isLocal ? .trailing : .leading)
-            }
-            if !call.callMessageFeedback.isEmpty {
-                Text(call.callMessageFeedback).font(.caption).foregroundStyle(KakaTheme.muted)
-            }
-            if call.phase == .active {
-                let canSend = !call.sendingCallMessage &&
-                    !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                HStack(spacing: 6) {
-                    TextField("Send a call message", text: $draft)
-                        .font(.subheadline)
-                        .padding(.leading, 12)
-                        .frame(minHeight: 44)
-                        .submitLabel(.send)
-                        .onSubmit(sendMessage)
-                    KakaStageIconButton(title: call.sendingCallMessage ? "Sending message" : "Send message",
-                                        artwork: "line-send.png", accent: KakaTheme.accent, inRail: true,
-                                        action: sendMessage)
-                        .disabled(!canSend)
-                        .opacity(canSend ? 1 : 0.48)
-                }
-                .background(KakaTheme.base, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                if call.sendingCallMessage {
-                    Text("Sending…").font(.caption).foregroundStyle(KakaTheme.muted)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(13)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    private func sendMessage() {
-        let text = draft
-        Task { if await call.sendCallMessage(text), draft == text { draft = "" } }
-    }
-
-    private var status: String {
-        switch call.phase {
-        case .offer: return "Private video call"
-        case .incoming: return "Incoming video call"
-        case .contacting: return "Preparing your call…"
-        case .ringing: return "Waiting for the host…"
-        case .connecting: return "Connecting video…"
-        case .active: return "Video call in progress"
-        case .waiting: return "Call paused while you add diamonds"
-        case .ending: return "Ending the call…"
-        case .finished: return "Call ended"
-        }
-    }
-}
-
-private struct KakaCallSelfPreview: UIViewRepresentable {
-    let video: UIView
-
-    func makeUIView(context: Context) -> Preview {
-        let view = Preview()
-        view.addSubview(video)
-        return view
-    }
-
-    func updateUIView(_ uiView: Preview, context: Context) {}
-
-    final class Preview: UIView {
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            subviews.first?.frame = bounds
-        }
     }
 }
 
@@ -4833,20 +4439,29 @@ private struct KakaRoomAudienceSheet: View {
         guard runtime.media.isLiveAudience(roomID: room.serverID, session: session, hostID: nil, channel: nil) else {
             throw KakaAccountStore.Failure.unavailable
         }
-        let data = try await store.request("audience.live", ["habitatTag": room.serverID])
+        let data = try await store.request("audience.live", ["roomId": room.serverID])
+        let exclusions = try await store.withAPI { try await $0.userBlockIds() }
+        guard let ids = exclusions.rows else {
+            throw KakaAccountStore.Failure.rejected
+        }
+        let blockedIDs = Set(ids.compactMap { item in
+            KakaRemoteClient.userID((item as? [String: Any])?["userId"] ?? item)
+        })
+        guard blockedIDs.count == ids.count else { throw KakaAccountStore.Failure.rejected }
         guard !Task.isCancelled, runtime.owns(visit), store.session?.token == session,
               runtime.media.isLiveAudience(roomID: room.serverID, session: session, hostID: nil, channel: nil) else { return }
-        let rows = KakaRoomFields.rows(data, keys: ["gridBands", "records", "roster", "data", "result", "nebulaPieces", "viewers"])
+        let rows = KakaRoomFields.rows(data, keys: ["rows", "records", "roster", "data", "result", "items", "viewers"])
         var seen = Set<Int64>()
         members = rows.compactMap { fields in
-            let name = KakaRoomFields.text(fields, "nickname", "castMoniker")
-            let account = KakaRoomFields.text(fields, "relayCode")
-            guard let id = KakaRoomFields.id(fields, keys: ["voyagerBadge", "orbitMark"]), !name.isEmpty,
-                  runtime.chat.canShowLiveViewer(account: account, session: session), seen.insert(id).inserted else { return nil }
+            let name = KakaRoomFields.text(fields, "nickname", "nickName")
+            let account = KakaRoomFields.text(fields, "yxAccid")
+            guard let id = KakaRoomFields.id(fields, keys: ["userId", "id"]), !name.isEmpty,
+                  !blockedIDs.contains(id), (account.isEmpty || runtime.chat.canShowLiveViewer(account: account, session: session)),
+                  seen.insert(id).inserted else { return nil }
             return KakaRoomChat.AudienceMember(id: String(id), name: String(name.prefix(80)),
-                                              portrait: KakaRoomFields.url(KakaRoomFields.text(fields, "cometGlyph", "spotlightFace")))
+                                              portrait: KakaRoomFields.url(KakaRoomFields.text(fields, "icon", "avatar")))
         }
-        liveViewerCount = (data as? [String: Any]).flatMap { KakaRemoteClient.userID($0["cosmicSum"]) }
+        liveViewerCount = (data as? [String: Any]).flatMap { KakaRemoteClient.userID($0["total"]) }
             .flatMap { $0 >= 0 ? $0 : nil }
         loaded = true
     }
@@ -4951,13 +4566,18 @@ struct KakaNativeChatView: View {
     private let isMinimized: Bool
     private let controlsSuspended: Bool
     private let stacksRoomDock: Bool
-    private let onMessageSent: (() -> Void)?
     @FocusState private var focused: Bool
     @State private var visit = UUID()
     @State private var transcript: [ChatLine] = []
     @State private var phrases: [String] = []
     @State private var revision = -1
     @State private var connected = false
+    @State private var moderatesChat = false
+    @State private var recallID: String?
+    @State private var recalled = Set<String>()
+    @State private var recalling = false
+    @State private var messageRate: String?
+    @State private var approvedRate = false
     @State private var canSend = false
     @State private var sending = false
     @State private var nearBottom = true
@@ -4999,6 +4619,11 @@ struct KakaNativeChatView: View {
         let photoURL: URL?
         let voiceURL: URL?
         let voiceMilliseconds: Int?
+        let privateID: Int64?
+        let recordID: Int64?
+        let author: String?
+        let serverID: String?
+        let time: Int64?
     }
 
     private struct GiftVisit: Identifiable {
@@ -5039,7 +4664,6 @@ struct KakaNativeChatView: View {
         isMinimized = false
         controlsSuspended = false
         stacksRoomDock = false
-        onMessageSent = nil
     }
 
     init() {
@@ -5054,7 +4678,6 @@ struct KakaNativeChatView: View {
         isMinimized = false
         controlsSuspended = false
         stacksRoomDock = false
-        onMessageSent = nil
     }
 
     init(recipient: KakaRoomChat.InboxRecipient) {
@@ -5070,13 +4693,12 @@ struct KakaNativeChatView: View {
         isMinimized = false
         controlsSuspended = false
         stacksRoomDock = false
-        onMessageSent = nil
     }
 
     init(room: KakaNativeRoom, visit: UUID, liveOverlayHeight: CGFloat? = nil, onGifts: (() -> Void)? = nil,
          onGiftSelected: ((Int64) -> Void)? = nil, onRoomOptions: (() -> Void)? = nil,
          onMessageHost: (() -> Void)? = nil, showsQuickReplies: Bool = false, isMinimized: Bool = false,
-         controlsSuspended: Bool = false, stacksRoomDock: Bool = false, onMessageSent: (() -> Void)? = nil) {
+         controlsSuspended: Bool = false, stacksRoomDock: Bool = false) {
         target = .room(room, visit)
         expectedAccount = nil
         self.liveOverlayHeight = liveOverlayHeight
@@ -5088,7 +4710,6 @@ struct KakaNativeChatView: View {
         self.isMinimized = isMinimized
         self.controlsSuspended = controlsSuspended
         self.stacksRoomDock = stacksRoomDock
-        self.onMessageSent = onMessageSent
     }
 
     private var acceptsGiftEffects: Bool {
@@ -5113,9 +4734,22 @@ struct KakaNativeChatView: View {
         .modifier(KakaRoomGiftEffectOverlay(effects: giftEffects, accepting: acceptsGiftEffects, presenting: showsGiftEffects))
         .task(id: retry) { await watch() }
         .task(id: store.session?.token) {
+            moderatesChat = false
+            guard let context = moderationContext, let user = store.session?.userID else { return }
+            let role = try? await context.roomRole(for: user, in: store)
+            if !Task.isCancelled { moderatesChat = role?.canManage == true }
+        }
+        .task(id: store.session?.token) {
             phrases = []
-            guard showsQuickReplies, case .room(let room, _) = target, room.kind == .voice,
-                  let response = try? await store.request("voice.phrases"), !Task.isCancelled else { return }
+            let response: Any
+            if case .direct = target {
+                guard let suggestions = try? await store.request(.imBreakIce()), !Task.isCancelled else { return }
+                response = suggestions
+            } else {
+                guard showsQuickReplies, case .room(let room, _) = target, room.kind == .voice,
+                      let suggestions = try? await store.request("voice.phrases"), !Task.isCancelled else { return }
+                response = suggestions
+            }
             var seen = Set<String>()
             phrases = KakaRoomFields.rows(response, keys: ["rows"])
                 .map { KakaRoomFields.text($0, "content").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -5202,11 +4836,25 @@ struct KakaNativeChatView: View {
 
     @ViewBuilder
     private var conversationAccessories: some View {
+        if case .direct = target, canSend, !phrases.isEmpty, input.isEmpty, !focused, transcript.isEmpty {
+            quickReplies
+        }
+        if connected, let rate = messageRate, case .direct = target {
+            if !approvedRate {
+                Text("Messages use chat cards or free credits first.").font(.footnote)
+                KakaRoomButton(title: "Allow up to \(rate) diamonds per message in this chat") {
+                    guard let session = store.session?.token else { return }
+                    KakaNativeRoomRuntime.shared.directChat.approveMessageRate(rate, session: session, visit: visit)
+                }
+            } else {
+                Text("Up to \(rate) diamonds per message").font(.caption).foregroundStyle(KakaTheme.muted)
+            }
+        }
         if !feedback.isEmpty {
             Text(feedback).font(.footnote).foregroundStyle(KakaTheme.muted)
         } else if !connected {
             Text("Connecting to chat…").font(.footnote).foregroundStyle(KakaTheme.muted)
-        } else if !canSend {
+        } else if !canSend && (messageRate == nil || approvedRate) {
             Text("Messaging is unavailable for this conversation.").font(.footnote).foregroundStyle(KakaTheme.muted)
         } else if transcript.isEmpty && !fillsConversation {
             Text("Start the conversation.").font(.footnote).foregroundStyle(KakaTheme.muted)
@@ -5552,7 +5200,7 @@ struct KakaNativeChatView: View {
                         }
                         .frame(maxWidth: .infinity, minHeight: 135)
                     }
-                    ForEach(transcript) { line in
+                    ForEach(transcript.filter { !recalled.contains($0.id) }) { line in
                         if liveHeight != nil {
                             (Text(line.name + " ").fontWeight(.semibold).foregroundColor(KakaTheme.accent) + Text(line.text))
                                 .font(.footnote)
@@ -5561,6 +5209,17 @@ struct KakaNativeChatView: View {
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 6)
                                 .background(liveBackdrop, in: RoundedRectangle(cornerRadius: 12))
+                            if moderatesChat, line.serverID != nil, line.time != nil {
+                                HStack {
+                                    KakaRoomButton(title: recallID == line.id ? "Confirm removal" : "Remove message") {
+                                        if recallID == line.id { Task { await recall(line) } }
+                                        else { recallID = line.id }
+                                    }
+                                    if recallID == line.id {
+                                        KakaRoomButton(title: "Cancel") { recallID = nil }
+                                    }
+                                }.disabled(recalling)
+                            }
                         } else {
                             conversationBubble(line)
                         }
@@ -5593,11 +5252,41 @@ struct KakaNativeChatView: View {
         }
     }
 
+    private var moderationContext: KakaVoiceManagementContext? {
+        guard case .room(let room, let visit) = target, room.kind == .voice,
+              let session = store.session?.token else { return nil }
+        return KakaVoiceManagementContext(roomID: room.serverID, visit: visit, session: session)
+    }
+
+    private static func serverMillis(_ value: Any?) -> Int64? {
+        guard let number = value as? NSNumber else { return nil }
+        let time = number.doubleValue
+        guard time.isFinite, time > 0, time < 10_000_000_000_000 else { return nil }
+        return Int64((time < 100_000_000_000 ? time * 1000 : time).rounded())
+    }
+
+    private func recall(_ line: ChatLine) async {
+        guard !recalling, recallID == line.id, let context = moderationContext, let user = store.session?.userID,
+              let serverID = line.serverID, let author = line.author, !author.isEmpty, let time = line.time else { return }
+        recalling = true
+        defer { recalling = false; recallID = nil }
+        do {
+            let role = try await context.roomRole(for: user, in: store)
+            guard role.canManage, context.state(in: store) != nil, context == moderationContext,
+                  case .room(let room, _) = target else { moderatesChat = false; return }
+            _ = try await store.request(.partyMsgDelete(roomId: room.serverID, msgIdServer: serverID,
+                                                        msgTimetag: time, fromAccid: author))
+            recalled.insert(line.id)
+        } catch { feedback = store.message(error) }
+    }
+
     private func conversationBubble(_ line: ChatLine) -> some View {
         HStack(spacing: 0) {
             if line.own { Spacer(minLength: 28) }
             VStack(alignment: .leading, spacing: 4) {
-                if connected, let url = line.photoURL {
+                if connected, case .direct = target, let media = line.privateID, let record = line.recordID {
+                    KakaPrivateMedia(media: media, record: record).id(line.id)
+                } else if connected, let url = line.photoURL {
                     Text(line.name).font(.caption.weight(.semibold)).foregroundStyle(KakaTheme.muted)
                     KakaChatPhotoThumbnail(url: url, sender: line.name)
                 } else if connected, let duration = line.voiceMilliseconds {
@@ -5696,7 +5385,10 @@ struct KakaNativeChatView: View {
         let nextRevision = fields["revision"] as? Int ?? 0
         guard nextRevision >= revision else { return }
         connected = fields["connected"] as? Bool == true
-        canSend = connected && fields["canSend"] as? Bool != false && fields["blocked"] as? Bool != true
+        messageRate = fields["rate"] as? String
+        approvedRate = fields["approved"] as? Bool == true
+        canSend = connected && fields["canSend"] as? Bool != false && fields["blocked"] as? Bool != true &&
+            (messageRate == nil || approvedRate)
         if nextRevision != revision {
             revision = nextRevision
             let lines = fields["messages"] as? [[String: Any]] ?? []
@@ -5712,7 +5404,10 @@ struct KakaNativeChatView: View {
                                 voiceURL: KakaChatAttachment.remoteURL(line["voiceURL"] as? String),
                                 voiceMilliseconds: (line["voiceMilliseconds"] as? Int).flatMap {
                                     (1...(KakaChatVoiceClip.playbackLimit * 1_000)).contains($0) ? $0 : nil
-                                })
+                                }, privateID: KakaRemoteClient.userID(line["privateId"]),
+                                recordID: KakaRemoteClient.userID(line["recordId"]),
+                                author: line["author"] as? String, serverID: line["msgIdServer"] as? String,
+                                time: Self.serverMillis(line["timestamp"]))
             }
         }
     }
@@ -5734,7 +5429,6 @@ struct KakaNativeChatView: View {
                 try consume(await request("send", visit: id, session: session, text: text), visit: id, session: session)
                 if visit == id, store.session?.token == session, !Task.isCancelled {
                     if input == draft { input = "" }
-                    onMessageSent?()
                 }
             } catch {
                 guard visit == id, store.session?.token == session else { return }
@@ -5971,14 +5665,26 @@ private struct KakaRoomTextSheet: View {
     @State private var working = false
     @State private var feedback = ""
 
-    private let reasons: [(code: String, title: String)] = [
-        ("HARASS", "Harassment or bullying"),
-        ("NUDITY", "Nudity or sexual content"),
-        ("SPAM", "Spam or scam"),
-        ("UNDERAGE", "Underage user"),
-        ("FRAUD", "Fraud"),
-        ("OTHER", "Other")
-    ]
+    @State private var reasons: [(code: String, title: String)] = []
+    @State private var loadingReasons = false
+
+    private func loadReasons() async {
+        guard mode == .report, !loadingReasons, reasons.isEmpty else { return }
+        loadingReasons = true
+        feedback = ""
+        defer { loadingReasons = false }
+        do {
+            let value = try await store.withAPI { try await $0.feedbackGetFeedbackType() }
+            var seen = Set<String>()
+            reasons = (value.rows ?? []).compactMap { row in
+                let code = row.value ?? ""
+                let title = row.name ?? ""
+                guard !code.isEmpty, !title.isEmpty, seen.insert(code).inserted else { return nil }
+                return (code, title)
+            }
+            if reasons.isEmpty { feedback = "No report categories are available right now." }
+        } catch { feedback = store.message(error) }
+    }
 
     var body: some View {
         KakaRoomSheet(title: mode.title, locked: working) {
@@ -5998,6 +5704,7 @@ private struct KakaRoomTextSheet: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
+        .task { await loadReasons() }
         .modifier(KakaRoomUtilityPresentation(fraction: mode == .hide ? 0.34 : 0.60))
         .interactiveDismissDisabled(working)
         .onAppear {
@@ -6054,6 +5761,11 @@ private struct KakaRoomTextSheet: View {
 
     private var reportForm: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if reasons.isEmpty {
+                Button(loadingReasons ? "Loading categories…" : "Reload categories") {
+                    Task { await loadReasons() }
+                }.buttonStyle(.plain).foregroundStyle(KakaTheme.accent).disabled(loadingReasons)
+            }
             Text("Why are you reporting this room?")
                 .font(.subheadline)
                 .foregroundStyle(KakaTheme.muted)
@@ -6132,8 +5844,8 @@ private struct KakaRoomTextSheet: View {
                     guard let host = room.host, reasons.contains(where: { $0.code == selectedReason }) else {
                         throw KakaAccountStore.Failure.invalidInput
                     }
-                    _ = try await store.request("reportUser", ["castEmblem": host.id, "habitatTag": room.serverID,
-                                                               "reviewMode": selectedReason])
+                    _ = try await store.request("reportUser", ["targetUserId": host.id, "roomId": room.serverID,
+                                                               "feedbackType": selectedReason])
                     store.notify("Report submitted.")
                 case .hide:
                     let id = room.id
@@ -7122,7 +6834,6 @@ private struct KakaRoomGiftSheet: View {
     let room: KakaNativeRoom
     let visit: UUID
     var initialGiftID: Int64? = nil
-    var onSent: (() -> Void)? = nil
     @State private var gifts: [KakaLiveGift] = []
     @State private var balance = ""
     @State private var host = ""
@@ -7286,7 +6997,6 @@ private struct KakaRoomGiftSheet: View {
             switch result["status"] as? String {
             case "sent":
                 feedback = "Gift sent."
-                onSent?()
             case "declined": feedback = "The gift wasn’t sent."
             default: feedback = "Delivery couldn’t be confirmed. Check your balance before sending again."
             }
@@ -7361,6 +7071,7 @@ private struct KakaRankingSheet: View {
     private let room: KakaNativeRoom?
     private let visit: UUID?
     private let voiceDirectory: Bool
+    @State private var podium: KakaV2API.PartyRoomRankGetTop3RanksAvatarResult?
     @State private var selection: Selection
     @State private var entries: [Entry] = []
     @State private var ownEntry: Entry?
@@ -7410,15 +7121,15 @@ private struct KakaRankingSheet: View {
         let score: String
 
         init?(_ fields: [String: Any], index: Int, voice: Bool, scoreField: String, fallbackRank: Int64? = nil) {
-            let name = KakaRoomFields.text(fields, "nickname", "nickName", "castMoniker", "roomName")
-            let userID = KakaRoomFields.id(fields, keys: voice ? ["userId"] : ["voyagerBadge", "orbitMark"])
-            let rank = KakaRoomFields.id(fields, keys: [voice ? "rankIndex" : "stellarGrade"]) ?? fallbackRank
+            let name = KakaRoomFields.text(fields, "nickname", "nickName", "roomName")
+            let userID = KakaRoomFields.id(fields, keys: voice ? ["userId"] : ["userId", "id"])
+            let rank = KakaRoomFields.id(fields, keys: [voice ? "rankIndex" : "rank"]) ?? fallbackRank
             guard !name.isEmpty || rank != nil || userID != nil else { return nil }
             self.id = index
             self.userID = userID
             self.rank = rank
             self.name = String(name.prefix(80))
-            portrait = KakaRoomFields.url(KakaRoomFields.text(fields, voice ? "avatar" : "cometGlyph", "spotlightFace"))
+            portrait = KakaRoomFields.url(KakaRoomFields.text(fields, voice ? "avatar" : "icon", "avatar"))
             let value: String
             if let number = fields[scoreField] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
                 value = number.stringValue
@@ -7467,11 +7178,25 @@ private struct KakaRankingSheet: View {
             }
         }
         .task(id: selection) { await load(selection) }
+        .task(id: store.session?.token) {
+            if voiceDirectory { podium = try? await store.withAPI { try await $0.partyRoomRankGetTop3RanksAvatar() } }
+        }
     }
 
     private var rankingPanel: some View {
         KakaRoomSheet(title: room == nil ? "Rankings" : "Room rankings", locked: false) {
             rankingFilters
+            if let podium, selection.period == .day {
+                let images = selection.board == .wealth ? podium.partyRichTop3Avatar :
+                    (selection.board == .family ? podium.familyTop3Avatar : (selection.board == .room ? podium.roomTop3Avatar : nil))
+                if let images, !images.isEmpty {
+                    HStack {
+                        ForEach(Array(images.indices.prefix(3)), id: \.self) { i in
+                            KakaPortrait(url: KakaRoomFields.url(images[i]), size: 38)
+                        }
+                    }.accessibilityHidden(true)
+                }
+            }
             if loadedSelection != selection {
                 rankingCover { KakaRhythmProgress(title: "Loading rankings") }
             } else if !loadError.isEmpty {
@@ -7664,8 +7389,8 @@ private struct KakaRankingSheet: View {
         switch rankingKind {
         case .live:
             operation = "ranking.liveRoom"
-            fields = ["habitatTag": room?.serverID ?? 0,
-                      "orbitGrade": requested.period == .day ? "today" : requested.period.rawValue]
+            fields = ["roomId": room?.serverID ?? 0,
+                      "rankType": requested.period == .day ? "today" : requested.period.rawValue]
         case .voice:
             operation = "ranking.voice.\(requested.board.rawValue)"
             var input: [String: Any] = ["rankType": requested.period.rawValue]
@@ -7675,8 +7400,8 @@ private struct KakaRankingSheet: View {
             fields = input
         case nil:
             operation = "ranking.directory"
-            fields = ["stageFormat": requested.board == .charm ? "anchor" : "wealth",
-                      "orbitCycle": requested.period.rawValue]
+            fields = ["boardType": requested.board == .charm ? "anchor" : "wealth",
+                      "period": requested.period.rawValue]
         }
         do {
             let source = try await store.request(operation, fields)
@@ -7698,8 +7423,8 @@ private struct KakaRankingSheet: View {
                 if let id = mine?.userID, entries.contains(where: { $0.userID == id }) { ownEntry = nil }
                 else { ownEntry = mine }
             } else {
-                let rows = KakaRoomFields.rows(source, keys: ["gridBands", "records", "roster", "data", "result", "nebulaPieces", "rankList"])
-                let scoreField = room == nil ? "tally" : "cheerSpend"
+                let rows = KakaRoomFields.rows(source, keys: ["rows", "records", "roster", "data", "result", "items", "rankList"])
+                let scoreField = room == nil ? "num" : "costNum"
                 entries = rows.enumerated().compactMap { index, fields in
                     Entry(fields, index: index, voice: false, scoreField: scoreField)
                 }
@@ -7878,22 +7603,22 @@ fileprivate struct KakaHostGiftWallSheet: View {
         loadError = ""
         defer { loading = false }
         do {
-            let source = try await store.request("getHost", ["voyagerBadge": host.id])
+            let source = try await store.request("getHost", ["userId": host.id])
             guard !Task.isCancelled, session == store.session?.token else { return }
             guard let fields = source as? [String: Any] else { throw KakaRemoteClient.Fault.response }
-            let profile = (fields["venueBrief"] as? [String: Any]) ?? (fields["astralPortrait"] as? [String: Any]) ?? fields
-            if let id = KakaRoomFields.id(profile, keys: ["voyagerBadge", "orbitMark"]), id != host.id {
+            let profile = (fields["detail"] as? [String: Any]) ?? (fields["profile"] as? [String: Any]) ?? fields
+            if let id = KakaRoomFields.id(profile, keys: ["userId", "id"]), id != host.id {
                 throw KakaRemoteClient.Fault.response
             }
-            let card = fields["consolePanels"] != nil || fields["tributePanels"] != nil ? fields : profile
-            for key in ["consolePanels", "tributePanels"] {
+            let card = fields["giftWalls"] != nil || fields["receiveGiftWalls"] != nil ? fields : profile
+            for key in ["giftWalls", "receiveGiftWalls"] {
                 if let value = card[key], !(value is NSNull), !(value is [[String: Any]]) {
                     throw KakaRemoteClient.Fault.response
                 }
             }
-            let isAnchor = [2, 3].contains(KakaRemoteClient.userID(card["stellarKind"]) ?? 0)
-            receivedGifts = parse(card[isAnchor ? "consolePanels" : "tributePanels"])
-            sentGifts = parse(card[isAnchor ? "tributePanels" : "consolePanels"])
+            let isAnchor = [2, 3].contains(KakaRemoteClient.userID(card["userType"]) ?? 0)
+            receivedGifts = parse(card[isAnchor ? "giftWalls" : "receiveGiftWalls"])
+            sentGifts = parse(card[isAnchor ? "receiveGiftWalls" : "giftWalls"])
             loaded = true
         } catch {
             guard !Task.isCancelled, session == store.session?.token else { return }
@@ -7904,10 +7629,10 @@ fileprivate struct KakaHostGiftWallSheet: View {
     private func parse(_ value: Any?) -> [Gift] {
         let gifts = value as? [[String: Any]] ?? []
         return gifts.enumerated().compactMap { index, fields in
-            let name = KakaRoomFields.text(fields, "voyagerLabel")
-            let art = KakaRoomFields.url(KakaRoomFields.text(fields, "nebulaCanvas"))
+            let name = KakaRoomFields.text(fields, "giftName")
+            let art = KakaRoomFields.url(KakaRoomFields.text(fields, "giftImg"))
             guard !name.isEmpty || art != nil else { return nil }
-            let quantity = KakaRemoteClient.userID(fields["beaconTally"]).flatMap { $0 >= 0 ? $0 : nil }
+            let quantity = KakaRemoteClient.userID(fields["giftCount"]).flatMap { $0 >= 0 ? $0 : nil }
             return Gift(id: index, name: name.isEmpty ? "Gift" : String(name.prefix(80)), art: art, quantity: quantity)
         }
     }
@@ -8023,15 +7748,15 @@ fileprivate struct KakaLiveWishlistSheet: View {
         loadError = ""
         defer { loading = false }
         do {
-            let response = try await store.request("live.wishlist", ["habitatTag": room.serverID])
+            let response = try await store.request("live.wishlist", ["roomId": room.serverID])
             guard !Task.isCancelled, store.session?.token == session, isActive(session) else { return }
             var seen = Set<Int64>()
-            wishes = KakaRoomFields.rows(response, keys: ["gridBands"]).compactMap { fields in
-                let name = KakaRoomFields.text(fields, "voyagerLabel")
-                guard let id = KakaRoomFields.id(fields, keys: ["beaconMark"]), !name.isEmpty, seen.insert(id).inserted else { return nil }
-                let completed = KakaRemoteClient.userID(fields["encoreGifts"]).flatMap { $0 >= 0 ? $0 : nil }
-                return Wish(id: id, name: String(name.prefix(80)), image: KakaRoomFields.url(KakaRoomFields.text(fields, "nebulaTile")),
-                            completed: completed, target: KakaRoomFields.id(fields, keys: ["orbitTally"]))
+            wishes = KakaRoomFields.rows(response, keys: ["rows"]).compactMap { fields in
+                let name = KakaRoomFields.text(fields, "giftName")
+                guard let id = KakaRoomFields.id(fields, keys: ["giftId"]), !name.isEmpty, seen.insert(id).inserted else { return nil }
+                let completed = KakaRemoteClient.userID(fields["completeGiftNum"]).flatMap { $0 >= 0 ? $0 : nil }
+                return Wish(id: id, name: String(name.prefix(80)), image: KakaRoomFields.url(KakaRoomFields.text(fields, "giftSmallImg")),
+                            completed: completed, target: KakaRoomFields.id(fields, keys: ["giftNum"]))
             }
             loaded = true
         } catch {
@@ -8062,5 +7787,82 @@ private struct KakaGiftCollectionCover: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+    }
+}
+
+@MainActor
+private struct KakaPrivateMedia: View {
+    let media: Int64
+    let record: Int64
+    @EnvironmentObject private var store: KakaNativeStore
+    @Environment(\.scenePhase) private var phase
+    @State private var price: Int64?
+    @State private var url: URL?
+    @State private var player: AVPlayer?
+    @State private var busy = false
+    @State private var feedback = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let player {
+                KakaRoomGiftEffect.VideoSurface(player: player).frame(height: 200)
+                HStack {
+                    KakaStudioButton(title: "Play") { player.play() }
+                    KakaStudioButton(title: "Pause") { player.pause() }
+                }
+            } else if let url {
+                KakaChatPhotoThumbnail(url: url, sender: "Private media")
+            } else if let price {
+                KakaStudioButton(title: "Unlock for \(price) diamonds") { Task { await check(approved: price) } }
+                KakaStudioButton(title: "Cancel") { self.price = nil }
+            } else {
+                KakaStudioButton(title: "View private media") { Task { await check() } }
+            }
+            if busy { KakaRhythmProgress(title: "Checking access…") }
+            if !feedback.isEmpty { Text(feedback).font(.caption) }
+        }
+        .disabled(busy)
+        .onChange(of: phase) { if $0 != .active { player?.pause() } }
+        .onDisappear { player?.pause() }
+        .onChange(of: store.session?.token) { _ in
+            player?.pause()
+            player = nil
+            url = nil
+            price = nil
+        }
+    }
+
+    private func check(approved: Int64? = nil) async {
+        guard !busy, let owner = store.session?.token else { return }
+        busy = true
+        price = nil
+        feedback = ""
+        defer { busy = false }
+        do {
+            let entry = try await store.withAPI { api in
+                let result = try await api.imPrivateCheck(privateIds: [media])
+                guard let row = result.rows?.first(where: { $0.privateId == media && $0.del == 0 }) else {
+                    throw KakaAccountStore.Failure.unavailable
+                }
+                if row.lockStatus == 0, let approved, row.giftPrice == approved {
+                    guard owner == store.session?.token, phase == .active else { throw CancellationError() }
+                    _ = try await api.imPrivateUnlock(recordId: record, privateId: media)
+                    let refreshed = try await api.imPrivateCheck(privateIds: [media])
+                    guard let active = refreshed.rows?.first(where: { $0.privateId == media && $0.del == 0 && $0.lockStatus == 1 }) else {
+                        throw KakaAccountStore.Failure.rejected
+                    }
+                    return active
+                }
+                return row
+            }
+            if entry.lockStatus == 0, let cost = entry.giftPrice, cost >= 0 {
+                price = cost
+                if approved != nil { feedback = "The price changed. Review it before unlocking." }
+            } else if entry.lockStatus == 1, let link = KakaChatAttachment.remoteURL(entry.privateUrl) {
+                if ["mp4", "m4v", "m3u8", "mov"].contains(link.pathExtension.lowercased()) {
+                    player = AVPlayer(url: link)
+                } else { url = link }
+            } else { feedback = "This media is no longer available." }
+        } catch { feedback = store.message(error) }
     }
 }

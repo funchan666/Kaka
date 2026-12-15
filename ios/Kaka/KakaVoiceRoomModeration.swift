@@ -410,6 +410,10 @@ struct KakaVoiceRoomSeatControls: View {
     let context: KakaVoiceManagementContext
 
     @State private var seats: [Seat] = []
+    @State private var placing: Seat?
+    @State private var candidates: [KakaVoiceManagementContext.ModerationMember] = []
+    @State private var candidateOffset: Int64?
+    @State private var selectedMember: KakaVoiceManagementContext.ModerationMember?
     @State private var pending: (Seat, Action)?
     @State private var choices: (Seat, [Action])?
     @State private var busy = false
@@ -422,7 +426,22 @@ struct KakaVoiceRoomSeatControls: View {
             if !feedback.isEmpty {
                 KakaVoiceControlNotice(message: feedback)
             }
-            if let (seat, action) = pending {
+            if let seat = placing {
+                seatIdentity(seat)
+                if let member = selectedMember {
+                    KakaRoomButton(title: "Move \(member.name) to mic \(seat.index)") {
+                        Task { await place(member, seat: seat) }
+                    }.disabled(busy)
+                } else {
+                    ForEach(candidates) { member in
+                        KakaStudioButton(title: member.name) { selectedMember = member }
+                    }
+                    if let offset = candidateOffset {
+                        KakaRoomButton(title: "More members") { Task { await roster(seat, offset: offset) } }
+                    } else if candidates.isEmpty && !busy { Text("No members available.") }
+                }
+                KakaRoomButton(title: "Cancel") { placing = nil; selectedMember = nil }.disabled(busy)
+            } else if let (seat, action) = pending {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("\(action.title) \(seat.index)?").font(.headline)
                     seatIdentity(seat)
@@ -452,6 +471,11 @@ struct KakaVoiceRoomSeatControls: View {
                     HStack(spacing: 10) {
                         seatIdentity(seat)
                         Spacer(minLength: 0)
+                        if !seat.locked && seat.occupant == nil && seat.hostSeat != true {
+                            KakaStageIconButton(title: "Move a member to mic \(seat.index)", artwork: "line-seat.png") {
+                                Task { await roster(seat, offset: 0) }
+                            }.disabled(busy)
+                        }
                         KakaStageIconButton(title: "Manage seat \(seat.index)", artwork: "line-sliders.png",
                                             accent: KakaTheme.voiceAccent) {
                             Task { await select(seat) }
@@ -512,6 +536,42 @@ struct KakaVoiceRoomSeatControls: View {
         } catch {
             feedback = store.message(error)
         }
+    }
+
+    private func roster(_ seat: Seat, offset: Int64) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        if offset == 0 { placing = seat; selectedMember = nil; candidates = []; candidateOffset = nil }
+        do {
+            let page = try await context.loadModerationPage(.members, offset: offset, in: store)
+            var excluded = Set(seats.compactMap(\.occupant) + candidates.map(\.id))
+            if let user = store.session?.userID { excluded.insert(user) }
+            candidates += page.members.filter { excluded.insert($0.id).inserted }
+            candidateOffset = page.nextOffset
+            feedback = ""
+        } catch { feedback = store.message(error) }
+    }
+
+    private func place(_ member: KakaVoiceManagementContext.ModerationMember, seat: Seat) async {
+        guard !busy, let identity = context.state(in: store), identity.hasRoomIdentity else { return }
+        busy = true
+        defer { busy = false; placing = nil; selectedMember = nil }
+        do {
+            let available = try await context.loadManagedSeats(in: store)
+            guard available.contains(where: { $0.index == seat.index && $0.audioSeat && !$0.locked && $0.occupant == nil && $0.hostSeat != true }),
+                  !available.contains(where: { $0.occupant == member.id }),
+                  context.state(in: store)?.sameRoom(as: identity) == true else {
+                throw KakaVoiceManagementContext.Failure.layoutChanged
+            }
+            let result = try await store.withAPI { api in
+                try await api.partySeatInviteOnSeat(roomId: context.roomID, seatIndex: Int(seat.index),
+                    targetUserId: member.id, operatorType: 4, yxRoomId: identity.messagingRoom, roomTempId: identity.templateID)
+            }
+            guard result.success == true else { throw KakaAccountStore.Failure.rejected }
+            feedback = ""
+            seats = try await context.loadManagedSeats(in: store)
+        } catch { feedback = store.message(error) }
     }
 
     private func select(_ seat: Seat) async {

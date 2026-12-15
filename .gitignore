@@ -3,7 +3,8 @@ node_modules/
 vendor/bundle/
 ios/Pods/
 ios/build/
-ios/Kaka.xcworkspace/
+ios/Kaka.xcworkspace/*
+!ios/Kaka.xcworkspace/contents.xcworkspacedata
 ios/.xcode.env.local
 DerivedData/
 *.xcuserstate

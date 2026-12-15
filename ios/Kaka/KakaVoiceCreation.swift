@@ -34,6 +34,8 @@ struct KakaVoiceCreation: View {
     @State private var ownedRoom: KakaNativeRoom?
     @State private var editingRoom = false
     @State private var selectedLayout: Int64?
+    @State private var suggestedLayoutLevel: Int64?
+    @State private var suggestedPacks = ""
     @State private var selectedLanguage = ""
     @State private var selectedBackground: Int64?
     @State private var name = ""
@@ -316,6 +318,22 @@ struct KakaVoiceCreation: View {
     private func layoutChoices(_ eligibility: Eligibility) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             heading("Seat layout")
+            if let level = layouts.filter({ !eligibility.unlocks($0) }).map(\.minimumLevel).min(), level > 0 {
+                KakaRoomButton(title: "View packs for level \(level)") {
+                    suggestedLayoutLevel = level
+                }
+                .task(id: suggestedLayoutLevel) {
+                    guard suggestedLayoutLevel == level else { return }
+                    do {
+                        let options = try await store.withAPI { try await $0.payPartyRoomRecharge(roomTempLevel: String(level)) }
+                        let packs = options.rows?.compactMap { $0.diamondNum }.filter { $0 > 0 } ?? []
+                        suggestedPacks = packs.isEmpty ? "No packs available." : packs.map { "\($0) diamonds" }.joined(separator: " · ")
+                    } catch {
+                        if !Task.isCancelled { suggestedPacks = store.message(error); suggestedLayoutLevel = nil }
+                    }
+                }
+                if !suggestedPacks.isEmpty { Text(suggestedPacks).font(.footnote).foregroundStyle(KakaTheme.muted) }
+            }
             if layouts.isEmpty {
                 Text("No voice layouts are available.").font(.subheadline).foregroundStyle(KakaTheme.muted)
             } else {
@@ -426,6 +444,7 @@ struct KakaVoiceCreation: View {
         error = ""
         defer { loading = false }
         do {
+            async let base = try? KakaAccountStore.shared.call(.partyRoomGetPartyBaseConfig(), session: token)
             async let conditions = KakaServiceBridge.perform(operation: "voice.creation.eligibility", input: [:], session: token)
             async let templates = KakaServiceBridge.perform(operation: "voice.creation.layouts", input: ["type": 1], session: token)
             async let typeOptions = try? KakaServiceBridge.perform(operation: "voice.creation.types", input: [:], session: token)
@@ -438,16 +457,17 @@ struct KakaVoiceCreation: View {
             let types = await typeOptions
             let account = try await KakaAccountStore.shared.remoteUserID(session: token)
             guard !Task.isCancelled, store.session?.token == token else { return }
+            let baseFields = (await base).flatMap { try? KakaRemoteClient.object($0) } ?? [:]
             let condition = try KakaRemoteClient.object(options.0)
             let person = try KakaRemoteClient.object(options.4)
-            if let reportedAccount = KakaRoomFields.id(person, keys: ["voyagerBadge"]), reportedAccount != account {
+            if let reportedAccount = KakaRoomFields.id(person, keys: ["userId"]), reportedAccount != account {
                 throw CreationFailure.options
             }
             let exempt = KakaRoomFields.flag(condition["isWithlist"])
             guard condition["canCreateRoom"] != nil || condition["isWithlist"] != nil else { throw CreationFailure.options }
             let entry = Eligibility(allowed: exempt || KakaRoomFields.flag(condition["canCreateRoom"]), exempt: exempt,
-                                    level: Self.number(person, "voyagerRank", "orbitTier", "beaconGrade"),
-                                    minimumLevel: Self.number(condition, "createRoomLevel"))
+                                    level: Self.number(person, "userLevel", "level", "realUserLevel"),
+                                    minimumLevel: KakaRemoteClient.userID(condition["createRoomLevel"]) ?? Self.number(baseFields, "createRoomLevel"))
             let allowedLayouts = Self.layouts(try Self.rows(options.1))
             let languageRows = try Self.rows(options.2)
             let backgroundRows = try Self.rows(options.3)
@@ -468,8 +488,8 @@ struct KakaVoiceCreation: View {
             backgrounds = Self.backgrounds(backgroundRows)
             ownedRoom = previous
             selectedLayout = allowedLayouts.first(where: entry.unlocks)?.id
-            profileCover = KakaRoomFields.url(KakaRoomFields.text(person, "cometGlyph", "spotlightFace", "icon", "avatar"))
-            profileName = KakaRoomFields.text(person, "nickname", "castMoniker")
+            profileCover = KakaRoomFields.url(KakaRoomFields.text(person, "icon", "avatar"))
+            profileName = KakaRoomFields.text(person, "nickname", "nickName")
             if name.isEmpty, !profileName.isEmpty { name = String("\(profileName)’s Room".prefix(20)) }
         } catch {
             guard !Task.isCancelled, store.session?.token == token else { return }

@@ -13,7 +13,7 @@ struct KakaRemoteClient: Sendable {
         case rejected(Int)
 
         var isExpired: Bool {
-            if case .rejected(let code) = self { return (40101...40105).contains(code) }
+            if case .rejected(let code) = self { return code == 401 || (40101...40105).contains(code) }
             return false
         }
     }
@@ -62,6 +62,24 @@ struct KakaRemoteClient: Sendable {
         fileprivate let media: MediaDirectory?
 
         init(startup: [String: Any], fallbackSocketKey: String?) throws {
+            if let plan = startup["runtimeConfig"] as? [String: Any] {
+                guard let rtc = plan["rtcAppId"] as? String, !rtc.isEmpty,
+                      let im = plan["imAppKey"] as? String, !im.isEmpty,
+                      let notice = plan["noticeAccount"] as? String, (1...128).contains(notice.utf8.count),
+                      let address = plan["socketUrl"] as? String, let url = URL(string: address),
+                      url.scheme?.lowercased() == "wss", url.host != nil, url.user == nil, url.password == nil,
+                      let base = plan["sapiBaseUrl"] as? String, let sapi = URL(string: base),
+                      KakaRemoteClient.isHTTPS(sapi),
+                      (plan["sapiAesKey"] as? String)?.utf8.count == 16,
+                      (plan["sapiAesIv"] as? String)?.utf8.count == 16 else { throw Fault.response }
+                rtcAppID = rtc
+                messagingAppKey = im
+                messagingNoticeAccount = notice
+                socket = url
+                socketKey = fallbackSocketKey
+                media = MediaDirectory(startup["cdnDomainConfig"])
+                return
+            }
             guard let plan = startup["liveConsolePlan"] as? [String: Any],
                   let rtcAppID = plan["relayAppTag"] as? String, !rtcAppID.isEmpty else {
                 throw Fault.response
@@ -87,7 +105,8 @@ struct KakaRemoteClient: Sendable {
             "consoleBorder", "marqueePanel", "fanWhisper", "tierPortrait", "musicUrl", "nebulaLinks", "photos",
             "nebulaGallery", "mediaList", "photoList", "icon", "avatar", "url", "picUrl", "backgroundImgUrl",
             "giftImg", "giftSmallImg", "giftIcon", "giftSvga", "playUrl", "privateUrl", "headFrame", "cardFrame",
-            "chatBubble", "medalImageUrl", "imgUrls", "picList"
+            "chatBubble", "medalImageUrl", "imgUrls", "picList", "avatarUrl", "itemImg", "iconUrl",
+            "levelIcon", "clubAvatar", "roomCoverUrl", "leftAvatar", "rightAvatar", "coverImg"
         ]
 
         init?(_ raw: Any?) {
@@ -204,9 +223,40 @@ struct KakaRemoteClient: Sendable {
         network = URLSession(configuration: ephemeral, delegate: DirectConnection(), delegateQueue: nil)
     }
 
-    func signInOnDevice() async throws -> Data {
-        // Use the same Keychain-backed identifier in the request body and headers.
-        try await gateway("/_v2/auth/device/login", body: Self.json(["deviceNo": device]))
+    func signIn(_ method: KakaAccountStore.Login) async throws -> Data {
+        switch method {
+        case .device:
+            return try await gateway(.authDeviceLogin(deviceNo: device))
+        case .email(let email, let password):
+            guard KakaAccountStore.validEmail(email), (6...64).contains(password.count) else {
+                throw KakaAccountStore.Failure.invalidInput
+            }
+            return try await gateway(.authEmailLogin(email: email, password: password))
+        case let .apple(identityToken, rawNonce, userID, nickname):
+            guard !identityToken.isEmpty, !rawNonce.isEmpty, !userID.isEmpty else {
+                throw KakaAccountStore.Failure.invalidInput
+            }
+            return try await gateway(.authAppleLogin(identityToken: identityToken, rawNonce: rawNonce,
+                                                     appleUserId: userID, nickname: nickname))
+        case .quick:
+            // Quick issues a loginToken, not a refreshable Bearer session. Never substitute it
+            // for an accessToken or accept a different account from the device exchange.
+            let quick = try Self.object(await gateway(.authLoginQuick(deviceNo: device)))
+            guard let token = quick["token"] as? String, !token.isEmpty,
+                  (quick["deviceNo"] as? String)?.lowercased() == device,
+                  let user = Self.userID(quick["userId"]), user > 0 else { throw Fault.response }
+            let data = try await gateway(.authDeviceLogin(deviceNo: device), loginToken: token)
+            guard try Self.userID(Self.object(data)["userId"]) == user else {
+                throw KakaAccountStore.Failure.authRejected
+            }
+            return data
+        }
+    }
+
+    func gateway(_ request: KakaV2Request, bearer: String? = nil, renewalHint: String? = nil,
+                 loginToken: String? = nil) async throws -> Data {
+        try await gateway(request.path.rawValue, body: request.body, bearer: bearer,
+                          renewalHint: renewalHint, loginToken: loginToken)
     }
 
     func generateVerse(_ verse: KakaGroqVerse) async throws -> Data {
@@ -215,21 +265,29 @@ struct KakaRemoteClient: Sendable {
     }
 
     func gateway(_ path: String, body: Data, bearer: String? = nil, renewalHint: String? = nil,
-                 pushToken: String? = nil) async throws -> Data {
+                 pushToken: String? = nil, loginToken: String? = nil) async throws -> Data {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         let url = try Self.endpoint(base: configuration.origin, path: path)
         if path.hasPrefix("/_v2/") {
+            guard let route = KakaV2Path(rawValue: path),
+                  let payload = try? Self.object(body), route.accepts(payload) else { throw Fault.invalidBody }
             var fields = [
                 "Content-Type": "application/json;charset=UTF-8",
                 "appId": configuration.appId, "deviceNo": device, "appVersion": version,
-                "language": "en"
+                "language": "en", "timeZone": TimeZone.current.identifier
             ]
-            if path != "/_v2/auth/device/login" && path != "/_v2/auth/token/refresh" {
+            switch route {
+            case .authAppleLogin, .authEmailLogin, .authDeviceLogin, .authLoginQuick, .authTokenRefresh,
+                 .configOpen, .configEntry, .imPublicChatroomId:
+                break
+            default:
                 guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
                 fields["Authorization"] = "Bearer " + bearer
             }
+            if route == .configOpen { fields["refreshToken"] = renewalHint }
+            if route == .authDeviceLogin { fields["loginToken"] = loginToken }
             fields["pushToken"] = pushToken
-            return try await send(url, body: body, headers: fields)
+            return try await send(url, body: body, headers: fields, route: route)
         }
         var headers = [
             "Content-Type": "application/json;charset=UTF-8",
@@ -299,10 +357,17 @@ struct KakaRemoteClient: Sendable {
         return url
     }
 
-    private func send(_ url: URL, body: Data, headers: [String: String]) async throws -> Data {
+    private func send(_ url: URL, body: Data, headers: [String: String], route: KakaV2Path? = nil) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
-        request.httpMethod = "POST"
-        request.httpBody = body
+        request.httpMethod = route?.method ?? "POST"
+        if request.httpMethod == "GET" {
+            guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw Fault.invalidBody }
+            parts.queryItems = try Self.object(body).map { URLQueryItem(name: $0.key, value: String(describing: $0.value)) }
+            guard let destination = parts.url else { throw Fault.invalidBody }
+            request.url = destination
+        } else {
+            request.httpBody = body
+        }
         request.setValue("en", forHTTPHeaderField: "Accept-Language")
         request.setValue("application/json, text/plain", forHTTPHeaderField: "Accept")
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
@@ -319,6 +384,9 @@ struct KakaRemoteClient: Sendable {
         guard code == 0 else { throw Fault.rejected(code) }
         let result = envelope["result"] ?? NSNull()
         if let encrypted = result as? String, !encrypted.isEmpty {
+            if route != nil && (encrypted.utf8.count % 32 != 0 || !encrypted.allSatisfy(\.isHexDigit)) {
+                return try Self.json(encrypted)
+            }
             let plaintext = try cipher.decryptHex(encrypted)
             guard (try? JSONSerialization.jsonObject(with: plaintext, options: [.fragmentsAllowed])) != nil else {
                 throw Fault.response

@@ -1,10 +1,11 @@
 # Kaka
 
-Kaka 是全英文 iPhone 说唱交流应用。客户端使用设备一键登录、直播与语音房目录、原生实时通道及 StoreKit。设备保留当前已验证账号的房间书签、私人笔记和词谱草稿。
+Kaka 是全英文 iPhone 说唱交流应用。客户端支持设备、Apple 和邮箱登录，提供直播与语音房目录、原生实时通道及 StoreKit。设备保留当前已验证账号的房间书签、私人笔记和词谱草稿。
 
 ## 工程入口
 
-- 用 Xcode 27.1 或兼容版本打开 `ios/Kaka.xcworkspace`，选择 Kaka Scheme。物理设备构建使用项目现有的开发签名配置。
+- 双击根目录的 [Open Kaka.command](Open%20Kaka.command)，或用 Xcode 打开 [ios/Kaka.xcworkspace](ios/Kaka.xcworkspace)，选择 Kaka Scheme。建议使用 Xcode 27.1 或兼容版本。物理设备构建使用项目现有的开发签名配置。
+- 如果看到 `Library 'Pods-Kaka' not found`，先关闭单独打开的 `Kaka.xcodeproj` 窗口，再打开上面的工作区。工作区同时加载 Kaka 和 Pods 两个工程，Xcode 才能在链接前构建 `libPods-Kaka.a`。
 - `SceneDelegate.swift` 用 UIKit 建立窗口，SwiftUI 实现账号、直播、语音、词谱和个人页。iOS 26 及以上的底栏和主操作使用系统 Liquid Glass。
 - 首次配置依赖时，在仓库根目录运行 `bundle install`，然后执行 `bundle exec pod install --project-directory=ios`。CocoaPods 负责 Agora 和 NIM 依赖。
 - Xcode 从 `ios/Kaka/images/controls` 收录线性控件图标，从 `ios/Kaka/Images.xcassets` 收录 App Icon 和原生图像资源，并直接收录 LaunchScreen。
@@ -17,7 +18,7 @@ Kaka 是全英文 iPhone 说唱交流应用。客户端使用设备一键登录�
 
 ### 登录与写词
 
-新用户在登录按钮下方勾选协议，点 One-tap login。App 用钥匙串保存的本机随机设备号请求 `POST /_v2/auth/device/login`。原邮箱会话可以继续恢复，退出后使用设备登录。设备登录可能对应不同账号，客户端不会自动合并数据。
+勾选协议后点 Sign in to Kaka 可用设备号登录。其他入口提供 Apple、邮箱密码（新邮箱会注册）和快速登录。手机号验证码用于绑定。不同登录方式可能对应不同账号，不自动合并数据。快速登录的凭证换取方式需联调。详见[后端能力核对](docs/BACKEND_COVERAGE.md)和[接口清单](docs/V2_REQUESTS.md)。
 
 Debug 和 Release 都由 [iOS 写词模块](ios/Kaka/KakaGroqVerse.swift) 直接调用 Groq 的 `openai/gpt-oss-20b`，无需单独部署写词服务。发给模型的内容限于生成指令和主题、节拍、风格、小节数、韵式。房间关联、其他草稿和 Kaka 账号信息保留在本机。
 

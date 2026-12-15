@@ -94,38 +94,37 @@ final class KakaLiveGifts {
 
     private func quote(roomID: Int64, session: UUID, isAudience: Audience) async throws -> Offer {
         let payer = try await KakaAccountStore.shared.remoteUserID(session: session)
-        let data = try await request("/nebula/studio/retrieve", fields: ["habitatTag": roomID], session: session)
+        let data = try await request("/_v2/discover/live/room/get", fields: ["roomId": roomID], session: session)
         let result = try KakaRemoteClient.object(data)
-        let room = (result["venueBrief"] as? [String: Any]).flatMap {
-            Self.identifier($0, ["habitatTag", "orbitMark"]) == roomID ? $0 : nil
+        let room = (result["detail"] as? [String: Any]).flatMap {
+            Self.identifier($0, ["roomId", "id"]) == roomID ? $0 : nil
         } ?? result
-        guard Self.identifier(room, ["habitatTag", "orbitMark"]) == roomID else { throw Failure.unavailable }
-        let rawDuel = result["pkStatus"] ?? room["pkStatus"] ?? result["beaconCondition"] ?? room["beaconCondition"]
+        guard Self.identifier(room, ["roomId", "id"]) == roomID else { throw Failure.unavailable }
+        let rawDuel = result["pkStatus"] ?? room["pkStatus"]
         let phase = rawDuel == nil || rawDuel is NSNull ? 0 : KakaRemoteClient.userID(rawDuel)
         guard let phase, phase >= 0,
-              ![room["onstage"], result["onstage"]].contains(where: { Self.flag($0) == false }) else {
+              ![room["alive"], result["alive"]].contains(where: { Self.flag($0) == false }) else {
             throw Failure.unavailable
         }
         let rawHost = (room["anchor"] as? [String: Any]) ?? (room["anchorInfo"] as? [String: Any]) ?? room
-        let profile = (rawHost["venueBrief"] as? [String: Any]) ?? (rawHost["astralPortrait"] as? [String: Any])
+        let profile = (rawHost["detail"] as? [String: Any]) ?? (rawHost["profile"] as? [String: Any])
             ?? (rawHost["user"] as? [String: Any]) ?? rawHost
-        guard let hostID = Self.identifier(profile, ["voyagerBadge", "orbitMark"])
-                ?? Self.identifier(room, ["voyagerBadge"]), hostID != payer else { throw Failure.unavailable }
-        let channel = Self.first(room, ["studioRoute", "venueKey"])
-        let relay = Self.first(profile, ["relayCode"])
-        let name = Self.first(profile, ["nickname", "castMoniker"])
+        guard let hostID = Self.identifier(profile, ["userId", "id"])
+                ?? Self.identifier(room, ["userId"]), hostID != payer else { throw Failure.unavailable }
+        let channel = Self.first(room, ["agoraChannelId", "channelId"])
+        let relay = Self.first(profile, ["yxAccid"])
+        let name = Self.first(profile, ["nickname", "nickName"])
         guard !channel.isEmpty, !relay.isEmpty, !name.isEmpty,
               isAudience(hostID, channel) else { throw Failure.unavailable }
 
-        let catalogData = try await request("/comet/offering/fourth-array", fields: ["horizon": "LIVE", "hostBadge": hostID],
+        let catalogData = try await request("/_v2/gift/list-v4", fields: ["scene": "LIVE", "anchorId": hostID],
                                             session: session)
         let catalog = try KakaRemoteClient.object(catalogData)
         guard isAudience(hostID, channel) else { throw Failure.unavailable }
         let identity = Host(id: hostID, relay: relay, channel: channel, name: name)
         let gifts = Self.gifts(in: catalog)
-        let summary = catalog["signalBrief"] as? [String: Any]
         let balance: Decimal
-        if let amount = Self.number(catalog["userDiamond"] ?? summary?["rehearsalCopy"]), amount >= 0 {
+        if let amount = Self.number(catalog["userDiamond"]), amount >= 0 {
             balance = amount
         } else {
             balance = try await wallet(session: session)
@@ -150,16 +149,16 @@ final class KakaLiveGifts {
         let status: String
         var receiptBalance: Decimal?
         do {
-            let data = try await request("/nebula/cheer/transmit", fields: [
-                "habitatTag": room.room, "studioCipher": room.host.relay, "nebulaCondition": room.duel == nil ? 0 : 1,
-                "beaconMark": gift.id, "tally": quantity
+            let data = try await request("/_v2/discover/live/gift/send", fields: [
+                "roomId": room.room, "anchorYxAccid": room.host.relay, "pkState": room.duel == nil ? 0 : 1,
+                "giftId": gift.id, "num": quantity
             ], session: room.session)
             let receipt = try KakaRemoteClient.object(data)
-            if Self.flag(receipt["spotlightWin"]) == true {
+            if Self.flag(receipt["success"]) == true {
                 status = "sent"
-                receiptBalance = Self.number(receipt["freshCredit"] ?? receipt["userDiamond"] ?? receipt["starGem"])
+                receiptBalance = Self.number(receipt["newBalance"] ?? receipt["userDiamond"] ?? receipt["diamond"])
             } else {
-                status = Self.flag(receipt["spotlightWin"]) == false ? "declined" : "uncertain"
+                status = Self.flag(receipt["success"]) == false ? "declined" : "uncertain"
             }
         } catch let sessionError as KakaAccountStore.Failure where sessionError == .expired || sessionError == .sessionChanged {
             throw sessionError
@@ -176,9 +175,9 @@ final class KakaLiveGifts {
     }
 
     private func wallet(session: UUID) async throws -> Decimal {
-        let data = try await request("/r2/voyager/brief", fields: [:], session: session)
+        let data = try await request("/_v2/user/info", fields: [:], session: session)
         let profile = try KakaRemoteClient.object(data)
-        guard let amount = Self.number(profile["starGems"]), amount >= 0 else { throw Failure.balance }
+        guard let amount = Self.number(profile["diamondNum"]), amount >= 0 else { throw Failure.balance }
         return amount
     }
 
@@ -188,32 +187,32 @@ final class KakaLiveGifts {
     }
 
     private static func gifts(in catalog: [String: Any]) -> [Gift] {
-        guard let sections = catalog["panels"] as? [[String: Any]] else { return [] }
-        let summary = catalog["signalBrief"] as? [String: Any]
-        let level = KakaRemoteClient.userID(summary?["orbitTier"]) ?? 0
+        guard let sections = catalog["tabs"] as? [[String: Any]] else { return [] }
+        let summary = catalog["info"] as? [String: Any]
+        let level = KakaRemoteClient.userID(summary?["level"]) ?? 0
         var seen = Set<Int64>()
         var result: [Gift] = []
         for section in sections.prefix(40) {
-            let category = first(section, ["panelGlyph", "showGenre"])
-            guard ordinary(category), ordinary(first(section, ["panelTitle"])),
-                  let entries = section["stardustTokens"] as? [[String: Any]] else { continue }
+            let category = first(section, ["tabCode", "category"])
+            guard ordinary(category), ordinary(first(section, ["tabName"])),
+                  let entries = section["gifts"] as? [[String: Any]] else { continue }
             for entry in entries.prefix(100) {
-                let genre = first(entry, ["showGenre", "panelGlyph"])
-                guard let id = identifier(entry, ["beaconMark", "orbitMark"]),
-                      let cost = number(entry["signalCost"] ?? entry["stardustCost"] ?? entry["starGem"]), cost >= 0,
-                      ordinary(genre), flag(entry["beaconProof"]) == true, flag(entry["guardianOnly"]) != true,
-                      (KakaRemoteClient.userID(entry["beaconTier"]) ?? 0) <= 0 else { continue }
+                let genre = first(entry, ["category", "tabCode"])
+                guard let id = identifier(entry, ["giftId", "id"]),
+                      let cost = number(entry["giftPrice"] ?? entry["price"] ?? entry["diamond"]), cost >= 0,
+                      ordinary(genre), flag(entry["vaild"]) == true, flag(entry["guardianOnly"]) != true,
+                      (KakaRemoteClient.userID(entry["guardianLevel"]) ?? 0) <= 0 else { continue }
                 let badges = ["EXCLUSIVE", "VIP", "SVIP"]
                 let gated = badges.contains(genre.uppercased()) || badges.contains(category.uppercased())
-                let minimum = KakaRemoteClient.userID(entry["orbitTier"] ?? entry["unlockLevel"]) ?? 0
-                if gated && (flag(entry["gateOpen"]) != true || level < minimum) { continue }
-                let scope = first(entry, ["orbitScope"]).split(separator: ",").map {
+                let minimum = KakaRemoteClient.userID(entry["level"] ?? entry["unlockLevel"]) ?? 0
+                if gated && (flag(entry["unlock"]) != true || level < minimum) { continue }
+                let scope = first(entry, ["giftShowRang"]).split(separator: ",").map {
                     $0.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                 }
                 if !scope.isEmpty && !scope.contains("1") && !scope.contains("LIVE_ROOM_BOTTOM") { continue }
-                let label = first(entry, ["voyagerLabel", "marquee"])
+                let label = first(entry, ["name", "marquee"])
                 guard !label.isEmpty, seen.insert(id).inserted else { continue }
-                let art = first(entry, ["nebulaTile", "orbitGlyph", "nebulaCanvas", "cometGlyph", "relayLink"])
+                let art = first(entry, ["giftSmallImg", "giftIcon", "giftImg", "icon", "url"])
                 result.append(Gift(id: id, name: label, cost: cost, image: art))
                 if result.count >= 100 { return result }
             }
@@ -290,57 +289,54 @@ enum KakaPeerGifts {
 
     enum Destination {
         case message(account: String)
-        case call(channel: String, account: String, fromLive: Bool)
 
         var scene: String {
             switch self {
             case .message: return "IM"
-            case .call: return "CALL"
             }
         }
     }
 
     static func catalog(scene: String, peerID: Int64, session: UUID,
                         stillValid: @MainActor () -> Bool) async throws -> Catalog {
-        guard ["IM", "CALL"].contains(scene), peerID > 0, stillValid() else { throw KakaLiveGifts.Failure.unavailable }
+        guard scene == "IM", peerID > 0, stillValid() else { throw KakaLiveGifts.Failure.unavailable }
         let payer = try await KakaAccountStore.shared.remoteUserID(session: session)
         guard peerID != payer, stillValid() else { throw KakaLiveGifts.Failure.unavailable }
-        let payload = try await request("/comet/offering/third-array", fields: ["horizon": scene, "hostBadge": peerID],
+        let payload = try await request("/_v2/gift/list-v3", fields: ["scene": scene, "anchorId": peerID],
                                         session: session)
-        let summary = payload["signalBrief"] as? [String: Any]
         let info = payload["info"] as? [String: Any]
-        let level = KakaRemoteClient.userID(summary?["orbitTier"] ?? info?["level"]) ?? 0
+        let level = KakaRemoteClient.userID(info?["level"]) ?? 0
         let balance: Decimal
-        if let value = KakaLiveGifts.number(payload["userDiamond"] ?? summary?["rehearsalCopy"] ?? info?["draft"]) {
+        if let value = KakaLiveGifts.number(payload["userDiamond"] ?? info?["draft"]) {
             balance = value
         } else {
             balance = try await wallet(session: session)
         }
         try Task.checkCancellation()
         guard stillValid() else { throw KakaLiveGifts.Failure.unavailable }
-        let list = payload["stardustArray"] as? [String: Any]
-        let rows = payload["stardustArray"] as? [[String: Any]]
-            ?? ["gridBands", "rows", "records", "data"].lazy.compactMap { list?[$0] as? [[String: Any]] }.first
+        let list = payload["giftList"] as? [String: Any]
+        let rows = payload["giftList"] as? [[String: Any]]
+            ?? ["rows", "records", "data"].lazy.compactMap { list?[$0] as? [[String: Any]] }.first
             ?? []
         var seen = Set<Int64>()
         let gifts = rows.prefix(200).compactMap { row -> Gift? in
-            let category = KakaLiveGifts.first(row, ["showGenre", "panelGlyph", "catalogSection"])
-            let minimumLevel = KakaRemoteClient.userID(row["orbitTier"] ?? row["unlockLevel"]) ?? 0
-            let unlocked = KakaLiveGifts.flag(row["gateOpen"])
+            let category = KakaLiveGifts.first(row, ["category", "tabCode", "catalogSection"])
+            let minimumLevel = KakaRemoteClient.userID(row["level"] ?? row["unlockLevel"]) ?? 0
+            let unlocked = KakaLiveGifts.flag(row["unlock"])
             let gated = ["EXCLUSIVE", "VIP", "SVIP"].contains(category.uppercased())
-            guard let id = KakaLiveGifts.identifier(row, ["beaconMark", "orbitMark"]),
-                  let cost = KakaLiveGifts.number(row["signalCost"] ?? row["stardustCost"] ?? row["starGem"]),
-                  KakaLiveGifts.ordinary(category), KakaLiveGifts.flag(row["beaconProof"]) == true,
+            guard let id = KakaLiveGifts.identifier(row, ["giftId", "id"]),
+                  let cost = KakaLiveGifts.number(row["giftPrice"] ?? row["price"] ?? row["diamond"]),
+                  KakaLiveGifts.ordinary(category), KakaLiveGifts.flag(row["vaild"]) == true,
                   KakaLiveGifts.flag(row["guardianOnly"]) != true,
-                  (KakaRemoteClient.userID(row["beaconTier"]) ?? 0) <= 0,
+                  (KakaRemoteClient.userID(row["guardianLevel"]) ?? 0) <= 0,
                   !gated || (unlocked == true && level >= minimumLevel) else { return nil }
-            let name = KakaLiveGifts.first(row, ["voyagerLabel", "marquee"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = KakaLiveGifts.first(row, ["name", "marquee"]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty, name.utf8.count <= 240, seen.insert(id).inserted else { return nil }
-            let art = KakaLiveGifts.first(row, ["nebulaTile", "orbitGlyph", "nebulaCanvas", "cometGlyph", "relayLink"])
+            let art = KakaLiveGifts.first(row, ["giftSmallImg", "giftIcon", "giftImg", "icon", "url"])
             let image = URL(string: art).flatMap { url in
                 url.scheme?.lowercased() == "https" && url.host != nil && url.user == nil && url.password == nil ? url : nil
             }
-            let effectURLs = ["signalMotion", "giftAnimation", "animUrl", "svgaUrl", "mp4Url", "nebulaCanvas"]
+            let effectURLs = ["giftSvga", "giftAnimation", "animUrl", "svgaUrl", "mp4Url", "giftImg"]
                 .compactMap { key -> URL? in
                     guard let source = row[key] as? String, source.utf8.count <= 2_048 else { return nil }
                     return URL(string: source)
@@ -363,13 +359,8 @@ enum KakaPeerGifts {
         let peer: String
         switch destination {
         case .message(let account):
-            path = "/horizon/comms/tribute"
-            routing = ["relayCode": account, "venueKey": ""]
-            peer = account
-        case .call(let channel, let account, let fromLive):
-            guard !channel.isEmpty, channel.utf8.count <= 64 else { throw KakaLiveGifts.Failure.unavailable }
-            path = "/voyager/tribute"
-            routing = ["venueKey": channel, "guestCode": account, "horizon": fromLive ? "LIVE_VIDEO" : "VIDEO"]
+            path = "/_v2/discover/im/gift/send"
+            routing = ["yxAccid": account, "channelId": ""]
             peer = account
         }
         let identity = try await KakaAccountStore.shared.roomMessagingIdentity(session: session)
@@ -386,13 +377,13 @@ enum KakaPeerGifts {
         try Task.checkCancellation()
         guard stillValid() else { throw KakaLiveGifts.Failure.unavailable }
         var fields = routing
-        fields["beaconMark"] = offered.id
-        fields["tally"] = quantity
+        fields["giftId"] = offered.id
+        fields["num"] = quantity
         do {
             let receipt = try await request(path, fields: fields, session: session)
-            guard let acknowledged = KakaLiveGifts.flag(receipt["spotlightWin"]) else { return .uncertain }
+            guard let acknowledged = KakaLiveGifts.flag(receipt["success"]) else { return .uncertain }
             guard acknowledged else { return .declined }
-            if let refreshed = KakaLiveGifts.number(receipt["freshCredit"] ?? receipt["userDiamond"] ?? receipt["starGem"]) {
+            if let refreshed = KakaLiveGifts.number(receipt["newBalance"] ?? receipt["userDiamond"] ?? receipt["diamond"]) {
                 return .sent(balance: refreshed)
             }
             return .sent(balance: try? await wallet(session: session))
@@ -403,8 +394,8 @@ enum KakaPeerGifts {
     }
 
     private static func wallet(session: UUID) async throws -> Decimal {
-        let fields = try await request("/r2/voyager/brief", fields: [:], session: session)
-        guard let value = KakaLiveGifts.number(fields["starGems"]) else { throw KakaLiveGifts.Failure.balance }
+        let fields = try await request("/_v2/user/info", fields: [:], session: session)
+        guard let value = KakaLiveGifts.number(fields["diamondNum"]) else { throw KakaLiveGifts.Failure.balance }
         return value
     }
 
@@ -474,8 +465,8 @@ enum KakaVoiceGifts {
         if let amount = KakaLiveGifts.number(payload["userDiamond"] ?? walletInfo?["draft"]) {
             balance = amount
         } else {
-            let wallet = try await KakaAccountStore.shared.call(path: "/r2/voyager/brief", body: Data("{}".utf8), session: session)
-            guard let amount = KakaLiveGifts.number(try KakaRemoteClient.object(wallet)["starGems"]) else {
+            let wallet = try await KakaAccountStore.shared.call(path: "/_v2/user/info", body: Data("{}".utf8), session: session)
+            guard let amount = KakaLiveGifts.number(try KakaRemoteClient.object(wallet)["diamondNum"]) else {
                 throw Failure.unavailable
             }
             balance = amount

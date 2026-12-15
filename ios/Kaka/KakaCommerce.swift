@@ -105,22 +105,22 @@ final class KakaCommerce: NSObject {
             if status == .pending, Date().timeIntervalSince(lastRecovery) >= 5 {
                 checkUnfinished(current)
             }
-            let profile = try dictionary(await request("/r2/voyager/brief", buyer: current))
-            guard let balance = Self.decimal(profile["starGems"]), balance >= 0 else { throw Issue.response }
+            let profile = try dictionary(await request("/_v2/user/info", buyer: current))
+            guard let balance = Self.decimal(profile["diamondNum"]), balance >= 0 else { throw Issue.response }
             view = ["balance": NSDecimalNumber(decimal: balance).stringValue, "purchaseState": status.rawValue]
         case "commerce.rewards":
-            view = try dictionary(await request("/beacon/arrival/brief", buyer: current))
+            view = try dictionary(await request("/_v2/checkin/detail", buyer: current))
         case "commerce.claimReward":
             guard !claimingReward else { throw Issue.busy }
             claimingReward = true
             defer { claimingReward = false }
-            let availability = try dictionary(await request("/beacon/arrival/brief", buyer: current))
-            guard Self.flag(availability["castPermit"]), !Self.flag(availability["orbitBound"]) else { throw Issue.unavailable }
-            let reward = try dictionary(await request("/beacon/arrival/execute", buyer: current))
-            guard Self.flag(reward["ready"]) else { throw Issue.response }
+            let availability = try dictionary(await request("/_v2/checkin/detail", buyer: current))
+            guard Self.flag(availability["canSign"]), !Self.flag(availability["locked"]) else { throw Issue.unavailable }
+            let reward = try dictionary(await request("/_v2/checkin/perform", buyer: current))
+            guard Self.flag(reward["ok"]) else { throw Issue.response }
             view = reward
         case "commerce.level":
-            view = try dictionary(await request("/r2/voyager/rank-brief", buyer: current))
+            view = try dictionary(await request("/_v2/user/levelInfo", buyer: current))
         default:
             throw Issue.unavailable
         }
@@ -131,15 +131,15 @@ final class KakaCommerce: NSObject {
     private func catalog(_ current: Buyer) async throws -> [String: Any] {
         guard productsReply == nil else { throw Issue.busy }
         offers.removeAll()
-        let response = try await request("/r2/treasury/fuel-catalog", buyer: current)
+        let response = try await request("/_v2/pay/rechargeList", buyer: current)
         guard let rows = Self.rows(response) else { throw Issue.response }
         let eligible = rows.prefix(128).compactMap { row -> (id: String, channel: [String: Any], diamonds: Int64, bonus: Int64, firstBonus: Int64)? in
-            guard let id = row["showSequence"] as? String, !id.isEmpty, id.utf8.count <= 255,
-                  let channels = row["stageLanes"] as? [[String: Any]],
+            guard let id = row["batchNo"] as? String, !id.isEmpty, id.utf8.count <= 255,
+                  let channels = row["channels"] as? [[String: Any]],
                   let channel = Self.appleChannel(channels),
-                  let diamonds = Self.integer(row["starGems"]), diamonds > 0 else { return nil }
-            let bonus = max(0, Self.integer(row["stardustCount"]) ?? 0)
-            let firstBonus = Self.flag(row["fanClaimed"]) ? 0 : max(0, Self.integer(row["debutBonus"]) ?? 0)
+                  let diamonds = Self.integer(row["diamondNum"]), diamonds > 0 else { return nil }
+            let bonus = max(0, Self.integer(row["giveDiamondNum"]) ?? 0)
+            let firstBonus = Self.flag(row["bought"]) ? 0 : max(0, Self.integer(row["firstChargeGive"]) ?? 0)
             return (id, channel, diamonds, bonus, firstBonus)
         }
         let ids = Set(eligible.map(\.id))
@@ -148,18 +148,24 @@ final class KakaCommerce: NSObject {
         var byID: [String: SKProduct] = [:]
         for product in products { byID[product.productIdentifier] = product }
         offers.removeAll()
-        let packs: [[String: Any]] = eligible.compactMap { row in
+        let favorite = try? await KakaV2API(session: current.session).payCommonRecharge()
+        try await ensureCurrent(current)
+        var packs: [[String: Any]] = eligible.compactMap { row in
             guard let product = byID[row.id], offers[row.id] == nil,
-                  let channelID = Self.integer(row.channel["orbitMark"]), channelID > 0 else { return nil }
+                  let channelID = Self.integer(row.channel["id"]), channelID > 0 else { return nil }
             let formatter = NumberFormatter()
             formatter.numberStyle = .currency
             formatter.locale = product.priceLocale
             guard let price = formatter.string(from: product.price) else { return nil }
-            let channel = Self.text(row.channel["voyagerChannel"])
+            let channel = Self.text(row.channel["payMethodType"])
             offers[row.id] = Pack(product: product, channelID: channelID, channel: channel)
             return ["id": row.id, "diamonds": String(row.diamonds), "bonus": String(row.bonus),
                     "firstBonus": String(row.firstBonus),
                     "price": price, "available": SKPaymentQueue.canMakePayments()]
+        }
+        if favorite?.matched == true, let id = favorite?.sku?.batchNo, let i = packs.firstIndex(where: { ($0["id"] as? String) == id }) {
+            let first = packs.remove(at: i)
+            packs.insert(first, at: 0)
         }
         return ["packs": packs, "missingAppleProducts": ids.subtracting(offers.keys).count]
     }
@@ -174,12 +180,12 @@ final class KakaCommerce: NSObject {
         _ = try loadOrders()
         makingOrder = true
         defer { makingOrder = false }
-        let result = try dictionary(await request("/r2/treasury/forge-ticket", [
-            "beaconStatus": 0, "cargoBrief": pack.channelID, "voyagerMark": productID,
-            "transitChannel": pack.channel.isEmpty ? NSNull() as Any : pack.channel,
-            "programKind": 1
+        let result = try dictionary(await request("/_v2/pay/createOrder", [
+            "vipFlag": 0, "skuInfoId": pack.channelID, "productId": productID,
+            "paymentMethodType": pack.channel,
+            "showType": 1
         ], buyer: current))
-        guard let number = result["dispatchCipher"] as? String, !number.isEmpty else { throw Issue.response }
+        guard let number = result["orderCode"] as? String, !number.isEmpty else { throw Issue.response }
         try await ensureCurrent(current)
         var orders = try loadOrders()
         guard !orders.contains(where: { $0.number == number }) else { throw Issue.response }
@@ -224,10 +230,11 @@ final class KakaCommerce: NSObject {
                 if !association.receiptAccepted && !alreadyCredited {
                     let receipt = try await appReceipt(mayRefresh: mayRefreshReceipt)
                     let callback = try JSONSerialization.data(withJSONObject: ["orderCode": number])
-                    _ = try await request("/r2/treasury/confirm/lunar-acquire", [
-                        "transitReceipt": id, "signalPacket": receipt.base64EncodedString(),
-                        "encoreReply": String(decoding: callback, as: UTF8.self)
+                    let verification = try await request("/_v2/pay/verifyIosPurchase", [
+                        "transactionId": id, "payload": receipt.base64EncodedString(),
+                        "callbackResult": String(decoding: callback, as: UTF8.self)
                     ], buyer: current)
+                    guard try dictionary(verification)["success"] as? Bool == true else { throw Issue.response }
                     try revise(number) { $0.receiptAccepted = true }
                 }
                 let confirmed = alreadyCredited ? true : try await creditConfirmed(order: number, buyer: current)
@@ -240,14 +247,15 @@ final class KakaCommerce: NSObject {
             try await ensureCurrent(current)
             SKPaymentQueue.default().finishTransaction(transaction)
             status = .complete
+            _ = try? await KakaV2API(session: current.session).paySpecialOfferReset()
         } catch {
             if buyer == current { status = .pending }
         }
     }
 
     private func creditConfirmed(order: String, buyer: Buyer) async throws -> Bool {
-        let phase = try dictionary(await request("/r2/treasury/ticket-phase", ["dispatchCipher": order], buyer: buyer))
-        return Self.integer(phase["signalCondition"]) == 2
+        let phase = try dictionary(await request("/_v2/pay/orderStatus", ["orderCode": order], buyer: buyer))
+        return Self.integer(phase["state"]) == 2
     }
 
     private func revise(_ number: String, update: (inout Order) -> Void) throws {
@@ -292,7 +300,7 @@ final class KakaCommerce: NSObject {
     private static func rows(_ value: Any, depth: Int = 0) -> [[String: Any]]? {
         if let rows = value as? [[String: Any]] { return rows }
         guard depth < 8, let object = value as? [String: Any] else { return nil }
-        for key in ["gridBands", "records", "roster", "data", "result", "nebulaPieces"] {
+        for key in ["rows", "records", "roster", "data", "result", "items"] {
             if let nested = object[key], let rows = rows(nested, depth: depth + 1) { return rows }
         }
         return nil
@@ -300,12 +308,12 @@ final class KakaCommerce: NSObject {
 
     private static func appleChannel(_ channels: [[String: Any]]) -> [String: Any]? {
         let apple = channels.filter { channel in
-            let mode = text(channel["venueMode"]).uppercased()
-            let name = text(channel["voyagerChannel"]).uppercased()
-            return (integer(channel["orbitMark"]) ?? 0) > 0
+            let mode = text(channel["channelType"]).uppercased()
+            let name = text(channel["payMethodType"]).uppercased()
+            return !name.isEmpty && (integer(channel["id"]) ?? 0) > 0
                 && (["IOS", "7"].contains(mode) || name.contains("APPLE_IAP") || name == "IAP")
         }
-        return apple.first { flag($0["freshOrbit"]) } ?? apple.first { flag($0["openingPick"]) } ?? apple.first
+        return apple.first { flag($0["recent"]) } ?? apple.first { flag($0["firstRecommend"]) } ?? apple.first
     }
 
     private func lookup(_ identifiers: Set<String>) async throws -> [SKProduct] {

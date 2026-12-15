@@ -191,7 +191,7 @@ struct KakaRoomGiftEffect: View {
         try await Task.sleep(nanoseconds: UInt64((duration + 0.25) * 1_000_000_000))
     }
 
-    private struct VideoSurface: UIViewRepresentable {
+    struct VideoSurface: UIViewRepresentable {
         let player: AVPlayer
 
         func makeUIView(context: Context) -> Surface {

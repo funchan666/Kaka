@@ -55,6 +55,7 @@ struct KakaVoiceRoomMusic {
         case adjust(volume: Int64, mode: Int64)
         case liked(Track, Bool)
         case upload(URL)
+        case remove(Track)
     }
 
     enum Failure: LocalizedError {
@@ -122,6 +123,9 @@ struct KakaVoiceRoomMusic {
             var fields: [String: Any] = ["volume": volume, "playMode": mode, "playStatus": current.playing ? 1 : 0]
             fields["songId"] = current.current
             try await mutate("update", fields: fields, in: store)
+        case .remove(let track):
+            guard track.type == 3, context.state(in: store) != nil else { throw Failure.unavailable }
+            _ = try await store.request(.partyMusicRemoveLocalMusic(musicIdList: [track.id]))
         case .upload(let file):
             let owner = try await context.requirePermission(in: store).userID
             try await upload(file, owner: owner, in: store)
@@ -196,6 +200,7 @@ struct KakaVoiceRoomMusicSheet: View {
     @State private var canManage = false
     @State private var busy = false
     @State private var importing = false
+    @State private var removing: Int64?
     @State private var feedback = ""
 
     var body: some View {
@@ -351,6 +356,19 @@ struct KakaVoiceRoomMusicSheet: View {
                 }
                 .accessibilityAddTraits(track.liked ? .isSelected : [])
                 .disabled(busy)
+            }
+            if library == .local, track.type == 3, !active {
+                if removing == track.id {
+                    KakaStudioButton(title: "Remove \(track.name) from imports") {
+                        removing = nil
+                        Task { await update(.remove(track)) }
+                    }.disabled(busy)
+                    KakaStudioButton(title: "Cancel") { removing = nil }
+                } else {
+                    KakaStageIconButton(title: "Remove import", artwork: "line-close.png") {
+                        removing = track.id
+                    }.disabled(busy)
+                }
             }
         }
         .padding(.vertical, 6)

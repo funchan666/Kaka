@@ -67,7 +67,7 @@ final class KakaNativeStore: ObservableObject {
         }
     }
 
-    func signInOnDevice(accepted: Bool) async {
+    func signIn(_ method: KakaAccountStore.Login, accepted: Bool) async {
         guard !busy, !restoring, session == nil else { return }
         error = nil
         guard accepted, KakaNativePolicy.terms.published != nil, KakaNativePolicy.privacy.published != nil else {
@@ -77,12 +77,22 @@ final class KakaNativeStore: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            guard case .session(let account?) = try await KakaAccountStore.shared.perform(.deviceLogin) else {
+            guard case .session(let account?) = try await KakaAccountStore.shared.perform(.login(method)) else {
                 throw KakaAccountStore.Failure.authRejected
             }
-            try await activate(account)
+            do {
+                try await activate(account)
+            } catch {
+                // Don't leave a verified session behind the sign-in screen if local data is unreadable.
+                _ = try? await KakaAccountStore.shared.perform(.signOut(account.token))
+                throw error
+            }
         } catch {
-            self.error = message(error)
+            if case .email = method, (error as? KakaAccountStore.Failure) == .authRejected {
+                self.error = "Check your email and password. After five failed attempts, wait 15 minutes to try again."
+            } else {
+                self.error = message(error)
+            }
         }
     }
 
@@ -155,6 +165,21 @@ final class KakaNativeStore: ObservableObject {
         guard case .room(let current) = route, current.id == room.id,
               let next = adjacentLiveRoom(to: room, forward: forward) else { return }
         route = .room(next)
+        guard let host = next.host?.id, let token = session?.token else { return }
+        Task { [weak self] in
+            guard let self, let result = try? await self.withAPI({ try await $0.discoverLiveRoomRecommend(anchorId: host) }),
+                  self.session?.token == token, case .room(let current) = self.route, current.id == next.id else { return }
+            var known = Set(self.liveRoomOrder)
+            for entry in result.rows ?? [] {
+                guard let id = entry.roomId, id > 0, !self.isHidden(String(id)), known.insert(String(id)).inserted else { continue }
+                var fields: [String: Any] = ["roomId": id]
+                fields["icon"] = entry.icon
+                guard let candidate = self.knownRooms[String(id)] ?? KakaNativeRoom.parse(fields, kind: .live),
+                      !self.isLiveEnded(candidate) else { continue }
+                self.remember([candidate])
+                self.liveRoomOrder.append(candidate.id)
+            }
+        }
     }
 
     func back() {
@@ -237,6 +262,26 @@ final class KakaNativeStore: ObservableObject {
         return next
     }
 
+    func withAPI<T>(_ work: (KakaV2API) async throws -> T) async throws -> T {
+        guard let token = session?.token else { throw KakaAccountStore.Failure.sessionChanged }
+        do {
+            let result = try await work(KakaV2API(session: token))
+            guard session?.token == token else { throw CancellationError() }
+            try Task.checkCancellation()
+            return result
+        } catch {
+            if session?.token == token { expireIfNeeded(error) }
+            throw error
+        }
+    }
+
+    func request(_ request: KakaV2Request) async throws -> Any {
+        try await withAPI { api in
+            let data = try await KakaAccountStore.shared.call(request, session: api.session)
+            return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        }
+    }
+
     func request(_ operation: String, _ input: [String: Any] = [:]) async throws -> Any {
         guard let token = session?.token else { throw KakaAccountStore.Failure.sessionChanged }
         do {
@@ -260,6 +305,12 @@ final class KakaNativeStore: ObservableObject {
                         throw KakaAccountStore.Failure.invalidInput
                     }
                     try await KakaRoomChat.setBlocked(userID: id, blocked: blocked, session: token)
+                    guard session?.token == token else { throw CancellationError() }
+                    if blocked {
+                        followingLoad?.cancel()
+                        following.removeAll { $0.id == id }
+                        followingLoaded = false
+                    }
                     result = blocked
                 } else {
                     guard input.count == 1 else { throw KakaAccountStore.Failure.invalidInput }
@@ -286,11 +337,23 @@ final class KakaNativeStore: ObservableObject {
         }
         guard let token = session?.token else { throw KakaAccountStore.Failure.sessionChanged }
         let load = Task { @MainActor in
-            let response = try await self.request("listFollowing", ["signalKind": 3])
-            guard self.session?.token == token else { throw CancellationError() }
-            var ids: Set<Int64> = []
-            let hosts = Self.followingRows(response).compactMap { KakaNativeHost.parse($0) }
-                .filter { ids.insert($0.id).inserted }
+            var ids = Set<Int64>()
+            var hosts: [KakaNativeHost] = []
+            var page = 1
+            while true {
+                let response = try await self.withAPI { api in
+                    try await api.userRelations(currentPage: page, pageSize: 20, type: 3)
+                }
+                guard let rows = response.rows, self.session?.token == token else { throw KakaAccountStore.Failure.rejected }
+                let previous = ids.count
+                for row in rows {
+                    if let fields = row.raw as? [String: Any], let host = KakaNativeHost.parse(fields),
+                       ids.insert(host.id).inserted { hosts.append(host) }
+                }
+                if rows.count < 20 || previous == ids.count { break }
+                page += 1
+            }
+            try Task.checkCancellation()
             self.following = hosts
             self.followingLoaded = true
             return hosts
@@ -300,16 +363,6 @@ final class KakaNativeStore: ObservableObject {
         _ = try await load.value
     }
 
-    private static func followingRows(_ value: Any) -> [[String: Any]] {
-        if let list = value as? [[String: Any]] { return list }
-        guard let container = value as? [String: Any] else { return [] }
-        for key in ["gridBands", "records", "roster", "data", "result", "nebulaPieces"] {
-            if let child = container[key], child is [Any] || child is [String: Any] {
-                return followingRows(child)
-            }
-        }
-        return []
-    }
 
     func toggleFollow(_ host: KakaNativeHost) async throws {
         guard let token = session?.token else { throw KakaAccountStore.Failure.sessionChanged }
@@ -317,7 +370,7 @@ final class KakaNativeStore: ObservableObject {
         defer { if session?.token == token { followChanges.remove(host.id) } }
         try await loadFollowing()
         let follow = !followedIDs.contains(host.id)
-        _ = try await request("setRelationship", ["fanHandle": host.id, "supportMode": follow ? 1 : 2])
+        _ = try await request("setRelationship", ["followUserId": host.id, "followType": follow ? 1 : 2])
         guard session?.token == token else { throw CancellationError() }
         if follow { following.append(host) }
         else { following.removeAll { $0.id == host.id } }
@@ -392,7 +445,7 @@ final class KakaNativeStore: ObservableObject {
         "verse-busy": "You’ve reached the writing limit. Please try again in a minute.",
         "verse-unavailable": "Couldn’t generate a verse right now. Please try again later.",
         "auth-input": "Check your account details and try again.",
-        "auth-rejected": "Couldn’t sign in on this device. Please try again.",
+        "auth-rejected": "We couldn’t sign you in. Please try again.",
         "service-unconfigured": "The service connection has not been configured.",
         "service-network": "Couldn’t reach the service. Check your connection and try again.",
         "service-unavailable": "This service isn’t available right now.",

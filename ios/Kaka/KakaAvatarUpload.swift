@@ -22,11 +22,11 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         let fields: [(String, String)]
 
         init(_ value: [String: Any]) throws {
-            guard let host = value["voyagerGuide"] as? String, let target = Self.httpsURL(host),
-                  let id = Self.formField(value["stageKey"]),
-                  let policy = Self.formField(value["consoleProtocol"]),
-                  let sig = Self.formField(value["cipherSeal"]) else { throw Failure.response }
-            let publicAddress = (value["encoreStream"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? host
+            guard let host = value["host"] as? String, let target = Self.httpsURL(host),
+                  let id = Self.formField(value["accessid"]),
+                  let policy = Self.formField(value["policy"]),
+                  let sig = Self.formField(value["signature"]) else { throw Failure.response }
+            let publicAddress = (value["cdnUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? host
             guard let publicBase = Self.httpsURL(publicAddress), publicBase.query == nil else { throw Failure.response }
             destination = target
             self.publicBase = publicBase
@@ -58,8 +58,8 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         let account = try await KakaAccountStore.shared.remoteUserID(session: session)
         guard let jpeg = try await chooseJPEG(from: presenter, square: true) else { return Data("null".utf8) }
         let fileURL = try await storePhoto(jpeg, account: account, session: session)
-        let change = try KakaRemoteClient.json(["cometGlyph": fileURL.absoluteString])
-        _ = try await KakaAccountStore.shared.call(path: "/r2/voyager/refresh", body: change, session: session)
+        let change = try KakaRemoteClient.json(["icon": fileURL.absoluteString])
+        _ = try await KakaAccountStore.shared.call(path: "/_v2/user/update", body: change, session: session)
         return try KakaRemoteClient.json(["portrait": fileURL.absoluteString])
     }
 
@@ -99,7 +99,7 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
               contentType.range(of: #"^[a-z0-9]+/[a-z0-9.+-]+$"#, options: .regularExpression) != nil else { throw Failure.image }
         guard stillValid() else { throw CancellationError() }
         let credentials = try await KakaAccountStore.shared.call(
-            path: "/r2/voyager/storage-vector", body: Data("{}".utf8), session: session
+            path: "/_v2/user/ossParam", body: Data("{}".utf8), session: session
         )
         let permit = try Permit(KakaRemoteClient.object(credentials))
         let ownerFolder = String(account)

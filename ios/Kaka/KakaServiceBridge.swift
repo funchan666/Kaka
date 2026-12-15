@@ -19,12 +19,12 @@ enum KakaServiceBridge {
     }
 
     private static let routes: [String: Route] = [
-        "listLiveRooms": Route("/nebula/broadcast/reels", ["stagePage", "folioScale", "desertSector"]),
-        "listLiveRoomsByRegion": Route("/nebula/stream/reservoir", ["stagePage", "folioScale", "desertSector", "castTerritories"]),
-        "listLiveRegions": Route("/horizon/sector", ["signalKind"]),
-        "getLiveRoom": Route("/nebula/studio/retrieve", ["habitatTag"]),
-        "live.condition": Route("/broadcast/studio/condition", ["venueKey"]),
-        "live.entryEffect": Route("/nebula/launch/flare", ["hostIdentity"]),
+        "listLiveRooms": Route("/_v2/discover/live/list", ["currentPage", "pageSize", "isMiddleEast"]),
+        "listLiveRoomsByRegion": Route("/_v2/discover/live/pool", ["currentPage", "pageSize", "isMiddleEast", "countryIds"]),
+        "listLiveRegions": Route("/_v2/discover/country", ["type"]),
+        "getLiveRoom": Route("/_v2/discover/live/room/get", ["roomId"]),
+        "live.condition": Route("/_v2/live/room-status", ["channelId"]),
+        "live.entryEffect": Route("/_v2/discover/live/openEffect", ["anchorUserId"]),
         "listVoiceRooms": Route("/_v2/party/room/list", ["pageSize", "version"],
                                optional: ["languageCode", "queryParam", "snapshotId", "offset"]),
         "voice.followed": Route("/_v2/party/room/followed/list", ["pageSize"], optional: ["offset"]),
@@ -73,30 +73,30 @@ enum KakaServiceBridge {
                                                  ["roomId", "yxRoomId", "roomTempId", "seatIndex", "targetUserId", "operatorType"]),
         "voice.invitation.candidates": Route("/_v2/party/room/getRecommendInviteList", ["roomId", "pageSize"], optional: ["offset"]),
         "voice.invitation.send": Route("/_v2/party/room/inviteUserRoom", ["roomId", "inviteYxAccIds"]),
-        "listFollowing": Route("/r2/voyager/constellation", ["signalKind"]),
-        "getHost": Route("/r2/voyager/identity-slate", ["voyagerBadge"]),
-        "getHostPortrait": Route("/beacon/portrait", ["voyagerBadge"]),
-        "getHostPresence": Route("/beacon/relay/quantum-scan-id", ["voyagerBadges"]),
-        "setRelationship": Route("/r2/voyager/track/traveler", ["fanHandle", "supportMode"]),
-        "reportUser": Route("/nebula/echo/archive", ["castEmblem", "reviewMode"], optional: ["habitatTag", "astralAdvice"]),
-        "profile.read": Route("/r2/voyager/brief"),
-        "profile.update": Route("/r2/voyager/refresh", ["nickname", "cipherSeal"]),
-        "support.faq": Route("/r2/voyager/liaison/anomalies"),
-        "gift.backpack": Route("/comet/satchel/inventory", ["horizon", "folio", "folioScale"]),
-        "ranking.directory": Route("/horizon/nexus/grade", ["stageFormat", "orbitCycle"]),
-        "ranking.liveRoom": Route("/nebula/broadcast/standing", ["habitatTag", "orbitGrade"]),
+        "listFollowing": Route("/_v2/user/relations", ["type"]),
+        "getHost": Route("/_v2/user/personalCard", ["userId"]),
+        "getHostPortrait": Route("/_v2/anchor/detail", ["userId"]),
+        "getHostPresence": Route("/_v2/anchor/batchQueryYxStatByUid", ["userIds"]),
+        "setRelationship": Route("/_v2/user/followUser", ["followUserId", "followType"]),
+        "reportUser": Route("/_v2/feedback/save", ["targetUserId", "feedbackType"], optional: ["roomId", "suggestion"]),
+        "profile.read": Route("/_v2/user/info"),
+        "profile.update": Route("/_v2/user/update", ["nickname", "signature"]),
+        "support.faq": Route("/_v2/user/customer/problems"),
+        "gift.backpack": Route("/_v2/gift/backpack/list", ["scene", "page", "pageSize"]),
+        "ranking.directory": Route("/_v2/discover/home/rank", ["boardType", "period"]),
+        "ranking.liveRoom": Route("/_v2/discover/live/rank", ["roomId", "rankType"]),
         "ranking.voice.honor": Route("/_v2/party/room/rank/getHonorRanks", ["roomId", "rankType"]),
         "ranking.voice.contribution": Route("/_v2/party/room/rank/getContributionRanks", ["roomId", "rankType"]),
         "ranking.voice.charm": Route("/_v2/party/room/rank/getCharmRanks", ["rankType"]),
         "ranking.voice.room": Route("/_v2/party/room/rank/getRoomRanks", ["rankType"]),
         "ranking.voice.wealth": Route("/_v2/party/room/rank/getUserRichRanks", ["rankType"]),
         "ranking.voice.family": Route("/_v2/party/room/rank/getPartyRichRanks", ["rankType"]),
-        "audience.live": Route("/v2/scan/stream/assembly", ["habitatTag"]),
-        "directory.campaigns": Route("/beacon/bulletin/gallery", ["cosmicModes"]),
-        "directory.peopleSuggestions": Route("/nebula/scan/suggestions", ["stageRule", "signalKind", "folioIndex", "folioScale"]),
-        "directory.peopleSearch": Route("/nebula/scan/query", ["stageRule", "signalKind", "folioIndex", "folioScale"]),
-        "directory.newHosts": Route("/horizon/host/present", ["stagePage", "folioScale"], optional: ["encoreToken"]),
-        "live.wishlist": Route("/nebula/fan/requests", ["habitatTag"]),
+        "audience.live": Route("/_v2/discover/live/audience", ["roomId"]),
+        "directory.campaigns": Route("/_v2/home/banner/list", ["types"]),
+        "directory.peopleSuggestions": Route("/_v2/discover/search/recommend", ["condition", "type", "pageNum", "pageSize"]),
+        "directory.peopleSearch": Route("/_v2/discover/search", ["condition", "type", "pageNum", "pageSize"]),
+        "directory.newHosts": Route("/_v2/discover/anchor/new", ["currentPage", "pageSize"], optional: ["countryIds"]),
+        "live.wishlist": Route("/_v2/discover/live/wishlist", ["roomId"]),
     ]
 
     private static let commerceOperations: Set<String> = [
@@ -129,7 +129,7 @@ enum KakaServiceBridge {
         if operation == "profile.update" {
             guard let name = input["nickname"] as? String, (1...24).contains(name.utf16.count),
                   !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                  let bio = input["cipherSeal"] as? String, bio.utf16.count <= 120 else {
+                  let bio = input["signature"] as? String, bio.utf16.count <= 120 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         }
@@ -150,28 +150,28 @@ enum KakaServiceBridge {
         }
         switch operation {
         case "getHostPortrait":
-            guard let id = KakaRemoteClient.userID(input["voyagerBadge"]), id > 0 else {
+            guard let id = KakaRemoteClient.userID(input["userId"]), id > 0 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "getHostPresence":
-            guard let ids = input["voyagerBadges"] as? [Int64], ids.count == 1, let id = ids.first, id > 0 else {
+            guard let ids = input["userIds"] as? [Int64], ids.count == 1, let id = ids.first, id > 0 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "live.condition":
-            guard let channel = input["venueKey"] as? String, (1...64).contains(channel.utf8.count),
+            guard let channel = input["channelId"] as? String, (1...64).contains(channel.utf8.count),
                   channel.rangeOfCharacter(from: .controlCharacters) == nil else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "live.entryEffect":
-            guard let host = KakaRemoteClient.userID(input["hostIdentity"]), host > 0 else {
+            guard let host = KakaRemoteClient.userID(input["anchorUserId"]), host > 0 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "listLiveRegions":
-            guard KakaRemoteClient.userID(input["signalKind"]) == 1 else { throw KakaAccountStore.Failure.invalidInput }
+            guard KakaRemoteClient.userID(input["type"]) == 1 else { throw KakaAccountStore.Failure.invalidInput }
         case "listLiveRoomsByRegion":
-            guard let region = input["castTerritories"] as? String, let id = Int64(region), id > 0,
-                  String(id) == region, let page = input["stagePage"] as? Int, page > 0,
-                  input["folioScale"] as? Int == 10, input["desertSector"] as? Bool == false else {
+            guard let region = input["countryIds"] as? String, let id = Int64(region), id > 0,
+                  String(id) == region, let page = input["currentPage"] as? Int, page > 0,
+                  input["pageSize"] as? Int == 10, input["isMiddleEast"] as? Bool == false else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "voice.creation.layouts":
@@ -179,16 +179,16 @@ enum KakaServiceBridge {
         case let voice where voice.hasPrefix("voice.management.") || voice.hasPrefix("voice.invitation."):
             try validateVoiceRoom(voice, input: input)
         case "ranking.directory":
-            guard let board = input["stageFormat"] as? String, ["wealth", "anchor"].contains(board),
-                  let period = input["orbitCycle"] as? String, ["day", "week", "month"].contains(period) else {
+            guard let board = input["boardType"] as? String, ["wealth", "anchor"].contains(board),
+                  let period = input["period"] as? String, ["day", "week", "month"].contains(period) else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "ranking.liveRoom", "audience.live", "live.wishlist":
-            guard let room = KakaRemoteClient.userID(input["habitatTag"]), room > 0 else {
+            guard let room = KakaRemoteClient.userID(input["roomId"]), room > 0 else {
                 throw KakaAccountStore.Failure.invalidInput
             }
             if operation == "ranking.liveRoom" {
-                guard let period = input["orbitGrade"] as? String, ["now", "today", "week"].contains(period) else {
+                guard let period = input["rankType"] as? String, ["now", "today", "week"].contains(period) else {
                     throw KakaAccountStore.Failure.invalidInput
                 }
             }
@@ -198,31 +198,31 @@ enum KakaServiceBridge {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "directory.campaigns":
-            guard let items = input["cosmicModes"] as? [Int], items == [2] else {
+            guard let items = input["types"] as? [Int], items == [2] else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "directory.peopleSuggestions", "directory.peopleSearch":
-            guard let query = input["stageRule"] as? String, query.utf8.count <= 256,
+            guard let query = input["condition"] as? String, query.utf8.count <= 256,
                   query.rangeOfCharacter(from: .controlCharacters) == nil,
                   query.isEmpty == (operation == "directory.peopleSuggestions"),
-                  let page = input["folioIndex"] as? Int, page > 0,
-                  let pageSize = input["folioScale"] as? Int, (1...20).contains(pageSize) else {
+                  let page = input["pageNum"] as? Int, page > 0,
+                  let pageSize = input["pageSize"] as? Int, (1...20).contains(pageSize) else {
                 throw KakaAccountStore.Failure.invalidInput
             }
             let isID = !query.isEmpty && query.utf8.allSatisfy { (48...57).contains($0) }
             guard (!isID || (Int64(query) ?? 0) > 0),
-                  (input["signalKind"] as? String) == (isID ? "0" : "1") else {
+                  (input["type"] as? String) == (isID ? "0" : "1") else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "directory.newHosts":
-            guard let page = input["stagePage"] as? Int, page > 0,
-                  input["folioScale"] as? Int == 10,
-                  input["encoreToken"].map({ (KakaRemoteClient.userID($0) ?? 0) > 0 }) ?? true else {
+            guard let page = input["currentPage"] as? Int, page > 0,
+                  input["pageSize"] as? Int == 10,
+                  input["countryIds"].map({ (KakaRemoteClient.userID($0) ?? 0) > 0 }) ?? true else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         case "gift.backpack":
-            guard input["horizon"] as? String == "", let page = KakaRemoteClient.userID(input["folio"]), page > 0,
-                  let size = KakaRemoteClient.userID(input["folioScale"]), (1...100).contains(size) else {
+            guard input["scene"] as? String == "", let page = KakaRemoteClient.userID(input["page"]), page > 0,
+                  let size = KakaRemoteClient.userID(input["pageSize"]), (1...100).contains(size) else {
                 throw KakaAccountStore.Failure.invalidInput
             }
         default:

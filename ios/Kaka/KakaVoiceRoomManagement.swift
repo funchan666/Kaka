@@ -101,7 +101,11 @@ struct KakaVoiceManagementContext: Equatable {
         let result = try await store.request("voice.creation.backgrounds")
         guard state(in: store) != nil else { throw CancellationError() }
         guard result is [String: Any] || result is [[String: Any]] else { throw KakaRemoteClient.Fault.response }
-        return KakaVoiceCreation.backgrounds(KakaRoomFields.rows(result, keys: ["rows", "records", "list", "data", "result", "items"]))
+        let current = KakaVoiceCreation.backgrounds(KakaRoomFields.rows(result, keys: ["rows", "records", "list", "data", "result", "items"]))
+        guard current.isEmpty else { return current }
+        let fallback = try await store.request(.partyRoomGetBgImages(pageSize: 20))
+        guard state(in: store) != nil else { throw CancellationError() }
+        return KakaVoiceCreation.backgrounds(KakaRoomFields.rows(fallback, keys: ["rows"]))
     }
 
     @MainActor
@@ -782,10 +786,10 @@ extension KakaVoiceManagementContext {
         let profile = try await store.request("profile.read")
         guard let room = state(in: store) else { throw CancellationError() }
         guard let person = profile as? [String: Any] else { throw KakaRemoteClient.Fault.response }
-        if let reported = KakaRoomFields.id(person, keys: ["voyagerBadge"]), reported != user {
+        if let reported = KakaRoomFields.id(person, keys: ["userId"]), reported != user {
             throw KakaRemoteClient.Fault.response
         }
-        let level = ["voyagerRank", "orbitTier", "beaconGrade"].lazy.compactMap { KakaRemoteClient.userID(person[$0]) }.first ?? 0
+        let level = ["userLevel", "level", "realUserLevel"].lazy.compactMap { KakaRemoteClient.userID(person[$0]) }.first ?? 0
         let rows = KakaRoomFields.rows(result, keys: ["rows", "records", "list", "data", "result", "items"])
         return LayoutOptions(templates: KakaVoiceCreation.layouts(rows), level: max(0, level), currentID: room.templateID)
     }

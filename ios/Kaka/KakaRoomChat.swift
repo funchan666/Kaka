@@ -139,8 +139,8 @@ final class KakaRoomChat {
             try Task.checkCancellation()
             return InboxRecipient(id: account, name: contact.name, hostID: nil)
         }
-        let body = try KakaRemoteClient.json(["relayCode": account])
-        let data = try await KakaAccountStore.shared.call(path: "/beacon/portrait", body: body, session: session)
+        let body = try KakaRemoteClient.json(["yxAccid": account])
+        let data = try await KakaAccountStore.shared.call(path: "/_v2/anchor/detail", body: body, session: session)
         guard let host = KakaNativeHost.parse(try KakaRemoteClient.object(data)), host.id != identity.userID else {
             throw KakaAccountStore.Failure.unavailable
         }
@@ -185,6 +185,7 @@ final class KakaRoomChat {
         case voiceClosed(String)
         case voiceRelocked(time: TimeInterval)
         case voiceSeatsChanged
+        case seatInvitation(id: String, seat: Int64, template: Int64?)
         case voiceSeatApprovalChanged(Bool)
         case voiceBackdropChanged
         case gift(label: String, artwork: URL?, effect: URL?, time: TimeInterval)
@@ -430,6 +431,14 @@ final class KakaRoomChat {
         #endif
     }
 
+    func approveMessageRate(_ rate: String, session: UUID, visit: UUID) {
+        #if canImport(NIMSDK)
+        guard let channel = direct, channel.visit.session == session, channel.visit.id == visit,
+              channel.rate == rate, !rate.isEmpty else { return }
+        channel.approvedRate = rate
+        #endif
+    }
+
     func performDirect(operation: String, input: [String: Any], session: UUID) async throws -> Data {
         #if canImport(NIMSDK)
         var fields: Set<String> = operation == "directChat.send" ? ["userID", "visit", "text"] : ["userID", "visit"]
@@ -514,6 +523,9 @@ final class KakaRoomChat {
         if active, !blocked, let channel, let membership { markDirectRead(channel, membership: membership) }
         return try JSONEncoder().encode(DirectSnapshot(connected: active, canSend: active && !blocked && channel?.eligible == true,
                                                        blocked: blocked, revision: (channel?.revision ?? 0) + auth.blockRevision,
+                                                       callUnlocked: !blocked && channel?.callUnlocked == true,
+                                                       rate: blocked ? nil : channel?.rate,
+                                                       approved: channel?.approvedRate == channel?.rate,
                                                        messages: blocked ? [] : channel?.messages ?? []))
     }
     #endif
@@ -731,6 +743,8 @@ final class KakaRoomChat {
         let photoURL: URL?
         let voiceURL: URL?
         let voiceMilliseconds: Int?
+        private(set) var privateId: Int64?
+        private(set) var recordId: Int64?
 
         init?(_ source: V2NIMMessage, membership: Membership) {
             guard source.conversationId == membership.conversation,
@@ -777,6 +791,18 @@ final class KakaRoomChat {
                 guard membership.allowsHostContent,
                       let document = Self.document(source.attachment?.raw) ?? Self.document(source.serverExtension) else { return nil }
                 let data = (document["data"] as? [String: Any]) ?? Self.document(document["data"] as? String) ?? document
+                if !own, let resource = KakaRemoteClient.userID(data["privateId"]), resource > 0,
+                   let record = KakaRemoteClient.userID(data["recordId"]), record > 0 {
+                    privateId = resource
+                    recordId = record
+                    text = "Private media"
+                    giftImage = nil
+                    giftQuantity = nil
+                    photoURL = nil
+                    voiceURL = nil
+                    voiceMilliseconds = nil
+                    return
+                }
                 let type = KakaRemoteClient.userID(document["attachType"])
                 guard type.map({ [50, 66, 88, 89].contains($0) }) == true
                         || document["type"] as? String == "im_gift" || document["attachType"] as? String == "SEND_GIFT"
@@ -814,6 +840,9 @@ final class KakaRoomChat {
         let canSend: Bool
         let blocked: Bool
         let revision: Int
+        let callUnlocked: Bool
+        let rate: String?
+        let approved: Bool
         let messages: [DirectRecord]
     }
 
@@ -843,6 +872,9 @@ final class KakaRoomChat {
         var messages: [DirectRecord] = []
         var revision = 0
         var eligible = false
+        var callUnlocked = false
+        var rate: String?
+        var approvedRate: String?
         var sending = false
         var markedThrough: String?
 
@@ -856,7 +888,9 @@ final class KakaRoomChat {
         do {
             let person: Peer
             switch target.recipient {
-            case .host(let id): person = try await Self.resolvePeer(id, session: target.session)
+            case .host(let id):
+                person = try await Self.resolvePeer(id, session: target.session)
+                channel.rate = try await messageRate(session: target.session)
             case .support: person = try await Self.resolveSupport(session: target.session, expectedAccount: target.expectedAccount)
             }
             try await ChatSignIn.shared.refreshBlocks(session: target.session)
@@ -888,7 +922,7 @@ final class KakaRoomChat {
             else { channel.eligible = try await directEligibility(membership, session: target.session) }
             _ = try await KakaAccountStore.shared.remoteUserID(session: target.session)
             guard direct === channel else { throw KakaAccountStore.Failure.unavailable }
-            recordDirect(fetched, generation: generation)
+            recordDirect(fetched, generation: generation, history: true)
         } catch {
             if direct === channel { closeDirect() }
             throw error
@@ -910,12 +944,12 @@ final class KakaRoomChat {
         let signIn = ChatSignIn.shared
         guard signIn.isSignedIn(session: session, account: peer.viewer),
               !signIn.blockedAccounts(session: session).contains(peer.account) else { return false }
-        let payload = try JSONSerialization.data(withJSONObject: ["relayCode": peer.account])
-        async let theirs = KakaAccountStore.shared.call(path: "/r2/voyager/veil/beacon-scan", body: payload, session: session)
-        async let ours = KakaAccountStore.shared.call(path: "/r2/voyager/veil/self-scan", body: payload, session: session)
+        let payload = try JSONSerialization.data(withJSONObject: ["yxAccid": peer.account])
+        async let theirs = KakaAccountStore.shared.call(path: "/_v2/user/block/anchor-check", body: payload, session: session)
+        async let ours = KakaAccountStore.shared.call(path: "/_v2/user/block/self-check", body: payload, session: session)
         let (fromPeer, fromUser) = try await (theirs, ours)
-        guard let peerLocked = try KakaRemoteClient.object(fromPeer)["curtainLocked"] as? Bool,
-              let userLocked = try KakaRemoteClient.object(fromUser)["curtainLocked"] as? Bool else {
+        guard let peerLocked = try KakaRemoteClient.object(fromPeer)["blocked"] as? Bool,
+              let userLocked = try KakaRemoteClient.object(fromUser)["blocked"] as? Bool else {
             throw KakaAccountStore.Failure.rejected
         }
         return !peerLocked && !userLocked
@@ -943,6 +977,13 @@ final class KakaRoomChat {
         case text(String)
         case photo(KakaChatPhoto)
         case voice(KakaChatVoiceClip)
+    }
+
+    private func messageRate(session: UUID) async throws -> String? {
+        let config = try await KakaV2API(session: session).configSysParams().paidMessageConfig
+        guard config?.isPayMessage == true else { return nil }
+        let price = config?.msgPrice ?? 10
+        return price > 0 ? NSDecimalNumber(decimal: price).stringValue : nil
     }
 
     private func sendDirect(_ outbound: DirectOutbound, channel: DirectChannel) async throws {
@@ -1008,25 +1049,76 @@ final class KakaRoomChat {
             mediaFile = file
         }
         defer { if let mediaFile { try? FileManager.default.removeItem(at: mediaFile) } }
-        let accepted: DirectRecord = try await SDKCallback.perform(timeout: mediaFile == nil ? 12_000_000_000 : 90_000_000_000) { completion in
-            NIMSDK.shared().v2MessageService.send(message, conversationId: membership.conversation, params: parameters,
-                                                  success: { result in
-                guard let sent = result.message, let line = DirectRecord(sent, membership: membership), line.own else {
-                    completion(.failure(.rejected))
-                    return
-                }
-                completion(.success(line))
-            }, failure: { _ in completion(.failure(.rejected)) }, progress: nil)
+        let api = KakaV2API(session: session)
+        var restoreLegacyCredit = false
+        if case .host(let recipient) = channel.visit.recipient {
+            let rate = try await messageRate(session: session)
+            guard direct === channel, !Task.isCancelled else { throw KakaAccountStore.Failure.unavailable }
+            if rate != channel.rate {
+                channel.rate = rate
+                channel.approvedRate = nil
+            }
+            if let rate {
+                guard channel.approvedRate == rate else { throw KakaAccountStore.Failure.rejected }
+                let charge = try await api.imCost(anchorId: recipient)
+                guard charge.success == true else { throw KakaAccountStore.Failure.rejected }
+                restoreLegacyCredit = charge.Free == true && charge.deductionType == nil
+            }
+        }
+        let accepted: DirectRecord
+        do {
+            guard direct === channel, !Task.isCancelled, auth.isSignedIn(session: session, account: membership.viewer),
+                  !auth.blockedAccounts(session: session).contains(membership.account) else {
+                throw KakaAccountStore.Failure.rejected
+            }
+            accepted = try await SDKCallback.perform(timeout: mediaFile == nil ? 12_000_000_000 : 90_000_000_000) { completion in
+                NIMSDK.shared().v2MessageService.send(message, conversationId: membership.conversation, params: parameters,
+                                                      success: { result in
+                    guard let sent = result.message, let line = DirectRecord(sent, membership: membership), line.own else {
+                        completion(.failure(.network))
+                        return
+                    }
+                    completion(.success(line))
+                }, failure: { _ in completion(.failure(.rejected)) }, progress: nil)
+            }
+        } catch {
+            // A timeout is ambiguous. Never refund a card, diamonds, or a message that might have arrived.
+            if restoreLegacyCredit, (error as? KakaAccountStore.Failure) == .rejected {
+                _ = try? await api.imRestoreFreeUsageLimit(userYxAccid: membership.account)
+            }
+            throw error
         }
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         guard direct === channel else { throw KakaAccountStore.Failure.unavailable }
         recordDirect([accepted], generation: channel.generation)
     }
 
-    private func recordDirect(_ values: [DirectRecord], generation: UUID) {
+    private func recordDirect(_ values: [DirectRecord], generation: UUID, history: Bool = false) {
         guard let channel = direct, channel.generation == generation, !values.isEmpty else { return }
         var indexed = Dictionary(uniqueKeysWithValues: channel.messages.map { ($0.id, $0) })
-        for value in values { indexed[value.id] = value }
+        for value in values {
+            if !history, indexed[value.id] == nil, value.giftQuantity == nil,
+               case .host(let host) = channel.visit.recipient, host > 0 {
+                let time = value.timestamp < 10_000_000_000 ? value.timestamp * 1000 : value.timestamp
+                if time > 0, time < 253_402_300_800_000 {
+                    Task { @MainActor [weak self] in
+                        let api = KakaV2API(session: channel.visit.session)
+                        if value.own {
+                            _ = try? await api.userReportContact(anchorId: host, messageId: value.id)
+                        }
+                        guard let response = try? await api.callUnlockMessage(anchorId: host, fromUser: value.own,
+                            messageId: value.id, sentAt: Int64(time)), response.raw as? Bool == true,
+                            self?.direct === channel, !channel.callUnlocked else { return }
+                        let notice = try? await api.callUnlockClaimNotice()
+                        if notice?.raw as? Bool == true, self?.direct === channel {
+                            channel.callUnlocked = true
+                            channel.revision += 1
+                        }
+                    }
+                }
+            }
+            indexed[value.id] = value
+        }
         let sorted = indexed.values.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
         let next = Array(sorted.suffix(50))
         if channel.messages != next {
@@ -1058,18 +1150,18 @@ final class KakaRoomChat {
     private static func resolvePeer(_ userID: Int64, session: UUID) async throws -> Peer {
         let identity = try await KakaAccountStore.shared.roomMessagingIdentity(session: session)
         guard userID > 0, userID != identity.userID else { throw KakaAccountStore.Failure.invalidInput }
-        let body = try JSONSerialization.data(withJSONObject: ["voyagerBadge": userID])
-        let data = try await KakaAccountStore.shared.call(path: "/r2/voyager/identity-slate", body: body, session: session)
+        let body = try JSONSerialization.data(withJSONObject: ["userId": userID])
+        let data = try await KakaAccountStore.shared.call(path: "/_v2/user/personalCard", body: body, session: session)
         let profile = try KakaRemoteClient.object(data)
-        guard let account = profile["relayCode"] as? String, !account.isEmpty, account != identity.account else {
+        guard let account = profile["yxAccid"] as? String, !account.isEmpty, account != identity.account else {
             throw KakaAccountStore.Failure.unavailable
         }
-        if let marker = profile["voyagerBadge"], KakaRemoteClient.userID(marker) != userID {
+        if let marker = profile["userId"], KakaRemoteClient.userID(marker) != userID {
             throw KakaAccountStore.Failure.rejected
         }
         try await ChatSignIn.shared.prepare(session: session, identity: identity)
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
-        let name = (profile["castMoniker"] as? String ?? profile["nickname"] as? String ?? "")
+        let name = (profile["nickName"] as? String ?? profile["nickname"] as? String ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return Peer(account: account, nickname: name.isEmpty ? "Artist" : String(name.prefix(48)), viewer: identity.account)
     }
@@ -1086,11 +1178,11 @@ final class KakaRoomChat {
     }
 
     private static func supportContacts(session: UUID) async throws -> [(account: String, name: String)] {
-        let data = try await KakaAccountStore.shared.call(path: "/r2/voyager/liaison/console", body: Data("{}".utf8), session: session)
+        let data = try await KakaAccountStore.shared.call(path: "/_v2/user/customer-service", body: Data("{}".utf8), session: session)
         let result = try KakaRemoteClient.object(data)
-        return KakaRoomFields.rows(result, keys: ["gridBands"]).prefix(200).compactMap { row in
-            guard KakaRemoteClient.userID(row["signalCondition"]) == 1,
-                  let account = row["transitMark"] as? String, !account.isEmpty, account.utf8.count <= 128,
+        return KakaRoomFields.rows(result, keys: ["rows"]).prefix(200).compactMap { row in
+            guard KakaRemoteClient.userID(row["state"]) == 1,
+                  let account = row["imId"] as? String, !account.isEmpty, account.utf8.count <= 128,
                   account.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil else { return nil }
             let name = (row["nickname"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return (account: account, name: name.isEmpty ? "Support" : String(name.prefix(48)))
@@ -1193,19 +1285,19 @@ final class KakaRoomChat {
         if visit.kind == "voice" {
             identifier = voiceRoom(visit.session, visit.serverID)
         } else if visit.kind == "public" {
-            let data = try await KakaAccountStore.shared.call(path: "/signal/public/forum-key", body: Data("{}".utf8), session: visit.session)
+            let data = try await KakaAccountStore.shared.call(path: "/_v2/im/publicChatroomId", body: Data("{}".utf8), session: visit.session)
             let fields = try KakaRemoteClient.object(data)
-            identifier = fields["habitatTag"] as? String
-                ?? KakaRemoteClient.userID(fields["habitatTag"]).map(String.init)
+            identifier = fields["roomId"] as? String
+                ?? KakaRemoteClient.userID(fields["roomId"]).map(String.init)
         } else {
-            let body = try JSONSerialization.data(withJSONObject: ["habitatTag": visit.serverID])
-            let data = try await KakaAccountStore.shared.call(path: "/nebula/studio/retrieve", body: body, session: visit.session)
+            let body = try JSONSerialization.data(withJSONObject: ["roomId": visit.serverID])
+            let data = try await KakaAccountStore.shared.call(path: "/_v2/discover/live/room/get", body: body, session: visit.session)
             let detail = try KakaRemoteClient.object(data)
-            let records = [detail, detail["venueBrief"] as? [String: Any]].compactMap { $0 }
+            let records = [detail, detail["detail"] as? [String: Any]].compactMap { $0 }
             guard let matching = records.first(where: {
-                KakaRoomFields.id($0, keys: ["habitatTag", "orbitMark"]) == visit.serverID
+                KakaRoomFields.id($0, keys: ["roomId", "id"]) == visit.serverID
             }) else { throw KakaAccountStore.Failure.unavailable }
-            let field = matching["chamberGlyph"] ?? detail["chamberGlyph"]
+            let field = matching["yxRoomId"] ?? detail["yxRoomId"]
             identifier = field as? String ?? KakaRemoteClient.userID(field).map(String.init)
         }
         guard let identifier, identifier.utf8.count <= 128,
@@ -1250,6 +1342,14 @@ final class KakaRoomChat {
         _ = try await KakaAccountStore.shared.remoteUserID(session: visit.session)
         try check(lease)
         ingest([row], lease: lease)
+        // Only report a confirmed public room post. Task failures must never resend a message.
+        if visit.kind == "voice" || visit.kind == "live" {
+            Task {
+                let request = try? (visit.kind == "voice" ? KakaV2Request.taskReportPartyPublicChat(content: text)
+                                                          : KakaV2Request.taskReportPublicChat(content: text))
+                if let request { _ = try? await KakaAccountStore.shared.call(request, session: visit.session) }
+            }
+        }
     }
 
     private func expressionVisit(roomID: Int64, session: UUID, visit: UUID, seat: Int64) throws -> Visit {
@@ -1366,7 +1466,8 @@ fileprivate struct ChatLine: Encodable, Equatable, Sendable {
     let timestamp: Double
     var own = false
 
-    private enum CodingKeys: String, CodingKey { case id, name, text, timestamp, own }
+    let msgIdServer: String?
+    private enum CodingKeys: String, CodingKey { case id, name, text, timestamp, own, author, msgIdServer }
 
     init?(_ message: V2NIMChatroomMessage) {
         guard message.messageType.rawValue == 0, let room = message.roomId, let author = message.senderId,
@@ -1376,6 +1477,13 @@ fileprivate struct ChatLine: Encodable, Equatable, Sendable {
         self.room = room
         self.author = author
         self.id = id
+        // Only forward an explicit server reference. The SDK client UUID is never a recall token.
+        if let ext = message.serverExtension, ext.utf8.count <= 16384,
+           let fields = try? KakaRemoteClient.object(Data(ext.utf8)),
+           let reference = fields["msgIdServer"] as? String, reference != id,
+           !reference.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, reference.utf8.count <= 128 {
+            msgIdServer = reference
+        } else { msgIdServer = nil }
         let nickname = message.userInfoConfig?.senderNick?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         name = nickname.isEmpty ? "Listener" : String(nickname.prefix(48))
         text = String(value.prefix(280))
@@ -1756,7 +1864,7 @@ private final class ChatSignIn {
         switch type {
         case 6: receiveRecharge(message, document: document, data: data)
         case -1: receiveCallText(message, document: document, data: data)
-        case 50, 66, 80, 88, 89, 1001, 1003, 1004, 1007, 1008, 1009, 1012, 1015, 1016, 1017, 1018, 1021, 1025:
+        case 50, 66, 80, 88, 89, 1001, 1003, 1004, 1007, 1008, 1009, 1012, 1015, 1016, 1017, 1018, 1021, 1025, 1040:
             receiveRoomNotice(message, data: data, type: type)
         default: break
         }
@@ -1801,6 +1909,13 @@ private final class ChatSignIn {
             return
         }
         switch type {
+        case 1040:
+            // Only directed SDK notifications from the verified room sender reach this case.
+            guard observer.isVoice, let invitation = data["inviteId"] as? String, !invitation.isEmpty,
+                  let seat = KakaRemoteClient.userID(data["seatIndex"]), seat > 0 else { return }
+            if let target = data["targetUserId"], KakaRemoteClient.userID(target) != observer.userID { return }
+            observer.receive(.seatInvitation(id: invitation, seat: seat, template: KakaRemoteClient.userID(data["roomTempId"])))
+            return
         case 1016:
             if observer.isVoice {
                 let seconds = time > 100_000_000_000 ? time / 1000 : time
@@ -1884,16 +1999,11 @@ private final class ChatSignIn {
 
     func setBlocked(_ account: String, blocked value: Bool, session: UUID) async throws {
         guard owner == session else { throw KakaAccountStore.Failure.unavailable }
-        let _: Bool = try await SDKCallback.perform { completion in
-            let service = NIMSDK.shared().v2UserService
-            if value {
-                service.addUser(toBlockList: account, success: { completion(.success(true)) },
-                                failure: { _ in completion(.failure(.rejected)) })
-            } else {
-                service.removeUser(fromBlockList: account, success: { completion(.success(true)) },
-                                   failure: { _ in completion(.failure(.rejected)) })
-            }
-        }
+        // The V2 service updates both the app blacklist and NIM. Only mirror a confirmed change here.
+        let operation = try value ? KakaV2Request.userBlockAdd(yxAccid: account, type: 1)
+                                  : KakaV2Request.userBlockRemove(yxAccid: account, type: 1)
+        let result = try await KakaAccountStore.shared.call(operation, session: session)
+        guard result != Data("false".utf8) else { throw KakaAccountStore.Failure.rejected }
         guard owner == session else { throw KakaAccountStore.Failure.unavailable }
         replaceBlocks(value ? blocked.union([account]) : blocked.subtracting([account]))
     }

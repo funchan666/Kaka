@@ -107,7 +107,7 @@ private struct KakaVerseScore: Equatable {
     }
 }
 
-private struct KakaStudioButton: View {
+struct KakaStudioButton: View {
     let title: String
     var icon: String? = nil
     var emphasis = false
@@ -908,7 +908,7 @@ private struct KakaProfileIdentity<Accessory: View>: View {
 
 struct KakaNativeProfileView: View {
     private enum Panel: String, Identifiable {
-        case edit, account, wallet, help, messages
+        case edit, account, wallet, help, messages, community
         var id: String { rawValue }
     }
 
@@ -1002,6 +1002,8 @@ struct KakaNativeProfileView: View {
                 KakaStudioWalletView()
             case .help:
                 KakaStudioHelpView()
+            case .community:
+                KakaMemberCenter()
             case .messages:
                 KakaInbox()
             }
@@ -1160,6 +1162,8 @@ struct KakaNativeProfileView: View {
                 .padding(.bottom, 8)
             profileLink("Messages", icon: "line-chat.png") { panel = .messages }
             rowDivider.padding(.leading, 36)
+            profileLink("Community & collections", icon: "line-bookmark.png") { panel = .community }
+            rowDivider.padding(.leading, 36)
             profileLink("Account settings", icon: "line-sliders.png") { panel = .account }
             rowDivider.padding(.leading, 36)
             profileLink("Wallet & rewards", icon: "line-wallet.png") { panel = .wallet }
@@ -1203,8 +1207,8 @@ struct KakaNativeProfileView: View {
             guard !Task.isCancelled, store.session?.token == token else { return }
             let name = (value?["nickname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             remoteName = name?.isEmpty == false ? name : nil
-            remoteBio = value?["cipherSeal"] as? String
-            portrait = KakaStudioCopy.remoteURL(value?["cometGlyph"])
+            remoteBio = value?["signature"] as? String
+            portrait = KakaStudioCopy.remoteURL(value?["icon"])
         } catch {
             if !Task.isCancelled, store.session?.token == token { self.error = store.message(error) }
         }
@@ -1237,7 +1241,7 @@ struct KakaNativeProfileView: View {
     }
 }
 
-private struct KakaStudioRow: View {
+struct KakaStudioRow: View {
     let title: String
     var detail: String? = nil
     let icon: String?
@@ -1359,7 +1363,7 @@ private struct KakaStudioProfileEditor: View {
         error = ""
         defer { busy = false }
         do {
-            _ = try await store.request("profile.update", ["nickname": name, "cipherSeal": bio])
+            _ = try await store.request("profile.update", ["nickname": name, "signature": bio])
             guard store.session?.token == token else { return }
             changed(name, bio)
             try await store.updateRecord { $0["profile"] = ["name": name, "bio": bio, "style": style] }
@@ -1396,10 +1400,9 @@ private struct KakaStudioProfileEditor: View {
 private struct KakaStudioAccountView: View {
     @EnvironmentObject private var store: KakaNativeStore
     @ObservedObject private var notifications = KakaPushNotifications.shared
-    @AppStorage(KakaCallPreferences.incomingEnabled) private var acceptsCalls = true
     @State private var selectedPolicy: KakaNativePolicy?
     @State private var decision: KakaStudioDecision?
-    @State private var showingCallHistory = false
+    @State private var showingBinding = false
     @State private var busy = false
     @State private var error = ""
 
@@ -1408,12 +1411,9 @@ private struct KakaStudioAccountView: View {
             if let session = store.session {
                 Text(verbatim: session.email ?? "ID \(session.userID)").font(.subheadline).foregroundStyle(KakaTheme.muted)
             }
+            KakaStudioRow(title: "Link email or phone", icon: "line-next.png") { showingBinding = true }
             KakaStudioRow(title: "Terms of Use", icon: nil) { selectedPolicy = .terms }
             KakaStudioRow(title: "Privacy Policy", icon: nil) { selectedPolicy = .privacy }
-            KakaStudioRow(title: acceptsCalls ? "Incoming video calls on" : "Incoming video calls off", icon: nil) {
-                acceptsCalls.toggle()
-            }
-            .accessibilityHint("Controls incoming calls while Kaka is open")
             KakaStudioRow(title: notifications.settingsTitle, icon: nil) {
                 if let token = store.session?.token { Task { await notifications.openSettings(session: token) } }
             }
@@ -1421,18 +1421,15 @@ private struct KakaStudioAccountView: View {
                 Text("This device couldn’t register for push notifications.")
                     .font(.footnote).foregroundStyle(KakaTheme.muted)
             }
-            KakaStudioRow(title: "Call history", icon: nil) { showingCallHistory = true }
             if !error.isEmpty { Text(error).foregroundStyle(KakaStudioCopy.error) }
             KakaStudioButton(title: "Sign out") {
-                decision = KakaStudioDecision(title: "Sign out?", detail: store.session?.email == nil
-                    ? "Your drafts stay on this device for this account."
-                    : "You’re using an older email account. One-tap login may open a different account, and this app no longer offers email login.",
+                decision = KakaStudioDecision(title: "Sign out?", detail: "Use the same sign-in method to return to this account.",
                                               button: "Sign out") { Task { await leave(deleting: false) } }
             }
             .disabled(busy)
             KakaStudioButton(title: "Delete account", icon: "line-trash.png") {
                 decision = KakaStudioDecision(title: "Delete your account?",
-                                              detail: "Your profile and saved work are associated with this account.",
+                                              detail: "You will permanently lose access to this account. The service retains your account data.",
                                               button: "Delete account") { Task { await leave(deleting: true) } }
             }
             .disabled(busy)
@@ -1445,7 +1442,7 @@ private struct KakaStudioAccountView: View {
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { KakaStudioDecisionSheet(decision: decision) }
         }
-        .sheet(isPresented: $showingCallHistory) { KakaPrivateCallHistoryScreen() }
+        .sheet(isPresented: $showingBinding) { KakaAccountLinkView() }
     }
 
     private func leave(deleting: Bool) async {
@@ -1458,6 +1455,7 @@ private struct KakaStudioAccountView: View {
         } catch let failure as KakaAccountStore.Failure where deleting && failure == .unavailable {
             error = "Account deletion is currently unavailable."
         } catch {
+            store.expireIfNeeded(error)
             self.error = store.message(error)
         }
     }
@@ -1543,15 +1541,15 @@ struct KakaStudioHelpView: View {
             let result = try await store.request("support.faq")
             guard store.session?.token == session, !Task.isCancelled else { return }
             let value = result as? [String: Any]
-            let rows = result as? [[String: Any]] ?? ["gridBands", "records", "roster", "data"]
+            let rows = result as? [[String: Any]] ?? ["rows", "records", "roster", "data"]
                 .compactMap { value?[$0] as? [[String: Any]] }.first ?? []
             questions = rows.enumerated().compactMap { index, row in
-                let title = KakaRoomFields.text(row, "anomalyTitle", "anomalyHeader").trimmingCharacters(in: .whitespacesAndNewlines)
+                let title = KakaRoomFields.text(row, "problemTitle", "problemName").trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !title.isEmpty else { return nil }
-                let answer = KakaRoomFields.text(row, "signalResponse")
-                let value = KakaRoomFields.text(row, "maneuverBrief")
+                let answer = KakaRoomFields.text(row, "problemReply")
+                let value = KakaRoomFields.text(row, "operationContent")
                 let action: FAQ.Action?
-                switch row["maneuver"] as? String {
+                switch row["operation"] as? String {
                 case "copy" where !value.isEmpty:
                     action = .copy(value)
                 case "page":
@@ -1581,18 +1579,18 @@ struct KakaStudioGiftBackpackView: View {
         let image: URL?
 
         init?(_ row: [String: Any], owner: Int64) {
-            guard let id = KakaRoomFields.id(row, keys: ["fanSatchel"]),
-                  let count = KakaRemoteClient.userID(row["cosmicCount"]), count > 0 else { return nil }
-            if let marker = row["voyagerBadge"], !(marker is NSNull), KakaRemoteClient.userID(marker) != owner { return nil }
-            let name = KakaRoomFields.text(row, "voyagerLabel").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let id = KakaRoomFields.id(row, keys: ["backpackId"]),
+                  let count = KakaRemoteClient.userID(row["quantity"]), count > 0 else { return nil }
+            if let marker = row["userId"], !(marker is NSNull), KakaRemoteClient.userID(marker) != owner { return nil }
+            let name = KakaRoomFields.text(row, "giftName").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return nil }
             self.id = id
             self.count = count
             self.name = String(name.prefix(120))
-            let validity = KakaRemoteClient.userID(row["intervalTicks"])
-            let description = KakaRoomFields.text(row, "countdownBrief")
+            let validity = KakaRemoteClient.userID(row["remainSeconds"])
+            let description = KakaRoomFields.text(row, "remainingTimeDesc")
             expires = validity == -1 && description.isEmpty ? "No expiry" : String(description.prefix(120))
-            image = KakaRoomFields.url(KakaRoomFields.text(row, "orbitGlyph"))
+            image = KakaRoomFields.url(KakaRoomFields.text(row, "giftIcon"))
         }
     }
 
@@ -1643,10 +1641,10 @@ struct KakaStudioGiftBackpackView: View {
         do {
             let owner = try await KakaAccountStore.shared.remoteUserID(session: session)
             guard requestID == request, store.session?.token == session, !Task.isCancelled else { return }
-            let response = try await store.request("gift.backpack", ["horizon": "", "folio": page, "folioScale": pageSize])
+            let response = try await store.request("gift.backpack", ["scene": "", "page": page, "pageSize": pageSize])
             guard requestID == request, store.session?.token == session, !Task.isCancelled else { return }
             guard let result = response as? [String: Any] else { throw KakaAccountStore.Failure.rejected }
-            let rows = KakaRoomFields.rows(result, keys: ["gridBands"])
+            let rows = KakaRoomFields.rows(result, keys: ["rows"])
             var seen = Set(gifts.map(\.id))
             let next = rows.compactMap { Gift($0, owner: owner) }.filter { seen.insert($0.id).inserted }
             gifts.append(contentsOf: next)
@@ -1694,6 +1692,8 @@ struct KakaStudioWalletView: View {
     @State private var packs: [Pack] = []
     @State private var packStatus = "Loading recharge packs…"
     @State private var level = ""
+    @State private var offerUntil: Date?
+    @State private var triggeredOffer = false
     @State private var reward = ""
     @State private var canClaim = false
     @State private var state = ""
@@ -1738,6 +1738,15 @@ struct KakaStudioWalletView: View {
             }
 
             Text("Recharge").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+            if let offerUntil {
+                TimelineView(.periodic(from: Date(), by: 1)) { tick in
+                    let left = Int(offerUntil.timeIntervalSince(tick.date).rounded(.up))
+                    if left > 0 {
+                        Text("Limited offer · \(left / 60):\(String(format: "%02d", left % 60)) left")
+                            .font(.subheadline.bold()).monospacedDigit().foregroundStyle(KakaTheme.accent)
+                    }
+                }
+            }
             if !packStatus.isEmpty { Text(packStatus).foregroundStyle(KakaTheme.muted) }
             ForEach(packs) { pack in
                 VStack(alignment: .leading, spacing: 6) {
@@ -1766,6 +1775,9 @@ struct KakaStudioWalletView: View {
         }
         .task { await refresh() }
         .task(id: pollRevision) { await poll() }
+        .task(id: canShowOffer) {
+            if canShowOffer { await observeOffer() }
+        }
         .onChange(of: scenePhase) { phase in
             if phase == .active, !disabled {
                 if awaitingUpdate { pollRevision += 1 }
@@ -1781,6 +1793,40 @@ struct KakaStudioWalletView: View {
             throw KakaStudioIssue(text: "The wallet response could not be opened.")
         }
         return result
+    }
+
+    private var canShowOffer: Bool {
+        scenePhase == .active && !disabled && !awaitingUpdate && packs.contains { $0.available }
+    }
+
+    // Resume an existing window without counting another impression. Only continuous foreground
+    // time in the visible catalog counts towards a new one.
+    private func observeOffer() async {
+        guard let token = store.session?.token else { return }
+        let api = KakaV2API(session: token)
+        do {
+            let initial = try await api.paySpecialOfferState()
+            guard initial.enabled == true else { offerUntil = nil; return }
+            if let seconds = initial.remainSeconds, seconds > 0 {
+                offerUntil = Date().addingTimeInterval(TimeInterval(seconds))
+                return
+            }
+            offerUntil = nil
+            guard !triggeredOffer, let delay = initial.stayTriggerSeconds, (0...86400).contains(delay) else { return }
+            try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+            let person = try await api.userInfo()
+            let latest = try await api.paySpecialOfferState()
+            guard !Task.isCancelled, canShowOffer, token == store.session?.token, latest.enabled == true,
+                  latest.remainSeconds == 0, latest.stayTriggerSeconds == delay,
+                  let balance = person.diamondNum, let maxBalance = latest.balanceThreshold, balance < maxBalance,
+                  let level = person.realUserLevel, let maxLevel = latest.levelThreshold, level < maxLevel,
+                  let limit = latest.dailyLimit, let seen = latest.todayPopupCount, seen < limit else { return }
+            triggeredOffer = true
+            let result = try await api.paySpecialOfferTrigger()
+            if let seconds = result.remainSeconds, seconds > 0 {
+                offerUntil = Date().addingTimeInterval(TimeInterval(seconds))
+            }
+        } catch { if !Task.isCancelled { store.expireIfNeeded(error) } }
     }
 
     private func updateState(_ result: [String: Any]) {
@@ -1824,7 +1870,7 @@ struct KakaStudioWalletView: View {
         await reloadRewards()
         guard !Task.isCancelled else { return }
         if let value = try? await request("level"), !Task.isCancelled {
-            level = value["tierTitle"] as? String ?? "Level unavailable."
+            level = value["levelName"] as? String ?? "Level unavailable."
         } else if !Task.isCancelled {
             level = "Level unavailable."
         }
@@ -1835,9 +1881,9 @@ struct KakaStudioWalletView: View {
         do {
             let value = try await request("rewards")
             guard !Task.isCancelled else { return }
-            let locked = permitted(value["orbitBound"])
-            canClaim = permitted(value["castPermit"]) && !locked
-            if permitted(value["dawnMarked"]) { reward = "Checked in today." }
+            let locked = permitted(value["locked"])
+            canClaim = permitted(value["canSign"]) && !locked
+            if permitted(value["signedToday"]) { reward = "Checked in today." }
             else if locked { reward = "Daily rewards unlock at Level 1." }
             else if canClaim { reward = "Your daily reward is available." }
             else { reward = "No reward is available right now." }
@@ -1999,24 +2045,24 @@ struct KakaNativeHostView: View {
     }
 
     private func fetchActiveRooms() async throws -> [ActiveRoom] {
-        async let presence: Any? = try? await store.request("getHostPresence", ["voyagerBadges": [host.id]])
-        let profile = try await store.request("getHostPortrait", ["voyagerBadge": host.id])
+        async let presence: Any? = try? await store.request("getHostPresence", ["userIds": [host.id]])
+        let profile = try await store.request("getHostPortrait", ["userId": host.id])
         let status = await presence
         guard let profile = profile as? [String: Any], KakaNativeHost.parse(profile, expectedID: host.id) != nil else {
             throw KakaStudioIssue(text: "This host could not be verified.")
         }
         let fields = KakaNativeHost.fields(in: profile)
-        let summary = (fields["showBrief"] ?? fields["liveRoom"]) as? [String: Any]
-        let liveID = KakaRoomFields.id(fields, keys: ["studioCode"])
-            ?? summary.flatMap { KakaRoomFields.id($0, keys: ["habitatTag", "orbitMark"]) }
-            ?? (KakaRoomFields.flag(fields["broadcastMark"]) ? KakaRoomFields.id(fields, keys: ["habitatTag"]) : nil)
+        let summary = (fields["agoraLiveSimpleVO"] ?? fields["liveRoom"]) as? [String: Any]
+        let liveID = KakaRoomFields.id(fields, keys: ["liveRoomId"])
+            ?? summary.flatMap { KakaRoomFields.id($0, keys: ["roomId", "id"]) }
+            ?? (KakaRoomFields.flag(fields["liveFlag"]) ? KakaRoomFields.id(fields, keys: ["roomId"]) : nil)
         let root: Any? = (status as? [String: Any])?["data"] ?? status
         let byID = (root as? [String: Any])?[String(host.id)] as? [String: Any]
         let statusRow = byID ?? root.flatMap {
-            KakaRoomFields.rows($0, keys: ["gridBands", "records", "result"])
-                .first { KakaRoomFields.id($0, keys: ["voyagerBadge"]) == host.id }
+            KakaRoomFields.rows($0, keys: ["rows", "records", "result"])
+                .first { KakaRoomFields.id($0, keys: ["userId"]) == host.id }
         }
-        let voiceID = KakaRemoteClient.userID(fields["crewChamberId"] ?? statusRow?["crewChamberId"])
+        let voiceID = KakaRemoteClient.userID(fields["partyRoomId"] ?? statusRow?["partyRoomId"])
         var result: [ActiveRoom] = []
         if let liveID, !store.isHidden(String(liveID)) {
             result.append(ActiveRoom(kind: .live, roomID: liveID))
@@ -2041,10 +2087,10 @@ struct KakaNativeHostView: View {
             }
             switch selected.kind {
             case .live:
-                let response = try await store.request("getLiveRoom", ["habitatTag": selected.roomID])
+                let response = try await store.request("getLiveRoom", ["roomId": selected.roomID])
                 guard isViewingHost(session: session), blocked == false else { return }
                 guard let payload = response as? [String: Any],
-                      let room = [payload, payload["venueBrief"] as? [String: Any]].compactMap({ $0 })
+                      let room = [payload, payload["detail"] as? [String: Any]].compactMap({ $0 })
                         .compactMap({ KakaNativeRoom.parse($0, kind: .live) })
                         .first(where: { $0.serverID == selected.roomID && $0.host?.id == host.id }),
                       !store.isHidden(room.id), !store.isLiveEnded(room) else {
@@ -2072,7 +2118,7 @@ struct KakaNativeHostView: View {
         guard let token = store.session?.token else { return }
         profileError = ""
         do {
-            let result = try await store.request("getHost", ["voyagerBadge": host.id])
+            let result = try await store.request("getHost", ["userId": host.id])
             guard !Task.isCancelled, store.session?.token == token else { return }
             guard let response = result as? [String: Any],
                   let verified = KakaNativeHost.parse(response, expectedID: host.id) else {
@@ -2139,5 +2185,119 @@ struct KakaNativeHostView: View {
         } catch {
             if store.session?.token == token { store.notify(store.message(error)) }
         }
+    }
+}
+
+@MainActor
+private struct KakaAccountLinkView: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    @State private var phone = false
+    @State private var area = ""
+    @State private var account = ""
+    @State private var code = ""
+    @State private var sent = false
+    @State private var working = false
+    @State private var linked = false
+    @State private var status = ""
+    @State private var resendAfter = Date.distantPast
+
+    private var destination: String {
+        let value = account.trimmingCharacters(in: .whitespacesAndNewlines)
+        return phone ? value : value.lowercased()
+    }
+
+    private func digits(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
+    private var valid: Bool {
+        if !phone { return KakaAccountStore.validEmail(destination) }
+        return digits(area) && area.count <= 3 && !area.hasPrefix("0") &&
+            digits(destination) && destination.count + area.count <= 15
+    }
+
+    var body: some View {
+        KakaRoomSheet(title: "Link email or phone", locked: working) {
+            if linked {
+                Text("Linked successfully").font(.headline)
+                Text(verbatim: phone ? "+\(area) \(destination)" : destination)
+            } else {
+                fields.disabled(working)
+                if !status.isEmpty {
+                    Text(status).font(.footnote).foregroundStyle(KakaTheme.muted)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+            }
+        }
+        .interactiveDismissDisabled(working)
+    }
+
+    @ViewBuilder private var fields: some View {
+        if sent {
+            Text(verbatim: "Enter the six-digit code sent to " + (phone ? "+\(area) \(destination)" : destination))
+                .font(.subheadline)
+            TextField("Verification code", text: $code)
+                .textContentType(.oneTimeCode).keyboardType(.numberPad)
+                .padding(14).background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+            KakaStudioButton(title: phone ? "Link phone" : "Link email", emphasis: true) {
+                Task { await submit(bind: true) }
+            }.disabled(!digits(code) || code.count != 6)
+            KakaStudioButton(title: "Change contact") { sent = false; code = ""; status = "" }
+        } else {
+            HStack {
+                KakaStudioButton(title: "Email", emphasis: !phone) { select(false) }
+                KakaStudioButton(title: "Phone", emphasis: phone) { select(true) }
+            }
+            HStack {
+                if phone {
+                    Text("+")
+                    TextField("44", text: $area).keyboardType(.numberPad)
+                        .accessibilityLabel("Country calling code").frame(width: 62)
+                }
+                TextField(phone ? "Phone number" : "Email address", text: $account)
+                    .textInputAutocapitalization(.never).disableAutocorrection(true)
+                    .keyboardType(phone ? .numberPad : .emailAddress)
+                    .textContentType(phone ? .telephoneNumber : .emailAddress)
+            }.padding(14).background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+        }
+        TimelineView(.periodic(from: .now, by: 1)) { moment in
+            let remaining = max(0, Int(ceil(resendAfter.timeIntervalSince(moment.date))))
+            KakaStudioButton(title: remaining > 0 ? "Resend in \(remaining)s" : (sent ? "Resend code" : "Send code"),
+                             emphasis: !sent) { Task { await submit(bind: false) } }
+                .disabled(!valid || remaining > 0)
+        }
+    }
+
+    private func select(_ usePhone: Bool) {
+        guard phone != usePhone else { return }
+        phone = usePhone
+        account = ""
+        status = ""
+    }
+
+    private func submit(bind: Bool) async {
+        guard !linked, !working, valid,
+              bind ? (sent && digits(code) && code.count == 6) : Date() >= resendAfter else { return }
+        working = true
+        status = ""
+        defer { working = false }
+        do {
+            let request: KakaV2Request
+            if bind {
+                request = try .userAccountInfoBind(accountName: destination, accountType: phone ? 2 : 1,
+                                                    areaCode: phone ? area : nil, code: code)
+            } else {
+                request = try .userAccountInfoSend(accountName: destination, accountType: phone ? 2 : 1,
+                                                    areaCode: phone ? area : nil)
+            }
+            let result = try await store.request(request)
+            guard (result as? Bool) != false else { throw KakaAccountStore.Failure.rejected }
+            code = ""
+            if bind { linked = true }
+            else {
+                sent = true
+                resendAfter = Date().addingTimeInterval(60)
+            }
+        } catch { status = store.message(error) }
     }
 }
