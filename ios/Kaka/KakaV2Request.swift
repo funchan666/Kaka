@@ -5,7 +5,6 @@ enum KakaV2Path: String, Sendable {
     case anchorDetail = "/_v2/anchor/detail"
     case anchorBatchQueryYxStat = "/_v2/anchor/batchQueryYxStat"
     case anchorBatchQueryYxStatByUid = "/_v2/anchor/batchQueryYxStatByUid"
-    case authDeviceLogin = "/_v2/auth/device/login"
     case authTokenRefresh = "/_v2/auth/token/refresh"
     case authLogout = "/_v2/auth/logout"
     case authAppleLogin = "/_v2/auth/apple/login"
@@ -350,7 +349,6 @@ enum KakaV2Path: String, Sendable {
     #if DEBUG
     case testUserProfile = "/_v2/test/user/profile"
     #endif
-    case authLoginQuick = "/_v2/auth/login/quick"
     case userInfo = "/_v2/user/info"
     case userUpdate = "/_v2/user/update"
     case userOssParam = "/_v2/user/ossParam"
@@ -420,8 +418,6 @@ enum KakaV2Path: String, Sendable {
             return keys.isSubset(of: ["yxAccIds"])
         case .anchorBatchQueryYxStatByUid:
             return keys.isSubset(of: ["userIds"])
-        case .authDeviceLogin:
-            return keys.isSubset(of: ["deviceNo", "adId", "adjustInviteCode"]) && ["deviceNo"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .authTokenRefresh:
             return keys.isSubset(of: ["refreshToken"]) && ["refreshToken"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .authLogout,
@@ -981,8 +977,6 @@ enum KakaV2Path: String, Sendable {
         case .testUserProfile:
             return keys.isSubset(of: ["userId"]) && ["userId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
     #endif
-        case .authLoginQuick:
-            return keys.isSubset(of: ["deviceNo", "password", "adId", "adjustInviteCode", "userLocationAddressVO"]) && ["deviceNo"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .userUpdate:
             return keys.isSubset(of: ["countryId", "nickname", "signature", "gender", "birthday", "icon"])
         case .userRelations:
@@ -1044,10 +1038,6 @@ struct KakaV2Request: Sendable {
 
     static func anchorBatchQueryYxStatByUid(userIds: [Int64]? = nil) throws -> Self {
         try Self(.anchorBatchQueryYxStatByUid, ["userIds": userIds])
-    }
-
-    static func authDeviceLogin(deviceNo: String, adId: String? = nil, adjustInviteCode: String? = nil) throws -> Self {
-        try Self(.authDeviceLogin, ["deviceNo": deviceNo, "adId": adId, "adjustInviteCode": adjustInviteCode])
     }
 
     static func authTokenRefresh(refreshToken: String) throws -> Self {
@@ -2963,28 +2953,6 @@ struct KakaV2Request: Sendable {
         try Self(.testUserProfile, ["userId": userId])
     }
     #endif
-
-    struct Location: Sendable {
-        var latitude: String? = nil
-        var longitude: String? = nil
-        var country: String? = nil
-        fileprivate var json: [String: Any] {
-            let fields: [String: Any?] = ["latitude": latitude, "longitude": longitude, "country": country]
-            return fields.compactMapValues { $0 }
-        }
-    }
-
-    static func authLoginQuick(deviceNo: String,
-        password: String? = nil,
-        adId: String? = nil,
-        adjustInviteCode: String? = nil,
-        userLocationAddressVO: Location? = nil) throws -> Self {
-        try Self(.authLoginQuick, ["deviceNo": deviceNo,
-            "password": password,
-            "adId": adId,
-            "adjustInviteCode": adjustInviteCode,
-            "userLocationAddressVO": userLocationAddressVO?.json])
-    }
 
     static func userInfo() throws -> Self {
         try Self(.userInfo, [:])

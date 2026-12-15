@@ -231,8 +231,6 @@ struct KakaRemoteClient: Sendable {
 
     func signIn(_ method: KakaAccountStore.Login) async throws -> Data {
         switch method {
-        case .device:
-            return try await gateway(.authDeviceLogin(deviceNo: device))
         case .email(let email, let password):
             guard KakaAccountStore.validEmail(email), (6...64).contains(password.count) else {
                 throw KakaAccountStore.Failure.invalidInput
@@ -244,30 +242,11 @@ struct KakaRemoteClient: Sendable {
             }
             return try await gateway(.authAppleLogin(identityToken: identityToken, rawNonce: rawNonce,
                                                      appleUserId: userID, nickname: nickname))
-        case .quick(let password):
-            // Quick issues a loginToken, not a refreshable Bearer session. Never substitute it
-            // for an accessToken or accept a different account from the device exchange.
-            let quick: [String: Any]
-            do {
-                quick = try Self.object(await gateway(.authLoginQuick(deviceNo: device, password: password)))
-            } catch Fault.rejected(let code) where code != 429 && !(500...599).contains(code) {
-                throw KakaAccountStore.Failure.quickRejected
-            }
-            guard let token = quick["token"] as? String, !token.isEmpty,
-                  (quick["deviceNo"] as? String)?.lowercased() == device,
-                  let user = Self.userID(quick["userId"]), user > 0 else { throw Fault.response }
-            let data = try await gateway(.authDeviceLogin(deviceNo: device), loginToken: token)
-            guard try Self.userID(Self.object(data)["userId"]) == user else {
-                throw KakaAccountStore.Failure.authRejected
-            }
-            return data
         }
     }
 
-    func gateway(_ request: KakaV2Request, bearer: String? = nil, renewalHint: String? = nil,
-                 loginToken: String? = nil) async throws -> Data {
-        try await gateway(request.path.rawValue, body: request.body, bearer: bearer,
-                          renewalHint: renewalHint, loginToken: loginToken)
+    func gateway(_ request: KakaV2Request, bearer: String? = nil, renewalHint: String? = nil) async throws -> Data {
+        try await gateway(request.path.rawValue, body: request.body, bearer: bearer, renewalHint: renewalHint)
     }
 
     func generateVerse(_ verse: KakaGroqVerse) async throws -> Data {
@@ -276,7 +255,7 @@ struct KakaRemoteClient: Sendable {
     }
 
     func gateway(_ path: String, body: Data, bearer: String? = nil, renewalHint: String? = nil,
-                 pushToken: String? = nil, loginToken: String? = nil) async throws -> Data {
+                 pushToken: String? = nil) async throws -> Data {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         let url = try Self.endpoint(base: configuration.origin, path: path)
         if path.hasPrefix("/_v2/") {
@@ -288,7 +267,7 @@ struct KakaRemoteClient: Sendable {
                 "language": "en", "timeZone": TimeZone.current.identifier
             ]
             switch route {
-            case .authAppleLogin, .authEmailLogin, .authDeviceLogin, .authLoginQuick, .authTokenRefresh,
+            case .authAppleLogin, .authEmailLogin, .authTokenRefresh,
                  .configOpen, .configEntry, .imPublicChatroomId:
                 break
             default:
@@ -296,7 +275,6 @@ struct KakaRemoteClient: Sendable {
                 fields["Authorization"] = "Bearer " + bearer
             }
             if route == .configOpen { fields["refreshToken"] = renewalHint }
-            if route == .authDeviceLogin { fields["loginToken"] = loginToken }
             fields["pushToken"] = pushToken
             return try await send(url, body: body, headers: fields, route: route)
         }

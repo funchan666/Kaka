@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum KakaNativeTab: String, CaseIterable {
-    case live, voice, write, messages, profile
+    case live, voice, moments, messages, profile
 }
 
 enum KakaNativeRoute: Equatable {
@@ -24,6 +24,9 @@ final class KakaNativeStore: ObservableObject {
     @Published private(set) var knownRooms: [String: KakaNativeRoom] = [:]
     @Published private var endedLiveRooms: [String: (channel: String, expires: Date)] = [:]
     @Published private(set) var following: [KakaNativeHost] = []
+    @Published private(set) var studioVisited = false
+    @Published var studioOpen = false
+    @Published var studioChallenge: VavaChallenge?
     @Published var verseRoom: KakaNativeRoom?
     @Published var verseDraftID: String?
     @Published var practiceScore: [String: Any]?
@@ -41,7 +44,7 @@ final class KakaNativeStore: ObservableObject {
 
     var followedIDs: Set<Int64> { Set(following.map(\.id)) }
     var recentVoiceRoomIDs: [String] { record["recentVoiceRoomIDs"] as? [String] ?? [] }
-    var hasOpenSheet: Bool { !openSheets.isEmpty }
+    var hasOpenSheet: Bool { studioOpen || !openSheets.isEmpty }
 
     func setSheet(_ id: UUID, presented: Bool) {
         if presented { openSheets.insert(id) }
@@ -123,6 +126,7 @@ final class KakaNativeStore: ObservableObject {
     }
 
     func select(_ tab: KakaNativeTab) {
+        studioOpen = false
         self.tab = tab
         history.removeAll()
         route = nil
@@ -136,6 +140,18 @@ final class KakaNativeStore: ObservableObject {
             practiceScore = nil
         }
         self.route = route
+    }
+
+    // A post and a notification carry only a room ID. Resolve it through the usual entry flow.
+    func resolveRoom(id: Int64, voice: Bool) async throws -> KakaNativeRoom? {
+        guard id > 0 else { return nil }
+        if voice {
+            return knownRooms["party-\(id)"] ?? KakaNativeRoom.voiceInvitation(roomID: id)
+        }
+        let data = try await request("getLiveRoom", ["roomId": id])
+        guard let fields = data as? [String: Any] else { return nil }
+        return [fields, fields["detail"] as? [String: Any]].compactMap { $0 }
+            .compactMap { KakaNativeRoom.parse($0, kind: .live) }.first { $0.serverID == id }
     }
 
     func openLive(_ room: KakaNativeRoom, lineup: [KakaNativeRoom]) {
@@ -190,16 +206,23 @@ final class KakaNativeStore: ObservableObject {
         if route == nil { practiceScore = nil }
     }
 
+    func openStudio(challenge: VavaChallenge? = nil) {
+        if route != nil { select(tab) }
+        studioChallenge = challenge
+        studioVisited = true
+        studioOpen = true
+    }
+
     func openVerse(_ room: KakaNativeRoom) {
         verseDraftID = nil
         verseRoom = room
-        select(.write)
+        openStudio()
     }
 
     func openDraft(_ id: String) {
         verseRoom = nil
         verseDraftID = id
-        select(.write)
+        openStudio()
     }
 
     func rehearse(_ score: [String: Any], in room: KakaNativeRoom) {
@@ -285,6 +308,36 @@ final class KakaNativeStore: ObservableObject {
         }
     }
 
+    func reportMember(_ id: Int64?, reason: String, roomID: Int64? = nil, note: String = "") async throws {
+        guard let session, id != session.userID, !reason.isEmpty, note.utf16.count <= 480,
+              id.map({ $0 > 0 }) ?? ((roomID ?? 0) > 0 && !note.isEmpty) else {
+            throw KakaAccountStore.Failure.invalidInput
+        }
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = try await withAPI {
+            try await $0.feedbackSave(feedbackType: reason, targetUserId: id, roomId: roomID,
+                                      suggestion: trimmed.isEmpty ? nil : trimmed)
+        }
+        if result.raw as? Bool == false { throw KakaAccountStore.Failure.rejected }
+    }
+
+    func setMemberBlocked(_ id: Int64, blocked: Bool, expectedAccount: String? = nil) async throws {
+        guard let session, id > 0, id != session.userID else { throw KakaAccountStore.Failure.invalidInput }
+        do {
+            try await KakaRoomChat.setBlocked(userID: id, blocked: blocked, session: session.token,
+                                               expectedAccount: expectedAccount)
+            guard self.session?.token == session.token else { throw CancellationError() }
+            if blocked {
+                followingLoad?.cancel()
+                following.removeAll { $0.id == id }
+                followingLoaded = false
+            }
+        } catch {
+            if self.session?.token == session.token { expireIfNeeded(error) }
+            throw error
+        }
+    }
+
     func request(_ operation: String, _ input: [String: Any] = [:]) async throws -> Any {
         guard let token = session?.token else { throw KakaAccountStore.Failure.sessionChanged }
         do {
@@ -307,13 +360,7 @@ final class KakaNativeStore: ObservableObject {
                     guard input.count == 2, let blocked = input["blocked"] as? Bool else {
                         throw KakaAccountStore.Failure.invalidInput
                     }
-                    try await KakaRoomChat.setBlocked(userID: id, blocked: blocked, session: token)
-                    guard session?.token == token else { throw CancellationError() }
-                    if blocked {
-                        followingLoad?.cancel()
-                        following.removeAll { $0.id == id }
-                        followingLoaded = false
-                    }
+                    try await setMemberBlocked(id, blocked: blocked)
                     result = blocked
                 } else {
                     guard input.count == 1 else { throw KakaAccountStore.Failure.invalidInput }
@@ -429,6 +476,8 @@ final class KakaNativeStore: ObservableObject {
         followChanges.removeAll()
         verseRoom = nil
         verseDraftID = nil
+        studioVisited = false
+        studioChallenge = nil
         select(.live)
     }
 
@@ -460,7 +509,6 @@ final class KakaNativeStore: ObservableObject {
         "verse-busy": "You’ve reached the writing limit. Please try again in a minute.",
         "verse-unavailable": "Couldn’t generate a verse right now. Please try again later.",
         "auth-input": "Check your account details and try again.",
-        "quick-rejected": "Quick sign-in didn’t work. Try your quick sign-in password if you have one, or go back to choose another method.",
         "auth-rejected": "We couldn’t sign you in. Please try again.",
         "service-unconfigured": "The service connection has not been configured.",
         "service-network": "Couldn’t reach the service. Check your connection and try again.",
@@ -494,7 +542,7 @@ final class KakaNativeStore: ObservableObject {
 }
 
 enum KakaTheme {
-    // Browsing uses daylight colors. Immersive rooms opt into the night palette locally.
+    // Only controls over full-screen video and photo previews need the dark palette.
     private static func adaptive(_ day: UInt32, _ night: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
             let rgb = traits.userInterfaceStyle == .dark ? night : day
@@ -506,12 +554,12 @@ enum KakaTheme {
 
     static let base = adaptive(0xF5F6FC, 0x13121C)
     static let surface = adaptive(0xFFFFFF, 0x272534)
-    static let control = adaptive(0xE8EAF5, 0x39384C)
+    static let control = adaptive(0xEBE9FA, 0x39384C)
     static let ink = adaptive(0x1D1A32, 0xFAFAFF)
     static let muted = adaptive(0x5B5D76, 0xC7C7DB)
     static let accent = adaptive(0x613AD4, 0xC6B9FF)
-    static let liveAccent = adaptive(0xBA204F, 0xFF90A8)
-    static let voiceAccent = adaptive(0x006F64, 0x67E8D4)
+    static let liveAccent = adaptive(0xB43642, 0xFFAD9E)
+    static let voiceAccent = adaptive(0x076888, 0x8FE2FF)
     static let line = ink.opacity(0.12)
 }
 

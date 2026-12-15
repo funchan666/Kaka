@@ -42,46 +42,42 @@ struct KakaPracticeShelf: View {
                 Button {
                     write(prompt)
                 } label: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Spacer(minLength: typeSize.isAccessibilitySize ? 20 : 70)
-                        Text(prompt.title)
-                            .font(.system(.title, design: .rounded).weight(.heavy))
-                            .tracking(-0.7)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(prompt.words.joined(separator: "  ·  "))
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(KakaTheme.accent)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 12) {
-                            Text("Use all three words in four bars.")
-                                .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.9))
+                    VStack(alignment: .leading, spacing: 0) {
+                        KakaEditorialPhoto(asset: "WritingSession")
+                            .aspectRatio(2.45, contentMode: .fit)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(prompt.title)
+                                .font(.system(.title, design: .rounded).weight(.heavy))
+                                .tracking(-0.7)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                            KakaNativeImage(asset: "line-pencil.png").scaledToFit()
-                                .frame(width: 21, height: 21)
-                                .foregroundStyle(KakaTheme.base)
-                                .frame(width: 44, height: 44)
-                                .kakaGlass(Circle(), tint: KakaTheme.accent)
-                                .accessibilityHidden(true)
+                            Text(prompt.words.joined(separator: "  ·  "))
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(KakaTheme.accent)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 12) {
+                                Text("Use all three words in four bars.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(KakaTheme.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                KakaNativeImage(asset: "line-pencil.png").scaledToFit()
+                                    .frame(width: 21, height: 21)
+                                    .foregroundStyle(KakaTheme.base)
+                                    .frame(width: 44, height: 44)
+                                    .kakaGlass(Circle(), tint: KakaTheme.accent)
+                                    .accessibilityHidden(true)
+                            }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
                     }
                     .multilineTextAlignment(.leading)
-                    .padding(18)
-                    .frame(maxWidth: .infinity, minHeight: 240, alignment: .bottomLeading)
-                    .foregroundStyle(.white)
-                    .background {
-                        KakaEditorialPhoto(asset: "WritingSession", alignment: .top, hasCaption: true)
-                            .overlay {
-                                LinearGradient(colors: [.clear, .black.opacity(0.55), .black.opacity(0.84)],
-                                               startPoint: .top, endPoint: .bottom)
-                            }
-                    }
+                    .foregroundStyle(KakaTheme.ink)
+                    .background(KakaTheme.surface)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(KakaPressStyle())
-                .environment(\.colorScheme, .dark)
                 .id(prompt.title)
                 .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97)))
                 if let draftID = saved[prompt.title] {
@@ -612,6 +608,260 @@ struct KakaBarTools: View {
             .buttonStyle(.plain)
             .disabled(length > 160).opacity(length > 160 ? 0.45 : 1)
             .accessibilityLabel("Add \(word) to the end of this bar")
+        }
+    }
+}
+
+
+struct VavaChallenge: Equatable {
+    let prompt: KakaWritingPrompt
+    let bpm: Int
+}
+
+struct VavaStudioButton: View {
+    @EnvironmentObject private var store: KakaNativeStore
+
+    var body: some View {
+        Button { store.openStudio() } label: {
+            KakaGlyph("write", size: 23)
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .background(KakaTheme.accent, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(KakaPressStyle())
+        .accessibilityLabel(store.studioVisited ? "Resume verse studio" : "Open verse studio")
+        .accessibilityHint("Write lyrics or draft with AI.")
+    }
+}
+
+struct VavaFreestyleLink: View {
+    @State private var presenting = false
+    var compact = false
+
+    var body: some View {
+        Button { presenting = true } label: {
+            if compact {
+                HStack(spacing: 6) {
+                    KakaGlyph("mic", size: 19)
+                    Text("Freestyle").font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(KakaTheme.accent)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("FREESTYLE").font(.caption.bold()).tracking(1.6)
+                        Text("Catch the beat")
+                            .font(.system(.title2, design: .rounded).weight(.heavy))
+                        Text("New word every bar").font(.subheadline.weight(.medium))
+                    }
+                    Spacer(minLength: 0)
+                    KakaGlyph("play", size: 21)
+                        .frame(width: 46, height: 46)
+                        .foregroundStyle(KakaTheme.accent)
+                        .background(.white, in: Circle())
+                }
+                .padding(18)
+                .frame(minHeight: 125)
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .background {
+                    KakaEditorialPhoto(asset: "ArtistSession")
+                        .overlay(LinearGradient(colors: [.black.opacity(0.77), .black.opacity(0.12)],
+                                                startPoint: .leading, endPoint: .trailing))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            }
+        }
+        .buttonStyle(KakaPressStyle())
+        .sheet(isPresented: $presenting) { VavaFreestyle() }
+    }
+}
+
+struct VavaFreestyle: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var bars = 8
+    @State private var tempo = 92
+    @State private var words = Array(KakaWritingPrompt.relayWords.shuffled().prefix(16))
+    @State private var start: TimeInterval?
+    @State private var elapsed: TimeInterval = 0
+    @State private var beat = 0
+
+    private var finished: Bool { beat >= bars * 4 }
+    private var position: Int { min(bars - 1, beat / 4) }
+    private var current: String { words[position] }
+
+    var body: some View {
+        KakaStudioSheet(title: "Freestyle") {
+            VStack(spacing: 16) {
+                Text(finished ? "Set complete" : "Bar \(position + 1) of \(bars)")
+                    .font(.headline.monospacedDigit()).foregroundStyle(KakaTheme.accent)
+                Text(current.capitalized)
+                    .font(.system(size: 55, weight: .heavy, design: .rounded))
+                    .minimumScaleFactor(0.42).lineLimit(1)
+                    .id(current)
+                    .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.93)))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: current)
+                HStack(spacing: 8) {
+                    ForEach(0..<4, id: \.self) { index in
+                        let active = !finished && index == beat % 4
+                        Text(String(index + 1))
+                            .font(.headline.bold())
+                            .foregroundStyle(active ? .white : KakaTheme.ink)
+                            .frame(width: 44, height: 44)
+                            .background(active ? KakaTheme.accent : Color.white.opacity(0.74), in: Circle())
+                            .scaleEffect(active && !reduceMotion ? 1.08 : 1)
+                            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: active)
+                    }
+                }
+                .accessibilityHidden(true)
+                Text(position + 1 < bars ? "Up next · " + words[position + 1] : "Last word")
+                    .font(.subheadline.weight(.semibold))
+            }
+            .padding(.vertical, 30).padding(.horizontal, 12)
+            .frame(maxWidth: .infinity)
+            .background { KakaEditorialPhoto(asset: "VavaSky.jpg") }
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            if beat > 0 {
+                Text(words.prefix(position + 1).joined(separator: "  ·  "))
+                    .font(.subheadline).foregroundStyle(KakaTheme.muted)
+            } else {
+                Text("Rap a line in four beats. Follow the count, then switch to the next word.")
+                    .foregroundStyle(KakaTheme.muted)
+            }
+            choices("Tempo", values: [76, 92, 108, 128], unit: "BPM", value: $tempo)
+            choices("Length", values: [4, 8, 16], unit: "bars", value: $bars)
+            KakaRoomActionGroup {
+                KakaStudioButton(title: "Shuffle") {
+                    reset()
+                    words = Array(KakaWritingPrompt.relayWords.shuffled().prefix(16))
+                }
+                .disabled(start != nil)
+                KakaStudioButton(title: start != nil ? "Pause" : finished ? "Replay" : elapsed > 0 ? "Resume" : "Start",
+                                 icon: start != nil ? "line-stop.png" : "line-play.png", emphasis: true) {
+                    if start != nil { pause() }
+                    else {
+                        if finished { reset() }
+                        start = ProcessInfo.processInfo.systemUptime
+                    }
+                }
+            }
+            if start == nil {
+                KakaStudioButton(title: "Write four bars with “\(current)”", icon: "line-write.png") {
+                    dismiss()
+                    store.openStudio(challenge: VavaChallenge(prompt: .fromGame([current]), bpm: tempo))
+                }
+            }
+        }
+        .task(id: start) {
+            guard let origin = start else { return }
+            let interval = 60.0 / Double(tempo)
+            while !Task.isCancelled && self.start == origin {
+                let played = elapsed + ProcessInfo.processInfo.systemUptime - origin
+                beat = min(bars * 4, Int(played / interval))
+                if finished { start = nil; break }
+                let remaining = max(0.005, Double(beat + 1) * interval - played)
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            }
+        }
+        .onChange(of: scene) { if $0 != .active { pause() } }
+        .onDisappear { pause() }
+    }
+
+    private func choices(_ title: String, values: [Int], unit: String, value: Binding<Int>) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(title) · \(unit)").font(.subheadline.bold())
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: typeSize.isAccessibilitySize ? 2 : values.count)) {
+                ForEach(values, id: \.self) { number in
+                    let selected = number == value.wrappedValue
+                    Button {
+                        if !selected { reset(); value.wrappedValue = number }
+                    } label: {
+                        Text(String(number)).font(.headline.monospacedDigit())
+                            .foregroundStyle(selected ? .white : KakaTheme.ink)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(selected ? KakaTheme.accent : KakaTheme.surface, in: Capsule())
+                    }
+                    .buttonStyle(KakaPressStyle())
+                    .accessibilityLabel("\(number) \(unit)")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .disabled(start != nil)
+        }
+    }
+
+    private func pause() {
+        if let start { elapsed += ProcessInfo.processInfo.systemUptime - start }
+        start = nil
+    }
+
+    private func reset() {
+        start = nil
+        elapsed = 0
+        beat = 0
+    }
+}
+
+
+/// A cue is a draft, never a message until the existing chat composer sends it.
+struct VavaCypherInvite: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var prompt = KakaWritingPrompt.daily(at: Date())
+    @State private var pair = false
+    let insert: (String) -> Void
+
+    private var invitation: String {
+        if pair {
+            return "Let’s trade bars about “\(prompt.title)”. I’ll start with \(prompt.words[0]), you finish with \(prompt.words[1])."
+        }
+        return "Four bars, three words: \(prompt.words.joined(separator: ", ")). Who’s got the first verse?"
+    }
+
+    var body: some View {
+        KakaStudioSheet(title: "Start a cypher") {
+            KakaRoomActionGroup {
+                KakaStudioButton(title: "Four bars", emphasis: !pair) { pair = false }
+                KakaStudioButton(title: "Trade lines", emphasis: pair) { pair = true }
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                KakaEditorialPhoto(asset: "WritingSession").aspectRatio(2.35, contentMode: .fit)
+                Text(invitation)
+                    .font(.system(.title3, design: .rounded).weight(.bold))
+                    .padding(.horizontal, 16)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .id(invitation)
+                    .transition(.opacity)
+                Button {
+                    if let other = KakaWritingPrompt.deck.filter({ $0 != prompt }).randomElement() {
+                        prompt = other
+                    }
+                } label: {
+                    HStack {
+                        KakaGlyph("signal", size: 20)
+                        Text("New prompt").font(.subheadline.bold())
+                    }
+                    .foregroundStyle(KakaTheme.accent)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 16)
+                }
+                .buttonStyle(KakaPressStyle())
+            }
+            .padding(.bottom, 8)
+            .background(KakaTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: invitation)
+            KakaStudioButton(title: "Add to message", icon: "line-write.png", emphasis: true) {
+                insert(invitation)
+                dismiss()
+            }
         }
     }
 }

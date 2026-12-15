@@ -260,15 +260,16 @@ def references(sources, name, path):
 
 def main():
     inventory = list(read(Path(sys.argv[1]).read_text(encoding='utf-8')))
-    # Kaka has no private calls, dial-to-match mode, or Android payment flow.
-    excluded = {'/_v2/party/room/getPartyCallGiftList', '/_v2/user/disturb',
+    # Only Apple and email can open a new Vava session.
+    excluded = {'/_v2/auth/device/login', '/_v2/auth/login/quick',
+                '/_v2/party/room/getPartyCallGiftList', '/_v2/user/disturb',
                 '/_v2/pay/verifyGooglePurchase', '/_v2/match/pool/list', '/_v2/match/record'}
     ops = [op for op in inventory if op[1] not in excluded and not op[1].startswith('/_v2/call/')]
     code = generate(ops)
     api = service(ops)
     (ROOT/"ios/Kaka/KakaV2API.swift").write_text(api, encoding="utf-8")
-    index = ['# Kaka V2 请求索引', '',
-             f'源文档 {len(inventory)} 条。排除视频通话、拨号匹配和 Android 专用接口后，iOS 保留 {len(ops)} 条。', '',
+    index = ['# Vava V2 请求索引', '',
+             f'源文档 {len(inventory)} 条。排除设备登录、快速登录、视频通话、拨号匹配和 Android 专用接口后，iOS 保留 {len(ops)} 条。', '',
              '由 `tools/import_kaka_api.py` 读取 HTML 导出生成。星号表示必填。每行对应一个 Swift 请求构造方法，页面接入进度另见 [后端能力核对](BACKEND_COVERAGE.md)。四条测试路径和审核专用目录仅编入 Debug。',
              '', '最后一列链接到各 Swift 文件中首个请求方法、路径或 Party 分发命令的引用，包含后台流程。排除生成的客户端、注释行和单独的枚举比较。仅客户端表示未找到业务引用。源码索引不代表已完成线上联调。',
              '', '| 接口 | 方法 | 原始路径 | Swift | 请求字段 | 引用位置 |', '| --- | --- | --- | --- | --- | --- |']

@@ -1,10 +1,10 @@
 # 原生应用素材
 
-iOS 主屏幕图标使用用户提供的原图。SwiftUI 继续使用资源目录中的 KakaBrand 与 StartupRhythm 启动图像，日常操作使用 [controls](../ios/Kaka/images/controls) 中的 32 枚 `line-*.png`。每枚为 280 × 280 像素透明图，依前景色着色。远程头像、封面和礼物保留原色，缺图时改用对应的小图标。
+iOS 主屏幕、应用内品牌位置和官网统一使用[用户提供的 Vava 图标原图](../assets/brand/vava-logo-original.png)。启动背景和原色图标由系统与 SwiftUI 共用。日常操作使用 [controls](../ios/Kaka/images/controls) 的原创线性图标，远程头像、封面和礼物保留原色。
 
 两张原创图集与[生成提示词和切片顺序](../assets/navigation/line-icons.json)保存在 [assets/navigation](../assets/navigation)。Xcode 通过 App Artwork 文件夹引用收录切片。
 
-[早期品牌素材](../assets/brand/entry-prompts.json)记录了演出照片和原有单色字标。新版欢迎、登录与资料封面使用为 Kaka 新制的三张社交场景照片。字标跟随前景色。
+[早期品牌素材](../assets/brand/entry-prompts.json)记录了演出照片和原有单色字标。[启动、欢迎与登录图的编辑记录](../assets/brand/vava-entry-prompts.json)包含原图、提示词和交付路径。[旧版横向字标](../assets/brand/archive)已移出应用和官网发布目录。
 
 ## 历史资源
 
@@ -24,19 +24,22 @@ iOS 主屏幕图标使用用户提供的原图。SwiftUI 继续使用资源目�
 | `room-watch.png`、`room-listen.png`、`room-write.png` | 各 128 × 128 | 观看、监听、排练和写词入口 |
 | `action-bookmark.png`、`action-check.png`、`action-close.png`、`action-delete.png`、`action-edit.png`、`action-forward.png`、`action-play.png`、`action-seat.png`、`action-stop.png` | 各 96 × 96 | 收藏、确认、关闭、删除、编辑、进入、播放、入座和停止 |
 
-## Asset Catalog
+## 资产目录与直接打包的启动图像
 
 | 资源 | 尺寸 | 用途 |
 | --- | --- | --- |
 | `AppIcon` | 40 至 1024 像素 | iOS 主屏幕图标 |
-| `KakaBrand` | 480 × 480 | 系统 Launch 和 SwiftUI 启动层 |
-| `WelcomeFriends` | 1024 × 1536 | 欢迎页，晴空下的朋友合影 |
-| `LoginTogether` | 1536 × 1024 | 登录选择页，两人在咖啡馆一起看手机 |
-| `SocialCover` | 1774 × 887 | 资料页，海边的三位朋友 |
+| `VavaBrand` | 480 × 480 | 启动、加载、欢迎、登录、直播和语音房页头，官网与协议页同图 |
+| `WelcomeFriends` | 887 × 1774 | 欢迎页，晴空下戴耳机的朋友与同伴 |
+| `LoginTogether` | 887 × 1774 | 登录选择和邮箱表单，两位朋友在户外球场用手麦即兴接词 |
+| `HostConversation` | 1536 × 1024 | 消息页的海边咖啡馆合照 |
+| `WritingSession` | 1536 × 1024 | 写词练习的多人合影 |
+| `SocialCover` | 1774 × 887 | 个人页，日落时分的海边合影 |
 | `EntryStage` | 1122 × 1402 | 旧版一键登录页的舞台照片 |
-| `KakaWordmark` | 2172 × 724 | 一键登录页的透明字标 |
-| `StartupRhythm` | 192 × 72 | 系统 Launch 和应用启动的原创节拍键 |
-| `Dock-stage`、`Dock-voice`、`Dock-notebook`、`Dock-crate` | 各 84 × 84 | 直播、语音房、写词和个人页的底栏图标 |
+| `VavaMicSky` | 911 × 1727 | 启动页和会话恢复界面的麦克风与浅蓝飘带 |
+| `VavaSky.jpg` | 911 × 1727 | 应用其他页面与钱包的浅蓝飘带 |
+| `VavaGem` | 540 × 540 | 钱包余额和钻石档位 |
+| `Dock-stage`、`Dock-voice`、`Dock-notebook`、`Dock-crate` | 各 84 × 84 | 旧版底栏图标 |
 | `WorkspaceStudioLight` | 1440 × 960 | 四个主页面顶部的紫粉录音室光影 |
 | `LiveEmptyStage` | 1440 × 600 | 直播列表空状态与首屏加载失败 |
 | `VerseSignalStudio` | 1440 × 720 | 写词页开场和生成状态的原创玻璃声波雕塑 |

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="15702" targetRuntime="iOS.CocoaTouch" useAutolayout="YES" launchScreen="YES" useTraitCollections="YES" useSafeAreas="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
+    <dependencies>
+        <deployment identifier="iOS"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="15704"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
+    </dependencies>
+    <scenes>
+        <scene sceneID="EHf-IW-A2E">
+            <objects>
+                <viewController id="01J-lp-oVM" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
+                        <rect key="frame" x="0.0" y="0.0" width="390" height="844"/>
+                        <subviews>
+                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFill" image="VavaMicSky" translatesAutoresizingMaskIntoConstraints="NO" id="KkA-1d-RAI">
+                                <rect key="frame" x="0" y="0" width="390" height="844"/>
+                            </imageView>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="VavaWordmark" translatesAutoresizingMaskIntoConstraints="NO" id="KkA-1m-AGE">
+                                <rect key="frame" x="93" y="393" width="204" height="68"/>
+                                <color key="tintColor" red="0.380392" green="0.227451" blue="0.831373" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" constant="204" priority="999" id="KkA-1m-WID"/>
+                                    <constraint firstAttribute="height" secondItem="KkA-1m-AGE" secondAttribute="width" multiplier="1:3" id="KkA-1m-SQR"/>
+                                </constraints>
+                            </imageView>
+                            <label opaque="NO" userInteractionEnabled="NO" contentMode="left" text="It starts with a beat." textAlignment="center" lineBreakMode="tailTruncation" minimumScaleFactor="0.7" translatesAutoresizingMaskIntoConstraints="NO" id="Vva-bt-TXT">
+                                <rect key="frame" x="19.5" y="477" width="351" height="24"/>
+                                <constraints>
+                                    <constraint firstAttribute="height" constant="24" id="Vva-bt-HGT"/>
+                                </constraints>
+                                <fontDescription key="fontDescription" type="system" weight="semibold" pointSize="18"/>
+                                <color key="textColor" red="0.11372549" green="0.10196078" blue="0.19607843" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                            </label>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="Bcu-3y-fUS"/>
+                        <color key="backgroundColor" red="0.96" green="0.98" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <constraints>
+                            <constraint firstItem="KkA-1d-RAI" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="Bkg-a0-new"/>
+                            <constraint firstItem="KkA-1d-RAI" firstAttribute="trailing" secondItem="Ze5-6b-2t3" secondAttribute="trailing" id="Bkg-a1-new"/>
+                            <constraint firstItem="KkA-1d-RAI" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="Bkg-a2-new"/>
+                            <constraint firstItem="KkA-1d-RAI" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="Bkg-a3-new"/>
+                            <constraint firstItem="KkA-1m-AGE" firstAttribute="centerX" secondItem="Bcu-3y-fUS" secondAttribute="centerX" id="KkA-1m-CTX"/>
+                            <constraint firstItem="KkA-1m-AGE" firstAttribute="centerY" secondItem="Bcu-3y-fUS" secondAttribute="centerY" id="KkA-1m-CTY"/>
+                            <constraint firstItem="KkA-1m-AGE" firstAttribute="width" relation="lessThanOrEqual" secondItem="Bcu-3y-fUS" secondAttribute="width" multiplier="0.62" id="KkA-1m-SFW"/>
+                            <constraint firstItem="KkA-1m-AGE" firstAttribute="height" relation="lessThanOrEqual" secondItem="Bcu-3y-fUS" secondAttribute="height" multiplier="0.4" id="KkA-1m-SFH"/>
+                            <constraint firstItem="Vva-bt-TXT" firstAttribute="top" secondItem="KkA-1m-AGE" secondAttribute="bottom" constant="16" id="Vva-bt-TOP"/>
+                            <constraint firstItem="Vva-bt-TXT" firstAttribute="centerX" secondItem="Bcu-3y-fUS" secondAttribute="centerX" id="Vva-bt-CTX"/>
+                            <constraint firstItem="Vva-bt-TXT" firstAttribute="width" secondItem="Bcu-3y-fUS" secondAttribute="width" multiplier="0.9" id="Vva-bt-WID"/>
+                        </constraints>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
+            </objects>
+        </scene>
+    </scenes>
+    <resources>
+        <image name="VavaWordmark" width="900" height="300"/>
+        <image name="VavaMicSky" width="911" height="1727"/>
+    </resources>
+</document>

@@ -48,7 +48,7 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
     }
 
     private var active = false
-    private var selection: CheckedContinuation<NSItemProvider?, Never>?
+    private var selection: CheckedContinuation<[NSItemProvider], Never>?
 
     func pick(from presenter: UIViewController, session: UUID) async throws -> Data {
         guard !active else { throw Failure.busy }
@@ -76,11 +76,21 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         return address.absoluteString
     }
 
+    func pickMomentPhotos(from presenter: UIViewController, limit: Int) async throws -> [NSItemProvider] {
+        guard !active else { throw Failure.busy }
+        guard (1...9).contains(limit), presenter.viewIfLoaded?.window != nil,
+              !presenter.isBeingDismissed, !presenter.isBeingPresented,
+              presenter.presentedViewController == nil else { throw Failure.presentation }
+        active = true
+        defer { active = false }
+        return await select(from: presenter, limit: limit)
+    }
+
     private func chooseJPEG(from presenter: UIViewController, square: Bool) async throws -> Data? {
         guard presenter.isViewLoaded, presenter.view.window != nil,
               !(presenter.isBeingDismissed || presenter.isBeingPresented),
               presenter.presentedViewController == nil else { throw Failure.presentation }
-        guard let provider = await select(from: presenter) else { return nil }
+        guard let provider = await select(from: presenter, limit: 1).first else { return nil }
         try Task.checkCancellation()
         let jpeg = try await Self.image(from: provider, square: square)
         try Task.checkCancellation()
@@ -116,10 +126,11 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         return fileURL
     }
 
-    private func select(from presenter: UIViewController) async -> NSItemProvider? {
+    private func select(from presenter: UIViewController, limit: Int) async -> [NSItemProvider] {
         var configuration = PHPickerConfiguration()
         configuration.filter = .images
-        configuration.selectionLimit = 1
+        configuration.selectionLimit = limit
+        if limit > 1 { configuration.selection = .ordered }
         let picker = PHPickerViewController(configuration: configuration)
         picker.delegate = self
         return await withCheckedContinuation { continuation in
@@ -132,14 +143,14 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         let reply = selection
         selection = nil
-        let provider = results.first?.itemProvider
-        picker.dismiss(animated: true) { reply?.resume(returning: provider) }
+        let providers = results.map(\.itemProvider)
+        picker.dismiss(animated: true) { reply?.resume(returning: providers) }
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         let reply = selection
         selection = nil
-        reply?.resume(returning: nil)
+        reply?.resume(returning: [])
     }
 
     static func image(from provider: NSItemProvider, square: Bool, maxSourceBytes: Int? = nil) async throws -> Data {

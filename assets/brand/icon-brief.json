@@ -1,10 +1,10 @@
 {
-  "source": "assets/brand/kaka-logo-original.png",
-  "subject_type": "两枚对话气泡、金色皇冠与 Kaka 字标",
+  "source": "assets/brand/vava-logo-original.png",
+  "subject_type": "两枚对话气泡、金色皇冠与 Vava 字标",
   "personality": "明亮、亲切，呈现饱满的光泽",
   "theme_action": "通过对话与视频图形表达交流",
   "social_signal": "两枚对话气泡并肩，表达交流和陪伴",
   "navigation_style": "透明实物图标和悬浮磨砂底栏",
-  "visual_style": "用户提供的整张原图，使用紫蓝渐变与玫紫、钴蓝气泡",
+  "visual_style": "用户提供的整张原图，使用浅蓝渐变背景、蓝白气泡和金色点缀",
   "cyberpunk_intensity": 25
 }

@@ -199,7 +199,7 @@
       "id": "app-icon",
       "role": "app_icon",
       "screen": "iOS 主屏幕",
-      "source_file": "assets/brand/kaka-logo-original.png",
+      "source_file": "assets/brand/vava-logo-original.png",
       "runtime_asset": "ios/Kaka/Images.xcassets/AppIcon.appiconset/icon-1024.png",
       "purpose": "使用用户提供的原图作为主屏幕应用图标",
       "interactive": false,
@@ -211,32 +211,34 @@
       ]
     },
     {
-      "id": "launch-brand",
+      "id": "vava-brand",
       "role": "app_brand",
-      "screen": "Launch and recovery",
-      "source_file": "assets/brand/kaka-logo-original.png",
-      "runtime_asset": "ios/Kaka/Images.xcassets/KakaBrand.imageset/kaka-logo.png",
-      "purpose": "系统 Launch 与原生加载覆盖层共用的居中图标",
+      "screen": "Vava",
+      "source_file": "assets/brand/vava-logo-original.png",
+      "runtime_asset": "ios/Kaka/Images.xcassets/VavaBrand.imageset/vava-logo.png",
+      "purpose": "欢迎、登录、直播和语音房页头与官网、协议页、浏览器标签共用用户提供的 Vava 彩色图标",
       "interactive": false,
       "action_route": "",
       "generated_with": "user-provided source",
       "referenced_by": [
-        "ios/Kaka/LaunchScreen.storyboard",
-        "ios/Kaka/KakaNativeApp.swift"
+        "ios/Kaka/Images.xcassets/VavaBrand.imageset/Contents.json",
+        "ios/Kaka/KakaEditorial.swift",
+        "ios/Kaka/KakaNativeApp.swift",
+        "website/public/media/vava.png"
       ]
     },
     {
       "id": "launch-rhythm",
       "role": "startup_loader",
       "screen": "Launch and recovery / Log in / Create an account / Room detail / Verse Lab",
-      "source_file": "assets/brand/startup-rhythm-original.png",
-      "runtime_asset": "ios/Kaka/Images.xcassets/StartupRhythm.imageset/startup-rhythm.png",
-      "purpose": "启动画面显示四枚玻璃节拍键，原生进度组件依次点亮每枚节拍键。",
+      "source_file": "assets/brand/vava-logo-original.png",
+      "runtime_asset": "ios/Kaka/Images.xcassets/VavaBrand.imageset/vava-logo.png",
+      "purpose": "启动页使用原色图标，应用内加载状态使用同一图标并随节拍轻微起伏。",
       "interactive": false,
       "action_route": "",
-      "generated_with": "host-native imagegen",
+      "generated_with": "user-provided source",
       "referenced_by": [
-        "ios/Kaka/LaunchScreen.storyboard",
+        "ios/Kaka/VavaLaunch.storyboard",
         "ios/Kaka/KakaNativeApp.swift"
       ]
     },

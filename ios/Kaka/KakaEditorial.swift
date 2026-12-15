@@ -1,17 +1,26 @@
 import SwiftUI
 
+struct VavaBrandIcon: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image("VavaBrand")
+            .renderingMode(.original)
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: size, maxHeight: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            .accessibilityLabel("Vava")
+    }
+}
+
 // Keep the brand in the scrolling content so a pinned channel picker stays compact.
 struct KakaMasthead<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(spacing: 10) {
-            Image("KakaWordmark")
-                .resizable()
-                .scaledToFit()
-                .frame(maxWidth: 85, maxHeight: 30)
-                .foregroundStyle(KakaTheme.ink)
-                .accessibilityLabel("Kaka")
+            VavaBrandIcon(size: 44)
             Spacer(minLength: 0)
             actions().fixedSize(horizontal: true, vertical: false)
         }
@@ -61,11 +70,8 @@ struct KakaSectionHeading: View {
 
 // Size the crop to the text's actual layout, never to a device or a window.
 struct KakaEditorialPhoto: View {
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.dynamicTypeSize) private var textSize
     let asset: String
     var alignment: Alignment = .center
-    var hasCaption = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -74,7 +80,6 @@ struct KakaEditorialPhoto: View {
                 .scaledToFill()
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: alignment)
                 .clipped()
-                .overlay(Color.black.opacity(hasCaption && (contrast == .increased || textSize >= .xxLarge) ? 0.54 : 0))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -89,6 +94,8 @@ struct KakaProfileIdentity<Accessory: View>: View {
     let bio: String
     var narrow = false
     var cover: URL? = nil
+    var coverBleed: CGFloat = 0
+    var coverTop: CGFloat = 0
     @State private var photos: KakaPhotoAlbum?
     @ViewBuilder let accessory: () -> Accessory
 
@@ -127,9 +134,11 @@ struct KakaProfileIdentity<Accessory: View>: View {
         let side: CGFloat = narrow || textSize.isAccessibilitySize ? 62 : 82
         return VStack(alignment: .leading, spacing: 8) {
             identityCover
-                .aspectRatio(2.65, contentMode: .fit)
+                .frame(height: coverBleed > 0 ? coverTop + 144 : nil)
+                .aspectRatio(coverBleed > 0 ? nil : 2.65, contentMode: .fit)
                 .frame(minHeight: 112)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: coverBleed > 0 ? 0 : 24, style: .continuous))
+                .padding(.horizontal, -coverBleed)
             HStack(alignment: .bottom, spacing: 8) {
                 if let portrait, KakaNativeImage.canDisplay(portrait) {
                     Button {

@@ -78,7 +78,6 @@ enum KakaServiceBridge {
         "getHostPortrait": Route("/_v2/anchor/detail", ["userId"]),
         "getHostPresence": Route("/_v2/anchor/batchQueryYxStatByUid", ["userIds"]),
         "setRelationship": Route("/_v2/user/followUser", ["followUserId", "followType"]),
-        "reportUser": Route("/_v2/feedback/save", ["targetUserId", "feedbackType"], optional: ["roomId", "suggestion"]),
         "profile.read": Route("/_v2/user/info"),
         "profile.update": Route("/_v2/user/update", ["nickname", "signature"]),
         "support.faq": Route("/_v2/user/customer/problems"),

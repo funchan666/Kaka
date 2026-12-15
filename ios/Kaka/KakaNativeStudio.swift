@@ -189,7 +189,7 @@ struct KakaStudioSheet<Content: View>: View {
             .frame(maxWidth: .infinity)
         }
         .foregroundStyle(KakaTheme.ink)
-        .background(KakaTheme.base.ignoresSafeArea())
+        .background(VavaBackdrop())
         .onAppear { store.setSheet(sheetID, presented: true) }
         .onDisappear { store.setSheet(sheetID, presented: false) }
     }
@@ -349,6 +349,10 @@ struct KakaNativeNotebookView: View {
         }
         .foregroundStyle(KakaTheme.ink)
         .onAppear(perform: consumeNavigation)
+        .onChange(of: store.studioOpen) { open in
+            if !open { topicFocused = false; focusedBar = nil }
+        }
+        .onChange(of: store.studioChallenge) { _ in consumeNavigation() }
         .onChange(of: store.verseRoom?.id) { _ in consumeNavigation() }
         .onChange(of: store.verseDraftID) { _ in consumeNavigation() }
         .onChange(of: draftsInStorage) { ids in
@@ -864,6 +868,26 @@ struct KakaNativeNotebookView: View {
     }
 
     private func consumeNavigation() {
+        if let challenge = store.studioChallenge {
+            store.studioChallenge = nil
+            guard generating == nil, !saving else {
+                store.notify("Finish the current draft first.")
+                return
+            }
+            let start = {
+                resetEditor()
+                tempo = String(challenge.bpm)
+                startFour(challenge.prompt)
+            }
+            if score != saved || !topic.isEmpty {
+                decision = KakaStudioDecision(title: "Start a new four?",
+                    detail: "This replaces your unsaved work. Your saved drafts stay in your library.",
+                    button: "Start writing", confirmed: start)
+            } else {
+                start()
+            }
+            return
+        }
         if let room = store.verseRoom {
             store.verseRoom = nil
             fill(from: room)
@@ -1121,9 +1145,29 @@ struct KakaHostStrip: View {
     }
 }
 
+// Pass only the lines a member can choose to insert. Room IDs, timing and notes stay private.
+struct VavaVerseExcerpt: Identifiable {
+    let id: String
+    let title: String
+    let lines: String
+
+    static func choices(in record: [String: Any]) -> [Self] {
+        let drafts = (record["scores"] as? [[String: Any]] ?? []).compactMap(KakaVerseScore.init)
+        return drafts.sorted { $0.updatedAt > $1.updatedAt }.flatMap { score in
+            stride(from: 0, to: score.bars.count, by: 4).compactMap { index -> Self? in
+                let bars = score.bars.dropFirst(index).prefix(4)
+                let lines = bars.map(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !lines.isEmpty else { return nil }
+                let range = "\(index + 1)–\(index + bars.count)"
+                return Self(id: "\(score.id)-\(index)", title: "\(score.topic) · \(range)", lines: lines)
+            }
+        }
+    }
+}
+
 struct KakaNativeProfileView: View {
     private enum Panel: String, Identifiable {
-        case edit, account, wallet, help, community, setList
+        case edit, account, wallet, help, community, setList, safety
         var id: String { rawValue }
     }
 
@@ -1161,11 +1205,14 @@ struct KakaNativeProfileView: View {
         GeometryReader { geometry in
             let gutter: CGFloat = geometry.size.width < 350 ? 16 : 20
             let contentWidth = max(1, min(600, geometry.size.width - gutter * 2))
+            let fullCover = contentWidth < 600 && geometry.size.height > 430
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 17) {
                     KakaProfileIdentity(portrait: portrait, name: name, style: style, bio: bio,
-                                        narrow: contentWidth < 280) {
+                                        narrow: contentWidth < 280, coverBleed: fullCover ? gutter : 0,
+                                        coverTop: fullCover ? geometry.safeAreaInsets.top : 0) {
                         HStack(spacing: 8) {
+                            VavaStudioButton()
                             KakaStageIconButton(title: "Messages", artwork: "line-chat.png", floating: true) {
                                 store.select(.messages)
                             }
@@ -1187,14 +1234,17 @@ struct KakaNativeProfileView: View {
                     }
                     shortcuts
                     library
+                    VavaFreestyleLink()
                     KakaHostStrip(showCovers: true)
                     accountLinks
                 }
                 .frame(maxWidth: 600)
                 .padding(.horizontal, gutter)
-                .padding(.vertical, 12)
+                .padding(.top, fullCover ? 0 : 12)
+                .padding(.bottom, 24)
                 .frame(maxWidth: .infinity)
             }
+            .ignoresSafeArea(.container, edges: fullCover ? .top : [])
         }
         .foregroundStyle(KakaTheme.ink)
         .task { await load() }
@@ -1216,9 +1266,11 @@ struct KakaNativeProfileView: View {
                 KakaStudioHelpView()
             case .community:
                 KakaMemberCenter()
+            case .safety:
+                VavaSafetyCenter()
             case .setList:
                 KakaNativePane { KakaSetList(drafts: drafts) }
-                    .background(KakaTheme.base.ignoresSafeArea())
+                    .background(VavaBackdrop())
             }
         }
         .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
@@ -1244,25 +1296,64 @@ struct KakaNativeProfileView: View {
     }
 
     private var shortcuts: some View {
-        let count = drafts.count
-        let saved = savedRoomIDs.count
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize >= .xxLarge ? 1 : 2)
-        return LazyVGrid(columns: columns, spacing: 10) {
-            KakaActionTile(title: "Community", detail: "Posts & events", icon: "people",
-                           tint: KakaTheme.liveAccent) { panel = .community }
-            KakaActionTile(title: "Wallet", detail: "Balance & rewards", icon: "wallet",
-                           tint: KakaTheme.accent) { panel = .wallet }
-            KakaActionTile(title: "Rooms & notes", detail: saved == 0 ? "Find a room" : "\(saved) saved",
-                           icon: "bookmark", tint: KakaTheme.voiceAccent, expanded: expanded == .rooms) {
-                if saved == 0 { store.select(.live) }
-                else { toggle(.rooms) }
+        let totalBars = drafts.reduce(0) { $0 + $1.bars.count }
+        return VStack(spacing: 14) {
+            KakaRoomActionGroup {
+                profileMetric("Drafts", value: drafts.count, active: expanded == .drafts) {
+                    if drafts.isEmpty { store.openStudio() } else { toggle(.drafts) }
+                }
+                profileMetric("Bars", value: totalBars) { store.openStudio() }
+                profileMetric("Saved rooms", value: savedRoomIDs.count, active: expanded == .rooms) {
+                    if savedRoomIDs.isEmpty { store.select(.live) } else { toggle(.rooms) }
+                }
             }
-            KakaActionTile(title: "Verse drafts", detail: count == 0 ? "Start writing" : "\(count) saved",
-                           icon: "write", tint: KakaTheme.accent, expanded: expanded == .drafts) {
-                if count == 0 { store.select(.write) }
-                else { toggle(.drafts) }
+            .padding(9)
+            .kakaGlass(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                     count: textSize >= .xxLarge ? 1 : 2), spacing: 10) {
+                profileShortcut("Community", icon: "people", tint: KakaTheme.liveAccent) { panel = .community }
+                profileShortcut("Wallet", icon: "wallet", tint: KakaTheme.accent) { panel = .wallet }
             }
         }
+    }
+
+    private func profileMetric(_ title: String, value: Int, active: Bool = false,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Text(String(value)).font(.system(.title2, design: .rounded).weight(.heavy))
+                    .monospacedDigit().foregroundStyle(active ? KakaTheme.accent : KakaTheme.ink)
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(KakaTheme.muted)
+            }
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(KakaTheme.accent.opacity(active ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KakaPressStyle())
+        .accessibilityLabel("\(value) \(title)")
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func profileShortcut(_ title: String, icon: String, tint: Color,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                if icon == "wallet" {
+                    Image("VavaGem").resizable().scaledToFit().frame(width: 36, height: 36)
+                } else {
+                    KakaGlyph(icon, size: 25).frame(width: 32, height: 36)
+                }
+                Text(title).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        }
+        .buttonStyle(KakaPressStyle())
     }
 
     private func toggle(_ kind: CollectionKind) {
@@ -1371,6 +1462,8 @@ struct KakaNativeProfileView: View {
             KakaSectionHeading("Account & support")
                 .padding(.bottom, 8)
             profileLink("Account settings", icon: "line-sliders.png") { panel = .account }
+            rowDivider.padding(.leading, 36)
+            profileLink("Safety & reports", icon: "line-info.png") { panel = .safety }
             rowDivider.padding(.leading, 36)
             profileLink("Help center", icon: "line-help.png") { panel = .help }
         }
@@ -1983,6 +2076,9 @@ struct KakaStudioWalletView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var balance: String?
     @State private var walletError = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var chosenID: String?
     @State private var packs: [Pack] = []
     @State private var packStatus = "Loading recharge packs…"
     @State private var level = ""
@@ -2015,23 +2111,13 @@ struct KakaStudioWalletView: View {
 
     var body: some View {
         KakaStudioSheet(title: "Wallet & rewards") {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Diamond balance").font(.subheadline.weight(.semibold)).foregroundStyle(KakaTheme.muted)
-                Text(balance ?? (walletError.isEmpty ? "Loading…" : "Unavailable"))
-                    .font(.system(.largeTitle, design: .rounded).weight(.bold))
-                    .monospacedDigit()
-                if !level.isEmpty { Text(level).font(.subheadline).foregroundStyle(KakaTheme.muted) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .modifier(KakaControlSurface())
-
+            walletBalance
             if !walletError.isEmpty {
                 Text(walletError).foregroundStyle(KakaStudioCopy.error)
                 KakaStudioButton(title: "Try again") { Task { await refresh() } }.disabled(disabled)
             }
 
-            Text("Recharge").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+            Text("Diamond packs").font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
             if let offerUntil {
                 TimelineView(.periodic(from: Date(), by: 1)) { tick in
                     let left = Int(offerUntil.timeIntervalSince(tick.date).rounded(.up))
@@ -2042,19 +2128,26 @@ struct KakaStudioWalletView: View {
                 }
             }
             if !packStatus.isEmpty { Text(packStatus).foregroundStyle(KakaTheme.muted) }
-            ForEach(packs) { pack in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("\(pack.diamonds) diamonds").font(.headline)
-                    if !pack.note.isEmpty { Text(pack.note).font(.caption).foregroundStyle(KakaTheme.muted) }
-                    KakaStudioButton(title: pack.price, emphasis: true) {
-                        Task { await perform("purchase", data: ["productID": pack.id]) }
+            if packs.isEmpty && !updating && walletError.isEmpty {
+                KakaStudioButton(title: "Reload packs", icon: "line-wallet.png") { Task { await refresh() } }
+                    .disabled(disabled || awaitingUpdate)
+            }
+            if !packs.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: typeSize.isAccessibilitySize ? 265 : 136), spacing: 12)],
+                          alignment: .leading, spacing: 12) {
+                    ForEach(packs) { pack in
+                        packButton(pack)
                     }
-                    .disabled(disabled || awaitingApple || !pack.available)
-                    .accessibilityLabel("Buy \(pack.diamonds) diamonds for \(pack.price)")
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(13)
-                .background(KakaTheme.surface.opacity(0.75), in: RoundedRectangle(cornerRadius: 15))
+                if let choice = packs.first(where: { $0.id == chosenID && $0.available }) {
+                    KakaStudioButton(title: "Buy \(choice.diamonds) diamonds · \(choice.price)",
+                                     icon: "line-wallet.png", emphasis: true) {
+                        guard !disabled, !awaitingUpdate, choice.id == chosenID else { return }
+                        Task { await perform("purchase", data: ["productID": choice.id]) }
+                    }
+                    .disabled(disabled || awaitingUpdate)
+                    .transition(.opacity)
+                }
             }
             KakaStudioButton(title: "Restore purchases") { Task { await perform("restore") } }
                 .disabled(disabled || awaitingApple)
@@ -2087,6 +2180,69 @@ struct KakaStudioWalletView: View {
             throw KakaStudioIssue(text: "The wallet response could not be opened.")
         }
         return result
+    }
+
+    private var walletBalance: some View {
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Diamond balance").font(.subheadline.bold())
+                if let balance {
+                    Text(balance).font(.system(.largeTitle, design: .rounded).weight(.heavy))
+                        .monospacedDigit().minimumScaleFactor(0.65)
+                } else if walletError.isEmpty {
+                    KakaRhythmProgress(title: "Loading wallet")
+                } else {
+                    Text("Unavailable").font(.headline)
+                }
+                if !level.isEmpty { Text(level).font(.subheadline).foregroundStyle(KakaTheme.muted) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !typeSize.isAccessibilitySize {
+                Image("VavaGem")
+                    .resizable().scaledToFit()
+                    .frame(minWidth: 72, idealWidth: 112, maxWidth: 124, maxHeight: 122)
+                    .layoutPriority(1)
+                    .rotationEffect(.degrees(chosenID == nil || reduceMotion ? -9 : 5))
+                    .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.68), value: chosenID)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 146)
+        .background { KakaEditorialPhoto(asset: "VavaSky.jpg", alignment: .bottom) }
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    }
+
+    private func packButton(_ pack: Pack) -> some View {
+        let selected = chosenID == pack.id
+        let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
+        return Button { chosenID = pack.id } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                    Image("VavaGem").resizable().scaledToFit().frame(width: 30, height: 30)
+                    Spacer(minLength: 0)
+                    if selected { KakaGlyph("check", size: 20).foregroundStyle(KakaTheme.accent) }
+                }
+                Text(pack.diamonds).font(.system(.title2, design: .rounded).weight(.heavy))
+                if !pack.note.isEmpty {
+                    Text(pack.note).font(.caption.weight(.semibold)).foregroundStyle(KakaTheme.voiceAccent)
+                }
+                Text(pack.price).font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(14)
+            .background(selected ? KakaTheme.control : KakaTheme.surface, in: shape)
+            .overlay(shape.strokeBorder(selected ? KakaTheme.accent : KakaTheme.line, lineWidth: selected ? 2 : 0.5))
+            .scaleEffect(selected && !reduceMotion ? 0.975 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.29, dampingFraction: 0.76), value: selected)
+        }
+        .buttonStyle(KakaPressStyle())
+        .opacity(pack.available ? 1 : 0.55)
+        .disabled(!pack.available || disabled || awaitingUpdate)
+        .accessibilityLabel("\(pack.diamonds) diamonds, \(pack.note) \(pack.price)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var canShowOffer: Bool {
@@ -2153,12 +2309,13 @@ struct KakaStudioWalletView: View {
         do {
             let catalog = try await request("catalog")
             guard !Task.isCancelled else { return }
+            chosenID = nil
             packs = (catalog["packs"] as? [[String: Any]] ?? []).compactMap(Pack.init)
             let missing = (catalog["missingAppleProducts"] as? Int ?? 0) > 0
             packStatus = packs.isEmpty ? (missing ? "Recharge packs aren’t available in the App Store." : "No recharge packs are available.")
                 : (missing ? "Some packs are unavailable in the App Store." : "")
         } catch {
-            if !Task.isCancelled { packStatus = "Recharge packs are unavailable." }
+            if !Task.isCancelled { chosenID = nil; packs = []; packStatus = "Recharge packs are unavailable." }
         }
         guard !Task.isCancelled else { return }
         await reloadRewards()
@@ -2261,7 +2418,9 @@ struct KakaNativeHostView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 17) {
                 KakaProfileIdentity(portrait: current.portrait, name: current.name, style: current.style,
-                                    bio: current.bio, cover: rooms.compactMap(\.cover).first) { EmptyView() }
+                                    bio: current.bio, cover: rooms.compactMap(\.cover).first) {
+                    VavaSafetyButton(userID: host.id, name: current.name, allowsBlock: false)
+                }
                 if !profileError.isEmpty {
                     Text(profileError).foregroundStyle(KakaStudioCopy.error)
                     KakaStudioButton(title: "Retry profile") { Task { await loadProfile() } }

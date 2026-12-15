@@ -626,9 +626,26 @@ final class KakaRoomChat {
         #endif
     }
 
-    static func setBlocked(userID: Int64, blocked: Bool, session: UUID) async throws {
+    func blockRoomSender(_ source: VavaRoomSender, session: UUID) async throws {
+        #if canImport(NIMSDK)
+        // Use the server's sender account from this visit, never a display name or user-entered ID.
+        guard let visit, visit.session == session, visit.id == source.visit, visit.serverID == source.roomID,
+              let account, account != source.author, Self.isMessageAccount(source.author),
+              transcript.contains(where: { $0.id == source.id && $0.author == source.author && !$0.own }) else {
+            throw KakaAccountStore.Failure.unavailable
+        }
+        try await ChatSignIn.shared.setBlocked(source.author, blocked: true, session: session)
+        #else
+        throw KakaAccountStore.Failure.unavailable
+        #endif
+    }
+
+    static func setBlocked(userID: Int64, blocked: Bool, session: UUID, expectedAccount: String? = nil) async throws {
         #if canImport(NIMSDK)
         let person = try await resolvePeer(userID, session: session)
+        guard expectedAccount == nil || expectedAccount == person.account else {
+            throw KakaAccountStore.Failure.unavailable
+        }
         try await ChatSignIn.shared.setBlocked(person.account, blocked: blocked, session: session)
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         #else
@@ -979,7 +996,7 @@ final class KakaRoomChat {
            let appID = KakaServiceBridge.configuration["appId"], !appID.isEmpty {
             let push = V2NIMMessagePushConfig()
             push.pushEnabled = true
-            push.pushContent = "New message from Kaka"
+            push.pushContent = "New message from Vava"
             let payload = try KakaRemoteClient.json(["route": "message", "appId": appID,
                                                     "yxAccid": membership.viewer, "recipientUserId": recipient])
             push.pushPayload = String(decoding: payload, as: UTF8.self)

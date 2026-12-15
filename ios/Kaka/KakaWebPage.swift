@@ -7,7 +7,7 @@ enum KakaWebPage: String, Identifiable, CaseIterable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .home: return "Kaka website"
+        case .home: return "Vava website"
         case .privacy: return "Privacy Policy"
         case .terms: return "Terms of Use"
         }

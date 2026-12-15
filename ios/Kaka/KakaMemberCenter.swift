@@ -4,7 +4,7 @@ import WebKit
 
 // Each section owns its request and presentation. No server-provided route is executable.
 private enum MemberSection: String, Identifiable {
-    case moments = "Moments", events = "Party events", online = "Online now", friends = "Friends", fans = "Followers"
+    case events = "Party events", online = "Online now", friends = "Friends", fans = "Followers"
     case connections = "CP Space", hosts = "Discover hosts", support = "Support ratings"
     case stars = "Weekly stars", games = "Game rewards", leaderboards = "Leaderboards", packs = "Welcome pack"
     case invite = "Invitations", clubs = "Club applications", blocked = "Blocked accounts", reports = "My reports"
@@ -15,7 +15,6 @@ private enum MemberSection: String, Identifiable {
 
     var tabs: [String] {
         switch self {
-        case .moments: return ["Feed", "Official", "My posts"]
         case .hosts:
             var options = ["Online", "Live", "Following", "Featured", "Topics"]
             #if DEBUG
@@ -42,7 +41,7 @@ private enum MemberSection: String, Identifiable {
 
     var paged: Bool {
         switch self {
-        case .events, .friends, .fans, .blocked, .reports, .items, .balance, .exchanges, .rebates, .moments, .hosts, .connections: return true
+        case .events, .friends, .fans, .blocked, .reports, .items, .balance, .exchanges, .rebates, .hosts, .connections: return true
         default: return false
         }
     }
@@ -109,7 +108,6 @@ struct KakaSectionPicker: View {
 private extension MemberSection {
     var symbol: String {
         switch self {
-        case .moments: return "line-photo.png"
         case .events: return "line-voice.png"
         case .friends, .clubs: return "line-people.png"
         case .online: return "line-signal.png"
@@ -132,6 +130,8 @@ private extension MemberSection {
 }
 
 struct KakaMemberCenter: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var selected: MemberSection?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -143,8 +143,13 @@ struct KakaMemberCenter: View {
     var body: some View {
         KakaRoomSheet(title: "Community", locked: false) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: textSize >= .xxLarge ? 1 : 2), spacing: 10) {
-                shortcut(.moments, caption: "Photos & posts", tint: KakaTheme.liveAccent)
-                shortcut(.events, caption: "Upcoming rooms", tint: KakaTheme.voiceAccent)
+                KakaActionTile(title: "Moments", detail: "Photos & posts", icon: "photo", tint: KakaTheme.accent) {
+                    dismiss()
+                    store.select(.moments)
+                }
+                KakaActionTile(title: "Party events", detail: "Upcoming rooms", icon: "voice", tint: KakaTheme.voiceAccent) {
+                    selected = .events
+                }
             }
             KakaSectionPicker(titles: ["People", "Collection", "Rewards", "Account"], selected: category) { index in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { category = index }
@@ -170,11 +175,6 @@ struct KakaMemberCenter: View {
         #if DEBUG
         .sheet(isPresented: $checks) { KakaDeveloperChecks() }
         #endif
-    }
-
-    private func shortcut(_ item: MemberSection, caption: String, tint: Color) -> some View {
-        KakaActionTile(title: item.rawValue, detail: caption,
-                       icon: item == .moments ? "photo" : "voice", tint: tint) { selected = item }
     }
 
     private func group(_ name: String, _ sections: [MemberSection]) -> some View {
@@ -233,13 +233,10 @@ struct MemberRow: Identifiable {
 
 @MainActor
 private struct MemberList: View {
-    @State private var album: KakaPhotoAlbum?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var store: KakaNativeStore
     let section: MemberSection
     @State private var tab = 0
     @State private var page = 1
-    @State private var cursor: Int64?
     @State private var more = false
     @State private var rows: [MemberRow] = []
     @State private var header: KakaMemberFields = [:]
@@ -259,9 +256,6 @@ private struct MemberList: View {
     @State private var game: GameSession?
     @State private var campaign: MemberRow?
     @State private var reviewStatus = false
-    @StateObject private var presenter = KakaStudioPresenter()
-    @State private var photos: [String] = []
-    @State private var audience = 0
     @State private var period = 1
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var currentRequest = UUID()
@@ -317,10 +311,9 @@ private struct MemberList: View {
                     ForEach(rows) { item in collectible(item) }
                 }
             } else {
-                LazyVStack(spacing: section == .moments ? 18 : 10) {
+                LazyVStack(spacing: 10) {
                     ForEach(rows) { item in
                         switch section {
-                        case .moments: postView(item)
                         case .events: eventCard(item)
                         default: itemView(item)
                         }
@@ -338,7 +331,6 @@ private struct MemberList: View {
                 }
             }
         }
-        .background(KakaStudioPresenterAnchor(presenter: presenter).allowsHitTesting(false).accessibilityHidden(true))
         .disabled(changing)
         .interactiveDismissDisabled(changing)
         .task(id: [tab, period]) { await load() }
@@ -363,17 +355,10 @@ private struct MemberList: View {
                 Text(item.data.string("activityRule"))
             }
         }
-        .fullScreenCover(item: $album) { KakaPhotoViewer(album: $0) }
         .sheet(isPresented: $sharing) { KakaRoomSharing(text: invitation) }
         .sheet(isPresented: $creatingEvent, onDismiss: { Task { await load() } }) { PartyEventEditor() }
-        .sheet(item: $selected, onDismiss: {
-            if section != .moments { Task { await load() } }
-        }) { item in
-            MemberDetail(section: section, item: item.data, postChanged: { detail in
-                guard let index = rows.firstIndex(where: { $0.id == item.id }) else { return }
-                if let detail { rows[index].data.merge(detail) { _, new in new } }
-                else { rows.remove(at: index) }
-            })
+        .sheet(item: $selected, onDismiss: { Task { await load() } }) { item in
+            MemberDetail(section: section, item: item.data)
         }
     }
 
@@ -420,12 +405,6 @@ private struct MemberList: View {
             }
             return try await api.firstPackGetEntryInfo().raw
         case .support: return try await api.customerServiceTicketsPendingRating().raw
-        case .moments:
-            if tab != 0 {
-                return try await api.momentsQueryList(officalType: tab == 1 ? 1 : 3, keyword: tab == 2 ? user : nil,
-                                                      currentPage: page, pageSize: size).raw
-            }
-            return try await api.momentsFeed(cursorId: page == 1 ? nil : cursor, size: size).raw
         case .events:
             if tab == 1 { return try await api.partyEventMySubscribed(page: page, size: size).raw }
             if tab == 2 { return try await api.partyEventMyCreated(page: page, size: size).raw }
@@ -482,7 +461,7 @@ private struct MemberList: View {
         currentRequest = stamp
         let requestedPage = next ? page + 1 : 1
         let selectedTab = tab
-        if !next { rows = []; header = [:]; more = false; cursor = nil; offers = [] }
+        if !next { rows = []; header = [:]; more = false; offers = [] }
         loading = true
         feedback = ""
         defer { if stamp == currentRequest { loading = false } }
@@ -520,9 +499,6 @@ private struct MemberList: View {
             case .bonuses where selectedTab == 0:
                 let status = try? await store.request(.checkinDetail())
                 fields["bonus"] = (status as? KakaMemberFields)?["rechargeBonus"]
-            case .moments where selectedTab == 0:
-                listKeys = ["list", "rows"]
-                if !next { fields["publishing"] = try? await store.request(.momentsPublishConfig()) }
             case .cards:
                 fields["newbie"] = try await store.request(.chatcardNewbieStatus())
                 fields["sign"] = try await store.request(.chatcardSigninInfo())
@@ -602,30 +578,9 @@ private struct MemberList: View {
             more = section.paged && values.count == size && (section != .rebates || tab == 1)
             if section == .connections && selectedTab == 1 { more = false }
             if section == .hosts && (selectedTab == 3 || selectedTab == 4) { more = false }
-            if section == .moments && selectedTab == 0 {
-                let nextCursor = fields.number("nextCursor")
-                more = values.count == size && (nextCursor ?? 0) > 0 && cursor != nextCursor
-                cursor = nextCursor
-            }
         } catch {
             if !Task.isCancelled && stamp == currentRequest { feedback = store.message(error) }
         }
-    }
-
-    private func selectPhoto() async {
-        guard !changing, photos.count < 9, let token = store.session?.token, let controller = presenter.controller else { return }
-        changing = true
-        defer { changing = false }
-        do {
-            let uploader = KakaAvatarUpload.shared
-            guard let data = try await uploader.pickRoomCover(from: controller), store.session?.token == token else { return }
-            let url = try await uploader.uploadRoomCover(data, session: token)
-            guard store.session?.token == token else { return }
-            let check = try await store.withAPI { try await $0.momentsImgCheck(imgUrls: [url]) }
-            guard check.success == true else { throw KakaAccountStore.Failure.rejected }
-            if !photos.contains(url) { photos.append(url) }
-            feedback = "Photos need approval before you can post."
-        } catch { feedback = store.message(error) }
     }
 
     private func apply(_ request: () throws -> KakaV2Request) async {
@@ -636,24 +591,12 @@ private struct MemberList: View {
             let operation = try request()
             let response = try await store.request(operation)
             let answer = response as? KakaMemberFields
-            if operation.path == .momentsCreate && answer?.flag("published") != true {
-                if let level = answer?.number("targetLevel") {
-                    feedback = "You can post when you reach level \(level). Your draft is still here."
-                } else if let approved = answer?["validImgUrls"] as? [String], approved.count < photos.count {
-                    photos = photos.filter { approved.contains($0) }
-                    feedback = "Photos that failed review were removed. Check your draft before posting again."
-                } else {
-                    feedback = "Your post wasn’t published. Your draft is still here."
-                }
-                return
-            }
             guard (response as? Bool) != false, answer?["success"] as? Bool != false,
                   answer?["claimed"] as? Bool != false, answer?["published"] as? Bool != false else {
                 throw KakaAccountStore.Failure.rejected
             }
             entry = ""
             exchange = nil
-            photos = []
             await load()
         } catch { feedback = store.message(error) }
     }
@@ -666,10 +609,6 @@ private struct MemberList: View {
 
     @ViewBuilder private var summary: some View {
         switch section {
-        case .moments:
-            if (header["publishing"] as? KakaMemberFields)?.flag("publishEnabled") == true {
-                composer
-            }
         case .cards:
             Text("\(header.string("totalCount")) chat cards").font(.title2.bold())
             if let newbie = header["newbie"] as? KakaMemberFields, newbie.flag("eligible"), !newbie.flag("claimed") {
@@ -827,7 +766,6 @@ private struct MemberList: View {
             return (row.string("awardName"), "Day \(row.string("rewardDay"))", icon)
         case .tasks where tab == 1: return (name, row.string("reward"), icon)
         case .vip where tab == 1: return ("VIP · \(row.string("vipDays")) days", "", nil)
-        case .moments: return (name, row.string("textContent"), icon)
         case .events: return (row.string("title"), row.dateLabel("startTimeMs"), row.picture("coverUrl"))
         case .friends, .fans, .online:
             let label = name.isEmpty ? "Member " + row.string("userId") : name
@@ -995,7 +933,7 @@ private struct MemberList: View {
         changing = true
         defer { changing = false }
         do {
-            try await KakaRoomChat.setBlocked(userID: user, blocked: false, session: token)
+            try await store.setMemberBlocked(user, blocked: false)
             guard store.session?.token == token else { return }
             await load()
         } catch {
@@ -1074,7 +1012,6 @@ private extension MemberList {
 
     var emptyMessage: String {
         switch section {
-        case .moments: return tab == 2 ? "Your posts will appear here." : "No posts yet."
         case .events: return ["No upcoming events.", "Events you subscribe to will appear here.", "You haven’t scheduled any events."][tab]
         case .gifts: return tab == 2 ? "You’ve lit up the whole wall." : "Gifts you send will appear here."
         case .blocked: return "You haven’t blocked anyone."
@@ -1143,149 +1080,6 @@ private extension MemberList {
             .multilineTextAlignment(.leading)
         }.buttonStyle(.plain)
     }
-
-    var composer: some View {
-        let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
-        let count = entry.utf16.count
-        let allowsPhotos = (header["publishing"] as? KakaMemberFields)?.flag("imageUploadEnabled") == true
-        return VStack(alignment: .leading, spacing: 10) {
-            if #available(iOS 16, *) {
-                TextField("What’s on your mind?", text: $entry, axis: .vertical).lineLimit(2...6)
-            } else {
-                TextField("What’s on your mind?", text: $entry)
-            }
-            if !photos.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(photos, id: \.self) { address in
-                            KakaNativeImage(asset: "line-photo.png", remote: KakaRoomFields.url(address))
-                                .scaledToFill().frame(width: 94, height: 94).clipShape(RoundedRectangle(cornerRadius: 10))
-                                .overlay(alignment: .topTrailing) {
-                                    Button { photos.removeAll { $0 == address } } label: {
-                                        KakaNativeImage(asset: "line-close.png").scaledToFit().frame(width: 13, height: 13)
-                                            .padding(7).background(KakaTheme.base.opacity(0.85), in: Circle())
-                                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                                    }.buttonStyle(.plain).accessibilityLabel("Remove photo")
-                                }
-                        }
-                    }
-                }
-            }
-            KakaSectionPicker(titles: ["Everyone", "Friends", "Only me"], selected: audience, compact: true) { audience = $0 }
-                .accessibilityLabel("Who can see this post")
-            KakaTheme.line.frame(height: 0.5)
-            HStack(spacing: 8) {
-                if allowsPhotos {
-                    Button { Task { await selectPhoto() } } label: {
-                        KakaNativeImage(asset: "line-photo.png").scaledToFit().frame(width: 23, height: 23)
-                            .foregroundStyle(KakaTheme.accent).frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityLabel("Add photo for review")
-                    .accessibilityValue("\(photos.count) of 9").disabled(photos.count == 9)
-                }
-                Text("\(count)/500").font(.caption.monospacedDigit())
-                    .foregroundStyle(count > 500 ? KakaTheme.liveAccent : KakaTheme.muted)
-                Spacer(minLength: 0)
-                action("Post") {
-                    try .momentsCreate(textContent: trimmed, imgUrls: photos.isEmpty ? nil : photos,
-                                       displayRange: [1, 3, 2][audience])
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .disabled(trimmed.isEmpty || count > 500 || (!allowsPhotos && !photos.isEmpty))
-                .opacity(trimmed.isEmpty || count > 500 ? 0.55 : 1)
-            }
-        }
-        .padding(14).background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    func postView(_ item: MemberRow) -> some View {
-        let row = item.data
-        let images = (row["imgUrls"] as? [String] ?? []).compactMap { KakaRoomFields.url($0) }
-        let liked = row.flag("likeFlag")
-        return VStack(alignment: .leading, spacing: 10) {
-            Button { selected = item } label: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        KakaPortrait(url: row.picture("icon"), size: 46)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.string("nickname")).font(.headline)
-                            Text(row.dateLabel("createTime")).font(.caption).foregroundStyle(KakaTheme.muted)
-                        }
-                        Spacer()
-                        KakaNativeImage(asset: "line-next.png").scaledToFit().frame(width: 14, height: 14)
-                            .foregroundStyle(KakaTheme.muted).accessibilityHidden(true)
-                    }
-                    if !row.string("title").isEmpty { Text(row.string("title")).font(.headline) }
-                    if !row.string("textContent").isEmpty { Text(row.string("textContent")).lineLimit(5) }
-                }.multilineTextAlignment(.leading).contentShape(Rectangle())
-            }.buttonStyle(KakaPressStyle())
-            if !images.isEmpty { postImages(images) }
-            if row.string("appId") != "0", let id = row.number("id"), id > 0 {
-                HStack(spacing: 20) {
-                    Button { Task { await toggleLike(item, id: id) } } label: {
-                        reaction("line-follow.png", count: row.number("likeNum") ?? 0)
-                            .foregroundStyle(liked ? KakaTheme.liveAccent : KakaTheme.muted)
-                            .background(liked ? KakaTheme.liveAccent.opacity(0.12) : KakaTheme.base, in: Capsule())
-                            .scaleEffect(liked && !reduceMotion ? 1.06 : 1)
-                    }.accessibilityLabel(liked ? "Unlike" : "Like").accessibilityAddTraits(liked ? .isSelected : [])
-                    Button { selected = item } label: {
-                        reaction("line-chat.png", count: row.number("commentNum") ?? 0)
-                            .foregroundStyle(KakaTheme.muted)
-                    }.accessibilityLabel("Comments")
-                }
-                .buttonStyle(KakaPressStyle())
-                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.72), value: liked)
-                .disabled(loading || changing)
-            }
-        }
-        .padding(14)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-    }
-
-    private func postImages(_ images: [URL]) -> some View {
-        let count = images.count == 1 ? 1 : (images.count == 2 || images.count == 4 ? 2 : 3)
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: count)
-        return LazyVGrid(columns: columns, spacing: 4) {
-            ForEach(images.prefix(9).indices, id: \.self) { index in
-                Button { album = KakaPhotoAlbum(images: images, start: index) } label: {
-                    Color.clear.aspectRatio(images.count == 1 ? 1.12 : 1, contentMode: .fit)
-                        .overlay { KakaNativeImage(asset: "line-photo.png", remote: images[index]).scaledToFill() }
-                        .clipped()
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(KakaPressStyle())
-                .accessibilityLabel("View photo \(index + 1) of \(images.count)")
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-    }
-
-    func reaction(_ image: String, count: Int64) -> some View {
-        HStack(spacing: 7) {
-            KakaNativeImage(asset: image).scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)
-            Text(String(count)).font(.subheadline.weight(.medium).monospacedDigit())
-        }
-        .padding(.horizontal, 12)
-        .frame(minWidth: 44, minHeight: 44)
-        .contentShape(Rectangle())
-        .accessibilityValue(String(count))
-    }
-
-    func toggleLike(_ item: MemberRow, id: Int64) async {
-        guard !changing, !loading, item.data.string("appId") != "0" else { return }
-        changing = true
-        defer { changing = false }
-        feedback = ""
-        let liked = item.data.flag("likeFlag")
-        do {
-            let result = try await store.withAPI { try await $0.momentsLike(id: id, optionType: liked ? 0 : 1) }
-            guard result.success == true else { throw KakaAccountStore.Failure.rejected }
-            guard let index = rows.firstIndex(where: { $0.id == item.id }) else { return }
-            let count = max(0, item.data.number("likeNum") ?? 0)
-            rows[index].data["likeFlag"] = !liked
-            rows[index].data["likeNum"] = liked ? max(0, count - 1) : min(count, Int64.max - 1) + 1
-        } catch { feedback = store.message(error) }
-    }
 }
 
 @MainActor
@@ -1294,12 +1088,8 @@ private struct MemberDetail: View {
     @Environment(\.dismiss) private var dismiss
     let section: MemberSection
     let item: KakaMemberFields
-    var postChanged: ((KakaMemberFields?) -> Void)? = nil
-    @State private var replyingTo: MemberRow?
-    @FocusState private var composing: Bool
     @State private var info: KakaMemberFields = [:]
     @State private var children: [MemberRow] = []
-    @State private var text = ""
     @State private var error = ""
     @State private var page = 0
     @State private var more = false
@@ -1320,7 +1110,6 @@ private struct MemberDetail: View {
             if !info.isEmpty {
                 switch section {
                 case .events: event
-                case .moments: moment
                 case .medals: medals
                 case .connections, .stars, .clubs, .items: collectionDetails
                 default: profile
@@ -1382,95 +1171,6 @@ private struct MemberDetail: View {
                 Text(member.data.string("nickname"))
             }
         }
-    }
-
-    @ViewBuilder private var moment: some View {
-        HStack(spacing: 10) {
-            KakaPortrait(url: info.picture("icon"), size: 42)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(info.string("nickname")).font(.headline)
-                Text(info.dateLabel("createTime")).font(.caption).foregroundStyle(KakaTheme.muted)
-            }
-        }
-        if !info.string("title").isEmpty { Text(info.string("title")).font(.title3.bold()) }
-        Text(info.string("textContent")).textSelection(.enabled)
-        ForEach(Array((info["imgUrls"] as? [String] ?? []).prefix(9).enumerated()), id: \.offset) { _, address in
-            if let url = KakaRoomFields.url(address) {
-                KakaNativeImage(asset: "line-photo.png", remote: url).scaledToFit()
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
-            }
-        }
-        if let post = info.number("id") {
-            if info.number("userId") == store.session?.userID {
-                destructive("Delete post") { try .momentsDelete(id: post) }
-            }
-            if info.string("appId") != "0", item.string("appId") != "0" {
-                commentField(post)
-                ForEach(children) { comment in
-                    VStack(alignment: .leading, spacing: 8) {
-                        commentLabel(comment.data, parent: comment)
-                        let replies = comment.data["subComments"] as? [KakaMemberFields] ?? []
-                        ForEach(replies.indices, id: \.self) { index in
-                            commentLabel(replies[index], parent: nil).padding(.leading, 32)
-                        }
-                    }
-                }
-                if more { KakaStudioButton(title: "More comments") { Task { await update(next: true) } } }
-            }
-        }
-    }
-
-    private func commentLabel(_ row: KakaMemberFields, parent: MemberRow?) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            KakaPortrait(url: row.picture("icon"), size: 28)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.string("nickname")).font(.subheadline.weight(.medium)).foregroundStyle(KakaTheme.accent)
-                Text(row.string("commentContent")).fixedSize(horizontal: false, vertical: true)
-                if let parent, (row.number("id") ?? 0) > 0 {
-                    Button {
-                        replyingTo = parent
-                        composing = true
-                    } label: {
-                        Text("Reply").font(.subheadline.weight(.medium)).foregroundStyle(KakaTheme.muted)
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func commentField(_ post: Int64) -> some View {
-        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowed = !content.isEmpty && content.utf16.count <= 900
-        return VStack(alignment: .leading, spacing: 4) {
-            if let replyingTo {
-                HStack {
-                    Text("Replying to \(replyingTo.data.string("nickname"))").font(.subheadline)
-                        .foregroundStyle(KakaTheme.accent)
-                    Spacer()
-                    Button { self.replyingTo = nil } label: {
-                        KakaNativeImage(asset: "line-close.png").scaledToFit().frame(width: 15, height: 15)
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel("Cancel reply")
-                }
-            }
-            HStack(spacing: 6) {
-                TextField(replyingTo == nil ? "Add a comment" : "Write a reply", text: $text)
-                    .focused($composing)
-                Button {
-                    let parent = replyingTo?.data.number("id")
-                    Task {
-                        await update({ try .momentsComment(friendsCircleId: post, commentContent: content, parentCommentId: parent) })
-                    }
-                } label: {
-                    KakaNativeImage(asset: "line-send.png").scaledToFit().frame(width: 22, height: 22)
-                        .foregroundStyle(allowed ? KakaTheme.accent : KakaTheme.muted)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(!allowed).accessibilityLabel("Post comment")
-            }
-            if content.utf16.count > 900 { Text("Comments can be up to 900 characters.").font(.caption).foregroundStyle(KakaTheme.liveAccent) }
-        }
-        .padding(.leading, 14).padding(.trailing, 4).padding(.vertical, 4).modifier(KakaControlSurface(fill: KakaTheme.surface))
     }
 
     @ViewBuilder private var medals: some View {
@@ -1690,12 +1390,8 @@ private struct MemberDetail: View {
                 guard answer as? Bool != false, (answer as? KakaMemberFields)?["success"] as? Bool != false else {
                     throw KakaAccountStore.Failure.rejected
                 }
-                text = ""
-                replyingTo = nil
-                composing = false
                 confirming = false
                 if close {
-                    if section == .moments { postChanged?(nil) }
                     dismiss()
                     return
                 }
@@ -1736,21 +1432,6 @@ private struct MemberDetail: View {
                 guard let id = item.number("eventId") else { throw KakaAccountStore.Failure.rejected }
                 detail = try await store.request(.partyEventDetail(eventId: id))
                 list = KakaRoomFields.rows(detail, keys: ["subscribers"])
-            case .moments:
-                guard let id = item.number("id") else { throw KakaAccountStore.Failure.rejected }
-                if next { detail = info }
-                else { detail = try await store.request(.momentsDetail(id: id)) }
-                guard let post = detail as? KakaMemberFields, post.number("id") == id else {
-                    throw KakaAccountStore.Failure.rejected
-                }
-                list = []
-                if post.string("appId") != "0", item.string("appId") != "0" {
-                    let target = next ? page + 1 : 1
-                    let result = try await store.request(.momentsGetComments(friendsCircleId: id, currentPage: target, pageSize: 20))
-                    list = KakaRoomFields.rows(result, keys: ["rows"])
-                    page = target
-                    more = list.count == 20
-                }
             case .medals:
                 detail = try await store.request(.userMedalSummary())
                 let series = item.string("seriesId")
@@ -1779,7 +1460,6 @@ private struct MemberDetail: View {
                 throw KakaAccountStore.Failure.rejected
             }
             info = fields
-            if section == .moments && !next { postChanged?(fields) }
             children = (next ? children : []) + list.map { MemberRow(data: $0) }
         } catch { self.error = store.message(error) }
     }
@@ -2181,7 +1861,7 @@ private struct StoreReviewStatus: View {
         KakaRoomSheet(title: "Review status", locked: working) {
             if !details.isEmpty { Text(details).font(.headline) }
             if !notice.isEmpty {
-                Text(notice == "RATING" ? "Have you already reviewed Kaka?" : "Check your review task")
+                Text(notice == "RATING" ? "Have you already reviewed Vava?" : "Check your review task")
                     .font(.subheadline)
                     .task(id: notice) {
                         guard impression != notice, !notice.isEmpty else { return }
@@ -2286,8 +1966,8 @@ private struct KakaDeveloperChecks: View {
             Text("Use a test account on the configured gateway.").font(.subheadline).foregroundStyle(KakaTheme.muted)
             KakaStudioRow(title: "Echo", icon: "line-signal.png") {
                 send { api in
-                    let result = try await api.testEcho(msg: "Kaka", times: 1)
-                    return result.echo == "Kaka" ? "Echo received." : "Unexpected echo."
+                    let result = try await api.testEcho(msg: "Vava", times: 1)
+                    return result.echo == "Vava" ? "Echo received." : "Unexpected echo."
                 }
             }
             KakaStudioRow(title: "My test profile", icon: "line-profile.png") {
@@ -2347,3 +2027,17 @@ private struct KakaDeveloperChecks: View {
     }
 }
 #endif
+
+struct VavaSafetyCenter: View {
+    @State private var selected: MemberSection?
+
+    var body: some View {
+        KakaStudioSheet(title: "Safety & reports") {
+            KakaActionTile(title: "Blocked accounts", detail: "Review or unblock people",
+                           icon: "stop", tint: KakaTheme.liveAccent) { selected = .blocked }
+            KakaActionTile(title: "My reports", detail: "Check replies from support",
+                           icon: "mail", tint: KakaTheme.accent) { selected = .reports }
+        }
+        .sheet(item: $selected) { section in MemberList(section: section) }
+    }
+}

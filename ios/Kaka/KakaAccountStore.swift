@@ -5,8 +5,6 @@ actor KakaAccountStore {
     static let shared = KakaAccountStore()
 
     enum Login: Sendable {
-        case device
-        case quick(password: String?)
         case email(String, String)
         case apple(identityToken: String, rawNonce: String, userID: String, nickname: String?)
     }
@@ -48,7 +46,6 @@ actor KakaAccountStore {
     enum Failure: String, Error {
         case invalidInput = "auth-input"
         case authRejected = "auth-rejected"
-        case quickRejected = "quick-rejected"
         case sessionChanged = "session-changed"
         case storage = "storage-error"
         case unavailable = "service-unavailable"
