@@ -1747,17 +1747,32 @@ struct KakaStudioPresenterAnchor: UIViewControllerRepresentable {
 }
 
 private struct KakaStudioProfileEditor: View {
+    private enum Field { case name, style, bio }
+    private struct PhotoPreview {
+        let session: UUID
+        let jpeg: Data
+        let image: UIImage
+    }
+
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var store: KakaNativeStore
     @StateObject private var presenter = KakaStudioPresenter()
+    @FocusState private var focus: Field?
     @State private var name: String
     @State private var style: String
     @State private var bio: String
     @State private var portrait: URL?
     let changed: (String, String) -> Void
     let photoChanged: (URL) -> Void
-    @State private var busy = false
+    @State private var saving = false
+    @State private var changingPhoto = false
+    @State private var preview: PhotoPreview?
+    @State private var showCameraSettings = false
+    @State private var photoError = ""
     @State private var error = ""
+    private var busy: Bool { saving || changingPhoto }
 
     init(name: String, style: String, bio: String, portrait: URL?, changed: @escaping (String, String) -> Void,
          photoChanged: @escaping (URL) -> Void) {
@@ -1771,41 +1786,102 @@ private struct KakaStudioProfileEditor: View {
 
     var body: some View {
         KakaStudioSheet(title: "Edit profile", art: .voice, locked: busy) {
-            HStack(spacing: 13) {
-                KakaPortrait(url: portrait, size: 66)
-                KakaStudioButton(title: "Change photo", icon: "line-photo.png") {
-                    Task { await choosePhoto() }
-                }
-                .disabled(busy)
-            }
+            photoEditor
             Text("Stage name").font(.headline)
-            TextField("Stage name", text: $name).modifier(KakaStudioField())
+            TextField("Stage name", text: $name).focused($focus, equals: .name).modifier(KakaStudioField())
             Text("Style").font(.headline)
-            TextField("Style", text: $style).modifier(KakaStudioField())
+            TextField("Style", text: $style).focused($focus, equals: .style).modifier(KakaStudioField())
             Text("Bio").font(.headline)
-            TextEditor(text: $bio).modifier(KakaStudioEditor()).modifier(KakaStudioField())
+            TextEditor(text: $bio).focused($focus, equals: .bio).modifier(KakaStudioEditor()).modifier(KakaStudioField())
                 .frame(minHeight: 104).accessibilityLabel("Bio")
             if !error.isEmpty { Text(error).foregroundStyle(KakaStudioCopy.error) }
-            KakaStudioButton(title: busy ? "Please wait…" : "Save changes", icon: "line-check.png", emphasis: true) {
+            KakaStudioButton(title: saving ? "Saving…" : "Save changes", icon: "line-check.png", emphasis: true) {
                 Task { await save() }
             }
-            .disabled(busy)
+            .disabled(busy || preview != nil)
         }
         .background(KakaStudioPresenterAnchor(presenter: presenter).allowsHitTesting(false).accessibilityHidden(true))
         .interactiveDismissDisabled(busy)
+        .onChange(of: phase) { phase in
+            if phase == .active, showCameraSettings, !KakaAvatarUpload.cameraAccessDenied {
+                clearPhotoError()
+            }
+        }
+        .onChange(of: store.session?.token) { _ in
+            preview = nil
+            clearPhotoError()
+        }
+    }
+
+    private var photoEditor: some View {
+        VStack(spacing: 12) {
+            if let preview {
+                Image(uiImage: preview.image).resizable().scaledToFill()
+                    .frame(width: 112, height: 112).clipShape(Circle())
+                    .accessibilityLabel("New profile photo preview")
+                Text("Other members will see this photo on your profile.")
+                    .font(.footnote).foregroundStyle(KakaTheme.muted)
+            } else {
+                KakaPortrait(url: portrait, size: 88)
+                    .accessibilityElement(children: .ignore).accessibilityLabel("Profile photo")
+            }
+            if typeSize >= .xxLarge {
+                VStack(spacing: 8) { photoActions }
+            } else {
+                HStack(spacing: 10) { photoActions }
+            }
+            if !photoError.isEmpty {
+                Text(photoError).font(.subheadline).foregroundStyle(KakaStudioCopy.error)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if showCameraSettings {
+                Button {
+                    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                    UIApplication.shared.open(url) { opened in
+                        if !opened { photoError = "Open Settings on your iPhone and allow camera access for Vava." }
+                    }
+                } label: {
+                    Text("Open Settings").font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(KakaPressStyle())
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .disabled(busy)
+    }
+
+    @ViewBuilder private var photoActions: some View {
+        if let preview {
+            KakaStudioButton(title: "Cancel") {
+                self.preview = nil
+                clearPhotoError()
+            }
+            KakaStudioButton(title: changingPhoto ? "Uploading…" : "Use photo", emphasis: true) {
+                Task { await upload(preview) }
+            }
+        } else {
+            KakaStudioButton(title: "Take photo") {
+                Task { await choosePhoto(.camera) }
+            }
+            KakaStudioButton(title: "Photo library") {
+                Task { await choosePhoto(.library) }
+            }
+        }
     }
 
     private func save() async {
-        guard let token = store.session?.token, !busy else { return }
+        guard let token = store.session?.token, !busy, preview == nil else { return }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let bio = bio.trimmingCharacters(in: .whitespacesAndNewlines)
         let style = style.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...24).contains(name.utf16.count) else { error = "Use 1–24 characters for your stage name."; return }
         guard bio.utf16.count <= 120 else { error = "Use up to 120 characters for your bio."; return }
         guard style.utf16.count <= 20 else { error = "Use up to 20 characters for your style."; return }
-        busy = true
+        saving = true
         error = ""
-        defer { busy = false }
+        defer { saving = false }
         do {
             _ = try await store.request("profile.update", ["nickname": name, "signature": bio])
             guard store.session?.token == token else { return }
@@ -1819,24 +1895,50 @@ private struct KakaStudioProfileEditor: View {
         }
     }
 
-    private func choosePhoto() async {
-        guard let token = store.session?.token, let controller = presenter.controller, !busy else { return }
-        busy = true
-        error = ""
-        defer { busy = false }
+    private func clearPhotoError() {
+        photoError = ""
+        showCameraSettings = false
+    }
+
+    private func choosePhoto(_ source: KakaAvatarUpload.Source) async {
+        guard let token = store.session?.token, !busy, preview == nil else { return }
+        focus = nil
+        clearPhotoError()
+        changingPhoto = true
+        defer { changingPhoto = false }
         do {
-            let data = try await KakaAvatarUpload.shared.pick(from: controller, session: token)
+            guard let controller = presenter.controller else { throw KakaAvatarUpload.Failure.presentation }
+            guard let jpeg = try await KakaAvatarUpload.shared.pickAvatar(source, from: controller),
+                  store.session?.token == token else { return }
+            guard let image = UIImage(data: jpeg) else { throw KakaAvatarUpload.Failure.image }
+            preview = PhotoPreview(session: token, jpeg: jpeg, image: image)
+        } catch is CancellationError {
+            return
+        } catch {
             guard store.session?.token == token else { return }
-            let value = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-            if value is NSNull { return }
-            guard let photo = KakaStudioCopy.remoteURL((value as? [String: Any])?["portrait"]) else {
-                throw KakaStudioIssue(text: "Couldn’t update the profile photo.")
-            }
+            showCameraSettings = (error as? KakaAvatarUpload.Failure) == .cameraDenied
+            photoError = store.message(error)
+        }
+    }
+
+    private func upload(_ pending: PhotoPreview) async {
+        guard !busy, preview != nil, store.session?.token == pending.session else { return }
+        changingPhoto = true
+        clearPhotoError()
+        defer { changingPhoto = false }
+        do {
+            let photo = try await KakaAvatarUpload.shared.updateAvatar(pending.jpeg, session: pending.session)
+            guard store.session?.token == pending.session else { return }
+            preview = nil
             portrait = photo
             photoChanged(photo)
             store.notify("Profile photo updated.")
+        } catch is CancellationError {
+            return
         } catch {
-            if store.session?.token == token { self.error = store.message(error) }
+            guard store.session?.token == pending.session else { return }
+            store.expireIfNeeded(error)
+            photoError = store.message(error)
         }
     }
 }
@@ -2018,6 +2120,8 @@ struct KakaStudioHelpView: View {
                 KakaStudioWalletView()
             case .backpack:
                 KakaStudioGiftBackpackView()
+            case .website(let page):
+                KakaWebReader(initial: page)
             case .page(let url):
                 KakaCampaignPage(target: url)
             case .external, .voiceRoom:

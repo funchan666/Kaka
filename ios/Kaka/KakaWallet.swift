@@ -35,7 +35,7 @@ struct KakaStudioWalletView: View {
         var perks: [String] {
             var lines: [String] = []
             if bonus > 0 { lines.append("+\(bonus.formatted()) bonus") }
-            if firstBonus > 0 { lines.append("+\(firstBonus.formatted()) first purchase") }
+            if firstBonus > 0 { lines.append("+\(firstBonus.formatted()) on first purchase") }
             return lines
         }
 
@@ -286,18 +286,18 @@ struct KakaStudioWalletView: View {
         let columns = width >= 332 && typeSize < .xxLarge ? 2 : 1
         let usual = items.first { $0.element.common && $0.element.available }
         let others = items.filter { $0.element.id != usual?.element.id }
-        let mixedPrices = packs.contains { !$0.price.isEmpty } && packs.contains { $0.price.isEmpty }
+        let showPrices = packs.contains { !$0.price.isEmpty }
 
         return VStack(spacing: 10) {
             if let usual {
-                packChoice(usual.element, rank: usual.offset, wide: width >= 320, mixedPrices: mixedPrices)
+                packChoice(usual.element, rank: usual.offset, wide: width >= 320, showPrices: showPrices)
             }
             ForEach(Array(stride(from: 0, to: others.count, by: columns)), id: \.self) { start in
                 let row = others[start...].prefix(columns)
                 HStack(spacing: 10) {
                     ForEach(row, id: \.element.id) { item in
                         packChoice(item.element, rank: item.offset, wide: row.count == 1 && width >= 320,
-                                   mixedPrices: mixedPrices)
+                                   showPrices: showPrices)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -305,12 +305,12 @@ struct KakaStudioWalletView: View {
         }
     }
 
-    @ViewBuilder private func packChoice(_ pack: Pack, rank: Int, wide: Bool, mixedPrices: Bool) -> some View {
+    @ViewBuilder private func packChoice(_ pack: Pack, rank: Int, wide: Bool, showPrices: Bool) -> some View {
         let selected = pack.available && chosenID == pack.id
         let badge = pack.badge(for: recommendation)
         let artwork = Self.packArt[min(rank, Self.packArt.count - 1)]
         let tile = PackTile(pack: pack, artwork: artwork, badge: badge, selected: selected,
-                            wide: wide, mixedPrices: mixedPrices)
+                            wide: wide, showPrices: showPrices)
         let price = pack.price.isEmpty ? "Price unavailable" : pack.price
         let details = [badge, price].compactMap { $0 }
         let label = (["\(pack.diamonds.formatted()) diamonds"] + pack.perks + details).joined(separator: ", ")
@@ -331,7 +331,7 @@ struct KakaStudioWalletView: View {
         let badge: String?
         let selected: Bool
         let wide: Bool
-        let mixedPrices: Bool
+        let showPrices: Bool
         @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
@@ -342,13 +342,13 @@ struct KakaStudioWalletView: View {
                 }
                 if wide && typeSize < .xxLarge {
                     HStack(spacing: 12) {
-                        if !pack.price.isEmpty || mixedPrices { gem }
+                        if showPrices { gem }
                         VStack(alignment: .leading, spacing: 3) {
                             quantity
                             bonuses
                         }
                         Spacer(minLength: 0)
-                        if pack.price.isEmpty && !mixedPrices { gem } else { price }
+                        if showPrices { price } else { gem }
                     }
                 } else {
                     if typeSize.isAccessibilitySize {
@@ -363,7 +363,7 @@ struct KakaStudioWalletView: View {
                         }
                     }
                     bonuses
-                    price
+                    if showPrices { price }
                 }
             }
             .multilineTextAlignment(wide && typeSize < .xxLarge ? .leading : .center)
@@ -405,7 +405,7 @@ struct KakaStudioWalletView: View {
                 }
                 .foregroundStyle(pack.available ? KakaTheme.accent : KakaTheme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            } else if mixedPrices {
+            } else {
                 Text("Unavailable").font(.caption).foregroundStyle(KakaTheme.muted)
             }
         }

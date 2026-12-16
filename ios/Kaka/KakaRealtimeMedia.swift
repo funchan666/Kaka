@@ -203,6 +203,7 @@ final class KakaRealtimeMedia: ObservableObject {
     private var timeout: Task<Void, Never>?
     private var renewal: Task<Void, Never>?
     private var presence: Task<Void, Never>?
+    private var presenceRenewal: Task<Void, Never>?
     private var seatWatch: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
     private var seatAction: UUID?
@@ -1025,82 +1026,106 @@ final class KakaRealtimeMedia: ObservableObject {
             var retrySeconds: UInt64 = 5
             while !Task.isCancelled {
                 guard let self, self.lease == attempt else { return }
-                let url: URL
                 do {
-                    url = try await KakaAccountStore.shared.voiceHeartbeatURL(session: room.session)
+                    if socket == nil {
+                        let first = try await openHeartbeat(room, attempt: attempt)
+                        guard !Task.isCancelled, lease == attempt else {
+                            first.cancel(with: .goingAway, reason: nil)
+                            return
+                        }
+                        socket = first
+                        presenceReady = true
+                        presenceUnavailable = false
+                        retrySeconds = 5
+                    }
+                    guard let current = socket else { return }
+                    do {
+                        let renew = try await answerPulse(current, attempt: attempt, first: false)
+                        if renew, socket === current, presenceRenewal == nil {
+                            renewHeartbeat(room, attempt: attempt, replacing: current)
+                        }
+                    } catch {
+                        // A completed handover deliberately closes the previous receive.
+                        guard socket === current else { continue }
+                        throw error
+                    }
                 } catch KakaAccountStore.Failure.sessionChanged {
+                    if lease == attempt { closeHeartbeat() }
                     return
                 } catch {
-                    // The room's single presence task owns both the request and the cancellable wait.
                     guard !Task.isCancelled, lease == attempt else { return }
+                    closeHeartbeat()
                     if !presenceUnavailable { presenceUnavailable = true }
                     do { try await Task.sleep(nanoseconds: retrySeconds * 1_000_000_000) }
                     catch { return }
                     retrySeconds = min(retrySeconds * 2, 60)
-                    continue
                 }
-                guard !Task.isCancelled, lease == attempt else { return }
-                retrySeconds = 5
-                if presenceUnavailable { presenceUnavailable = false }
-                do {
-                    try await runHeartbeat(url, room: room, attempt: attempt)
-                } catch {
-                    if lease == attempt { closeHeartbeat() }
-                }
-                guard !Task.isCancelled, lease == attempt else { return }
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
             }
         }
     }
 
-    private func runHeartbeat(_ url: URL, room: Admission, attempt: UUID) async throws {
-        try verify(attempt)
-        let connection = URLSession.shared.webSocketTask(with: url)
-        socket = connection
-        connection.resume()
-        let receive = Task { [weak self] in
-            do {
-                while !Task.isCancelled { _ = try await connection.receive() }
-            } catch {
-                guard !Task.isCancelled, let self, self.socket === connection else { return }
-                self.closeHeartbeat()
-            }
-        }
-        defer { receive.cancel() }
-        try await sendHeartbeat(connection, type: 2, fields: ["onlineStatus": 1])
-        try verify(attempt)
-        while socket === connection, !Task.isCancelled {
-            try await sendHeartbeat(connection, type: 3, fields: [
-                "channelId": "", "roomId": room.roomID, "seatIndex": ownedSeat?.index ?? pendingExit?.seat ?? -1, "userStatus": 0,
-            ])
+    private func openHeartbeat(_ room: Admission, attempt: UUID) async throws -> URLSessionWebSocketTask {
+        let connection = try await KakaAccountStore.shared.voiceHeartbeatSocket(session: room.session, roomID: room.roomID)
+        do {
             try verify(attempt)
-            guard socket === connection else { return }
-            presenceReady = true
-            try await Task.sleep(nanoseconds: 10_000_000_000)
-            guard socket === connection else { return }
-            try await ping(connection)
-            try await Task.sleep(nanoseconds: 10_000_000_000)
+            connection.resume()
+            _ = try await answerPulse(connection, attempt: attempt, first: true)
+            try verify(attempt)
+            return connection
+        } catch {
+            connection.cancel(with: .goingAway, reason: nil)
+            throw error
         }
     }
 
-    private func sendHeartbeat(_ connection: URLSessionWebSocketTask, type: Int, fields: [String: Any]) async throws {
-        let bytes = try JSONSerialization.data(withJSONObject: [
-            "requestId": UUID().uuidString, "messageType": type, "expandParams": fields,
-        ])
-        try await connection.send(.string(String(decoding: bytes, as: UTF8.self)))
+    private func renewHeartbeat(_ room: Admission, attempt: UUID, replacing current: URLSessionWebSocketTask) {
+        // Keep answering the live relay until the next worker has sent a room heartbeat.
+        presenceRenewal = Task { [weak self] in
+            guard let self, self.lease == attempt, self.socket === current, !Task.isCancelled else { return }
+            do {
+                let next = try await openHeartbeat(room, attempt: attempt)
+                guard !Task.isCancelled, lease == attempt, socket === current else {
+                    next.cancel(with: .goingAway, reason: nil)
+                    return
+                }
+                socket = next
+                presenceRenewal = nil
+                current.cancel(with: .goingAway, reason: nil)
+            } catch KakaAccountStore.Failure.sessionChanged {
+                if lease == attempt, socket === current { closeHeartbeat() }
+            } catch {
+                // Retry on the next renewal pulse only while the current connection is healthy.
+                if lease == attempt, socket === current { presenceRenewal = nil }
+            }
+        }
     }
 
-    private func ping(_ connection: URLSessionWebSocketTask) async throws {
-        try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, Error>) in
-            connection.sendPing { error in
-                if let error { reply.resume(throwing: error) }
-                else { reply.resume() }
+    private func answerPulse(_ connection: URLSessionWebSocketTask, attempt: UUID, first: Bool) async throws -> Bool {
+        try await withTaskCancellationHandler {
+            let deadline = Task {
+                do { try await Task.sleep(nanoseconds: first ? 20_000_000_000 : 35_000_000_000) }
+                catch { return }
+                connection.cancel()
             }
+            defer { deadline.cancel() }
+            guard case .string(let command) = try await connection.receive(),
+                  command == "pulse" || command == "renew" else { throw Failure.heartbeat }
+            try verify(attempt)
+            guard first || socket === connection else { throw Failure.cancelled }
+            let seat = ownedSeat?.index ?? pendingExit?.seat ?? -1
+            try await connection.send(.string("seat:\(seat)"))
+            guard case .string("sent") = try await connection.receive() else { throw Failure.heartbeat }
+            try verify(attempt)
+            return command == "renew"
+        } onCancel: {
+            connection.cancel()
         }
     }
 
     private func closeHeartbeat() {
         presenceReady = false
+        presenceRenewal?.cancel()
+        presenceRenewal = nil
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
         stopPublishing()

@@ -10,7 +10,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        // AsyncImage and shared media requests must not replay a previous session's responses.
+        // Set the SDK policy before creating any messaging client.
+        KakaRoomChat.configureMediaAccess()
+        discardInterruptedMedia()
         URLCache.shared.removeAllCachedResponses()
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0, diskPath: nil)
         UNUserNotificationCenter.current().delegate = self
@@ -20,6 +22,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         notifications.addObserver(self, selector: #selector(releaseRestoredWindow(_:)),
                                   name: UIScene.didDisconnectNotification, object: nil)
         return true
+    }
+
+    // Audio capture, IM sends and gift playback normally delete their files on completion.
+    // Clean up an interrupted process before a new scene can start any of these operations.
+    private func discardInterruptedMedia() {
+        let files = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
+        guard let items = try? files.contentsOfDirectory(at: files.temporaryDirectory,
+                                                        includingPropertiesForKeys: Array(keys)) else { return }
+        let pattern = #"^kaka-(chat-[0-9A-Fa-f-]{36}\.(jpg|m4a)|voice-draft-[0-9A-Fa-f-]{36}\.m4a|gift-[0-9A-Fa-f-]{36}\.(mov|mp4))$"#
+        for file in items where file.lastPathComponent.range(of: pattern, options: .regularExpression) != nil {
+            guard let values = try? file.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink == false else { continue }
+            try? files.removeItem(at: file)
+        }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

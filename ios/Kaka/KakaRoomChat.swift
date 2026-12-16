@@ -6,6 +6,16 @@ import Foundation
 
 @MainActor
 final class KakaRoomChat {
+    static func configureMediaAccess() {
+        #if canImport(NIMSDK)
+        // The app reads photos and voice notes through vava-relay, never via an SDK prefetch.
+        let config = NIMSDKConfig.shared()
+        config.fetchAttachmentAutomaticallyAfterReceiving = false
+        config.fetchAttachmentAutomaticallyAfterReceivingInChatroom = false
+        config.sessionDatabaseBackupEnabled = false
+        #endif
+    }
+
     struct AudienceMember: Identifiable, Sendable {
         let id: String
         let name: String
@@ -934,14 +944,15 @@ final class KakaRoomChat {
             let service = NIMSDK.shared().v2MessageService
             channel.listener = listener
             service.add(listener)
-            let history = V2NIMMessageListOption()
+            let history = V2NIMCloudMessageListOption()
             history.conversationId = key
             history.limit = 50
+            if let newestFirst = V2NIMQueryDirection(rawValue: 0) { history.direction = newestFirst }
             history.messageTypes = membership.allowsHostContent ? [0, 1, 2, 100].map { NSNumber(value: $0) } : [NSNumber(value: 0)]
-            history.onlyQueryLocal = false
             let fetched: [DirectRecord] = try await SDKCallback.perform { completion in
-                service.getMessageList(history, success: { rows in
-                    completion(.success(rows.suffix(50).compactMap { DirectRecord($0, membership: membership) }))
+                service.getCloudMessageList(history, success: { page in
+                    let rows = page.messages ?? []
+                    completion(.success(rows.compactMap { DirectRecord($0, membership: membership) }))
                 }, failure: { _ in completion(.failure(.network)) })
             }
             if target.recipient == .support { channel.eligible = true }
@@ -1037,6 +1048,7 @@ final class KakaRoomChat {
         }
         let parameters = V2NIMSendMessageParams()
         let durability = V2NIMMessageConfig()
+        // Server delivery to an offline recipient is independent of device backup and local history.
         durability.historyEnabled = true
         durability.offlineEnabled = true
         durability.roamingEnabled = true

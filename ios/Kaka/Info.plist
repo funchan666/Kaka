@@ -30,6 +30,8 @@
 	<string>$(KAKA_NIM_APNS_CERTIFICATE)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Vava uses the camera to take a profile photo. You can review it before sharing it with other members.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Vava uses your microphone when you record a voice message or choose to speak in a voice room.</string>
 	<key>UIApplicationSceneManifest</key>

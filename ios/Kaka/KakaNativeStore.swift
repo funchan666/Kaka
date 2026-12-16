@@ -539,6 +539,7 @@ final class KakaNativeStore: ObservableObject {
 
     private func clearSession() {
         if let token = session?.token { KakaPushNotifications.shared.end(token) }
+        KakaAvatarUpload.shared.cancelPicker()
         KakaServiceBridge.service = nil
         session = nil
         blockUpdates = KakaBlockUpdates()
@@ -613,11 +614,14 @@ final class KakaNativeStore: ObservableObject {
         "media-permission": "Allow microphone access in Settings to speak in a voice room.",
         "media-seat": "That seat is no longer available. Try another seat.",
         "media-heartbeat": "Your microphone connection ended. Join the seat again to speak.",
-        "avatar-busy": "A profile photo is already being updated.",
-        "avatar-presentation": "Couldn’t open your photos. Try again.",
-        "avatar-image": "That photo couldn’t be opened. Choose another photo.",
-        "avatar-upload": "Couldn’t upload the photo. Check your connection and try again.",
-        "avatar-response": "The profile service couldn’t save that photo.",
+        "avatar-busy": "Finish the current photo update first.",
+        "avatar-presentation": "Couldn’t open the photo picker. Please try again.",
+        "avatar-camera-denied": "Camera access is off. Turn it on in Settings or choose a photo from your library.",
+        "avatar-camera-restricted": "Camera access is restricted on this device. You can still choose a photo from your library.",
+        "avatar-camera-unavailable": "The camera is unavailable. Try again later or choose a photo from your library.",
+        "avatar-image": "We couldn’t open that photo. Try a different one.",
+        "avatar-upload": "We couldn’t upload the photo. Check your connection and try again.",
+        "avatar-response": "We couldn’t update your profile photo. Please try again.",
         "gift-unavailable": "Gifts aren’t available in this live room.",
         "gift-refresh": "The gift or its price changed. Refresh the list to review it again.",
         "gift-busy": "Another gift request is in progress.",
@@ -719,7 +723,9 @@ struct KakaRelayImage<Content: View>: View {
     var body: some View {
         ZStack { content(resolved == url ? phase : .empty) }
             .task(id: url) {
-                guard let source = url else { resolved = nil; phase = .empty; return }
+                resolved = nil
+                phase = .empty
+                guard let source = url else { return }
                 do {
                     let data = try await KakaAccountStore.shared.imageData(source)
                     try Task.checkCancellation()
@@ -758,10 +764,14 @@ struct KakaNativeImage: View {
 
     @ViewBuilder
     var body: some View {
-        if let remote, Self.canDisplay(remote) {
-            KakaRelayImage(url: remote) { phase in
-                if let image = phase.image { image.resizable() }
-                else { local }
+        if let remote {
+            if Self.canDisplay(remote) {
+                KakaRelayImage(url: remote) { phase in
+                    if let image = phase.image { image.resizable() }
+                    else { KakaTheme.surface }
+                }
+            } else {
+                KakaTheme.surface
             }
         } else {
             local

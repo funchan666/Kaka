@@ -2527,6 +2527,7 @@ private struct GameBrowser: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         let page = WKWebView(frame: .zero, configuration: configuration)
+        page.uiDelegate = KakaWebCapturePolicy.shared
         page.navigationDelegate = context.coordinator
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")

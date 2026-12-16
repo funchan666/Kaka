@@ -32,13 +32,15 @@
 | POST /upload | 请求体为单行 JSON、换行及二进制文件。校验账号、文件类型与容量，服务端申请 `/_v2/user/ossParam`，生成随机文件名后上传到指定 OSS。图片限 4 MiB，音乐限 10 MiB。返回原站链接，不能把中转票据写回业务字段。 |
 | POST /grant | 验证用户后从启动配置、CDN 进包配置和 OSS 许可取得可信来源。上传许可里的 `cdnUrl` 与 `host` 分别核验并登记。返回 15 分钟有效的加密票据。客户端按会话在内存中复用不超过 13 分钟。 |
 | POST /media、/play | 只接受有效票据及已允许的 HTTPS 来源。前者直接传输资源，后者签发一小时有效的播放链接。GET 和 HEAD /stream 支持单段 Range 及 HLS 子资源。禁止客户端指定任意代理目标，禁止跟随跳转。 |
-| POST /heartbeat | 核验 Vava 会话，重新取启动配置，用独立心跳密钥和既有协议生成 WSS 地址。缺密钥则返回不可用，房间任务负责重试。 |
+| POST /presence | 核验当前会话和十进制房间号，重新读取启动配置。只返回绑定房间、有效期 60 秒的加密票据。缺密钥则返回不可用。 |
+| GET /presence | 通过 WebSocket 升级请求头 `apikey` 和 `x-vava-presence` 验证项目与票据。客户端仅能应答当前麦序，中转向上游发送在线状态及房间心跳。 |
+| POST /heartbeat | 仅兼容已安装的旧客户端，维持原有签名地址响应。新版不调用。 |
 | GET /site/ | 只访问官网三页、样式和指定站点图片。登录前可用。iOS 用独立的 WebKit 资源处理器加载，不携带会话。 |
 
 新增 Secrets 使用原始字符串，无需 gzip。不要在仓库、命令行、日志、网页地址或 App 包内放入私密值。
 
 - `VAVA_GROQ_API_KEY` 为本应用专用的 Groq 凭据。旧安装包可能持有旧密钥，轮换需考虑旧版兼容。
-- `VAVA_RELAY_KEY` 为独立随机生成的 32 字节小写十六进制密钥。轮换会使已签发的媒体票据失效。
+- `VAVA_RELAY_KEY` 为独立随机生成的 32 字节小写十六进制密钥。轮换会使已签发的媒体、播放和心跳票据失效。三类票据分别校验用途。
 - `VAVA_MEDIA_ORIGINS` 用逗号分隔额外的精确 HTTPS 来源，初始纳入[云信文档](https://doc.commsease.com/messaging2/guide/DcyMjA1Njk?platform=client)列出的两个下载域名。其他域名需要核实后单独补充。不要配置通配域名。
 - `VAVA_CDN_ORIGIN` 单独登记已核实的 FL-Vava 正式图片来源。取自 `config/open` 下发的 `cdnDomainConfig.defaultCdnUrl`，只填写精确 HTTPS 源站，不带路径、末尾斜杠或查询参数。仅 `/media` 在验证票据有效后额外检查这个来源，已签发的票据也能使用。默认 CDN 迁移时同步核对并替换或删除此项。播放和 HLS 子资源仍按原票据校验。
 
@@ -46,4 +48,6 @@
 
 新版 App 的启动请求使用 `clientRuntimeOnly`。业务网关只返回 RTC App ID、云信 App Key 和通知账号这三个运行字段，保持续签信息、CDN 目录、租户校验和其他业务字段。旧版未带此参数时仍保留原始响应，不能将客户端筛选视为对旧接口的权限封锁。
 
-Apple 系统流程、云信 IM 与 Agora 实时传输、活动和游戏原站会话保留现有协议。心跳的持续连接不经 Edge worker，避免[实例生命周期限制](https://supabase.com/docs/guides/functions/limits)导致定期停止推流。
+新版语音房只连接本项目的 WSS。中转按 [Supabase 的 WebSocket 生命周期说明](https://supabase.com/kb/troubleshooting/edge-functions-worker-timeouts-and-websocket-drops) 将 `EdgeRuntime.waitUntil` 绑定到连接关闭。首次连通即请求麦序，之后每 20 秒请求一次，超过 12 秒未应答则关闭两端。约 80 秒起提示客户端通过同一个项目重新取票续接，旧连接最长 135 秒。具体交接和断线行为见 [Party 约定](../docs/PARTY_V2.md)。
+
+Apple 系统流程、云信 IM 与原生附件发送、Agora 实时传输、活动和游戏原站会话保留现有协议。

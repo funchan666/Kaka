@@ -5,11 +5,11 @@
 | 资源 | 文件数 | 字节 |
 | --- | ---: | ---: |
 | 线性控件图标 `images/controls/line-*.png` | 33 | 559,785 |
-| `Images.xcassets` 图像 | 36 | 8,356,898 |
-| `Images.xcassets` 清单 | 30 | 6,140 |
+| `Images.xcassets` 图像 | 27 | 5,013,553 |
+| `Images.xcassets` 清单 | 21 | 4,187 |
 | `VavaLaunch.storyboard`、启动图、手写字标、共享背景与隐私清单 | 5 | 641,946 |
-| 合计 | 104 | 9,564,769 |
+| 合计 | 86 | 6,219,471 |
 
-两张原始图集存放在 `assets/navigation`，应用使用切片。App Artwork 只引用 `ios/Kaka/images/controls`，同级的 56 个旧版文件（3,863,108 字节）已从这一资源引用中移出。
+两张原始图集存放在 `assets/navigation`，应用使用切片。App Artwork 只引用 `ios/Kaka/images/controls`。钱包的四张新增钻石图合计 174,813 字节，已计入图像统计。
 
 直播媒体走 Agora 实时通道。上表仅统计静态资源源文件。原生代码、第三方 SDK、私有配置、签名、App Thinning、.app 和 IPA 的大小以实际产物为准。包体目标为 50,000,000 字节。

@@ -2,7 +2,7 @@
 
 [最新产品说明图（模拟器截图）](docs/Vava-产品说明图.jpg) · [早期设计总览（18 个界面）](docs/Vava-产品设计图.jpg) · [个人页、练习与房间弹窗（手机竖版）](docs/Vava-二级页面与弹窗.jpg)
 
-最新产品说明图收录 15 个模拟器画面。钱包展示了接口返回的档位，截图时 App Store 未返回可用价格。后两张图为早期静态设计示意，礼物价格与余额为示例。
+最近保存的产品说明图收录 15 个模拟器画面。钱包截图拍摄于钻石档位改版前，当时 App Store 未返回可用价格。后两张图为早期静态设计示意，礼物价格与余额为示例。
 
 Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、参加语音派对、发动态、私聊和写词。客户端支持 Apple 登录和邮箱密码登录。设备保留当前已验证账号的房间书签、私人笔记和词谱草稿。
 
@@ -12,7 +12,7 @@ Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、�
 - 如果看到 `Library 'Pods-Kaka' not found`，先关闭单独打开的 `Kaka.xcodeproj` 窗口，再打开上面的工作区。工作区同时加载 Kaka 和 Pods 两个工程，Xcode 才能在链接前构建 `libPods-Kaka.a`。
 - `SceneDelegate.swift` 用 UIKit 建立窗口，SwiftUI 提供直播、语音房、动态、消息和个人页五个主入口。动态支持发布图文，也可从写词草稿中选取四句加入正文。写词面板可收起，返回后保留编辑进度。iOS 26 及以上的底栏和主操作使用系统 Liquid Glass。
 - 首次配置依赖时，在仓库根目录运行 `bundle install`，然后执行 `bundle exec pod install --project-directory=ios`。CocoaPods 负责 Agora 和 NIM 依赖。
-- Xcode 从 `ios/Kaka/images/controls` 收录线性控件图标，从 `ios/Kaka/Images.xcassets` 收录 AppIcon、VavaBrand 和其他原生图像资源。VavaLaunch.storyboard 和 SwiftUI 启动界面共享独立打包的 VavaMicSky.jpg 背景与 VavaWordmark.png 手写字标。
+- Xcode 从 `ios/Kaka/images/controls` 收录线性控件图标，从 `ios/Kaka/Images.xcassets` 收录 AppIcon 和其他原生图像资源。VavaLaunch.storyboard 和 SwiftUI 启动界面共享独立打包的 VavaMicSky.jpg 背景与 VavaWordmark.png 手写字标。
 
 ## 服务配置
 
@@ -20,13 +20,15 @@ FL-Vava 使用团队平台的 opiV2 正式配置。Debug 和 Release 使用正�
 
 所有 opiV2 请求经 [Supabase Edge Function](supabase/functions/vava-gateway/index.ts) 转发到 FL-Vava 正式网关。App 发送业务原名，中转负责正式别名、请求加密和响应解密。正式网关 AES、IV 和别名表只放在 Supabase Secrets。部署和更新见[中转说明](supabase/README.md)。
 
-Git 忽略的 `ios/Kaka/KakaService.private.json` 仅提供中转地址 `relayURL`、项目公开键 `publishableKey`、租户标识 `scope`。构建脚本按这三个字段生成资源。切换中转地址不会改变原应用的账号、草稿和订单归属。
+Git 忽略的 `ios/Kaka/KakaService.private.json` 仅提供中转地址 `relayURL`、项目公开键 `publishableKey`、租户标识 `scope`。构建脚本和客户端均限定 FL-Vava 项目与网关路径。账号、草稿和订单仍按租户隔离。
 
 登录和冷启动恢复会话时，App 在线获取运行配置以及开放的接口。服务不可用时提示重试，不读取上次配置或切回旧网关。关注关系、最近访问的语音房和用户资料均来自服务端。登录凭证、个人创作、书签、隐藏偏好和未完成的购买仍按账号隔离保留。
 
 同一项目的 [vava-relay](supabase/functions/vava-relay/index.ts) 处理写词、OSS 上传、媒体下载、视频播放地址和官网阅读。业务接口仍保存原始媒体链接，下载时才换成中转请求。媒体域名来自服务端 CDN 配置、上传许可和精确白名单。请求失败不会切回直连，也不会用本地备份替代。
 
-进入 Party 或重连时，中转从同一份 `config/open` 取 `socketUrl` 和 16 字节的 `socketAesKey`，生成心跳地址。缺少密钥时房内继续等待和自动重试。iOS 只连接返回的 WSS 地址，心跳就绪后才能申请上麦。新版启动请求只接收 SDK 需要的运行字段。旧版仍保留原协议。Agora、云信、Apple 原生流程及依赖原站身份的游戏和活动页保持各自的连接。
+进入 Party、续接或重连时，`vava-relay` 核验会话，从同一份 `config/open` 读取 `socketUrl` 和 16 字节的 `socketAesKey`。新版 iOS 只向该项目的 `/presence` 取票和建立 WSS 连接。中转发出房间心跳后才开放上麦申请。密钥未下发或断线时保留收听，自动重试。旧客户端继续使用原有协议。
+
+私信历史只向云信云端查询。关闭 SDK 的会话数据库备份和私聊、聊天室附件自动下载。App 经 Supabase 下载聊天图片与语音。云信消息及其原生附件发送、Agora 实时音视频、Apple 原生流程及依赖原站身份的游戏和活动页保持各自的连接。登录凭证、创作记录与未完成订单按原有契约保留，不作离线响应使用。
 
 - [后端覆盖和联调验收](docs/BACKEND_COVERAGE.md)
 

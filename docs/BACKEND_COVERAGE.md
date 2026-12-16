@@ -78,9 +78,10 @@
 
 ## 配置与依赖
 
-- [中转函数](../supabase/functions/vava-gateway/index.ts) 从 Supabase Secrets 读取正式别名。上游保留明文 `appId`、标准 Authorization 和原名 GET 查询参数。POST 递归替换字段后执行 AES-CBC 加密，解密后仅还原 result 内的字段。[vava-relay](../supabase/functions/vava-relay/index.ts) 接手写词、OSS、媒体、官方站点和心跳签名。云信与 Agora 的 SDK 连接、Apple 系统服务、持续 WSS 和依赖原始来源的游戏与活动网页保留原协议。
+- [中转函数](../supabase/functions/vava-gateway/index.ts) 从 Supabase Secrets 读取正式别名。上游保留明文 `appId`、标准 Authorization 和原名 GET 查询参数。POST 递归替换字段后执行 AES-CBC 加密，解密后仅还原 result 内的字段。[vava-relay](../supabase/functions/vava-relay/index.ts) 接手写词、OSS、媒体、官方站点和新版语音房心跳全程转发。云信消息及原生附件发送、Agora 实时音视频、Apple 系统服务和依赖原始来源的游戏与活动网页保留原协议。
+- 私信历史使用云信云端查询，禁用会话数据库备份和附件自动下载。核对云端请求失败时不从本地数据库读历史，收到消息后图片与语音仅由 App 向中转请求。
 - 业务请求使用当前会话，包括 `im/publicChatroomId`。登录与恢复时在线读取 `config/open`，新版设置 `clientRuntimeOnly`，仅从 `runtimeConfig` 读取 RTC、云信和系统通知账号。旧版和中转仍按原契约读取。缺失 CDN 配置时再请求 `config/entry`。不缓存启动响应，不使用历史数据代替网络响应。
-- 此前通过正式中转核对的一次未登录 `config/open` 返回了 `runtimeConfig.socketUrl`，未返回 `socketAesKey`。`config/queryByKeys` 未注明专用配置名。Party 已支持[入房时补拉和房内重试](PARTY_V2.md)，仍需在服务端实际下发有效密钥后验证心跳与上麦。
+- 此前通过正式中转核对的一次未登录 `config/open` 返回了 `runtimeConfig.socketUrl`，未返回 `socketAesKey`。`config/queryByKeys` 未注明专用配置名。Party 已支持[入房时补拉和房内重试](PARTY_V2.md)。待下发有效密钥后验证长时间上麦、跨实例续接、断线停推、切房和旧端兼容。新版抓包应只见本项目的 `/presence`，任何失败均不应发起原站 WSS。
 - Groq 由中转使用专用 Secret 调用，见[写词配置与风险](../README.md#登录与写词)。新版构建不再打包供应商密钥。对象存储服务端密钥和支付验证密钥仍由服务器负责。私有生产值不写进仓库或日志。
 - StoreKit 原生回调关联账户、服务租户、SKU、订单和 Apple transaction ID。退到后台或退出登录时回执待处理记录仍保留，归属正确的账户恢复后继续结算。
 - SDK 的现有安装记录不能证明服务 entitlement 生效。RTC、IM、推送、对象存储和 App Store Connect 分别需要有效的应用配置。
@@ -93,3 +94,4 @@
 3. 使用 Vava 的沙盒商品验证取消、待批准、退款或失败、重复回调、离线重试和恢复。只有订单确认到账才结束购买交易，并与钱包查询核对。Gift、签到和付费媒体验证重复提交不重复扣款或发放。
 4. 通过中转验证 Groq 的 4、8、16 小节词谱、两种韵式、无网、无效密钥、429 限流和退出账号取消。确认发给 Groq 的请求不含 Vava 用户凭证、设备号和房间 ID。客户端限制同一会话一次生成一首，每分钟最多发起五次。中转的单实例限流不等于全局额度。对远程发布、附件和私信分别验证访问权限、媒体校验及错误反馈。
 5. 核对官网与协议页的样式、图片、页内导航。使用受控账号验证头像、动态照片、房间封面和音乐的上传及原地址回写，验证媒体票据过期、切换账号、云信附件、礼物特效和视频分段请求。未知域名和跳转应拒绝。
+6. 在真机的 Edit profile 核对首次拍照、拒绝、受限、从设置返回、前后摄像头、旋转、重拍及系统选图。取消预览不应有上传。确认后核对 Supabase 上传、`/_v2/user/update` 仅提交 `icon` 和 `/_v2/user/info` 回读。验证断网重试和账号切换不会覆盖其他人的头像。

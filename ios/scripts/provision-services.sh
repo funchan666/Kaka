@@ -24,7 +24,7 @@ export LC_ALL=C
 case "$relay$public_key$scope" in
     *[!a-zA-Z0-9_:/.-]*) echo "error: Invalid Vava bootstrap characters." >&2; exit 1 ;;
 esac
-if ! printf '%s\n' "$relay" | /usr/bin/grep -Eq '^https://[a-z0-9]+[.]supabase[.]co/functions/v1/vava-gateway$' ||
+if [ "$relay" != "https://jkabpqpnbskzhwchzplu.supabase.co/functions/v1/vava-gateway" ] ||
    ! printf '%s\n' "$public_key" | /usr/bin/grep -Eq '^sb_publishable_[A-Za-z0-9_-]{25,}$' ||
    ! printf '%s\n' "$scope" | /usr/bin/grep -Eq '^[a-f0-9]{64}$'; then
     echo "error: Invalid Vava gateway configuration." >&2

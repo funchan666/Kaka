@@ -46,7 +46,7 @@ struct KakaRemoteClient: Sendable {
                   let data = try? Data(contentsOf: file),
                   let value = try? JSONDecoder().decode(Self.self, from: data),
                   KakaRemoteClient.isHTTPS(value.relayURL), value.relayURL.port == nil,
-                  value.relayURL.host?.hasSuffix(".supabase.co") == true,
+                  value.relayURL.host == "jkabpqpnbskzhwchzplu.supabase.co",
                   value.relayURL.path == "/functions/v1/vava-gateway", value.relayURL.query == nil,
                   value.publishableKey.range(of: #"^sb_publishable_[A-Za-z0-9_-]{25,}$"#, options: .regularExpression) != nil,
                   value.scope.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
@@ -167,7 +167,7 @@ struct KakaRemoteClient: Sendable {
         ephemeral.httpShouldSetCookies = false
         ephemeral.httpCookieStorage = nil
         ephemeral.urlCredentialStorage = nil
-        network = URLSession(configuration: ephemeral, delegate: DirectConnection(), delegateQueue: nil)
+        network = URLSession(configuration: ephemeral, delegate: RejectRedirects(), delegateQueue: nil)
     }
 
     func signIn(_ method: KakaAccountStore.Login) async throws -> Data {
@@ -193,15 +193,17 @@ struct KakaRemoteClient: Sendable {
     enum Transfer: Sendable {
         case verse(KakaGroqVerse)
         case upload(Data, suffix: String, contentType: String, account: Int64)
-        case heartbeat
+        case presence(roomID: Int64)
         case grant
     }
 
     private func context() throws -> [String: Any] {
-        guard let bundle = Bundle.main.bundleIdentifier else { throw Fault.configuration }
+        guard let bundle = Bundle.main.bundleIdentifier, !bundle.isEmpty,
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              !version.isEmpty else { throw Fault.configuration }
         return [
             "deviceNo": device, "bundleID": bundle, "scope": configuration.scope,
-            "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
+            "appVersion": version,
             "timeZone": TimeZone.current.identifier
         ]
     }
@@ -239,13 +241,33 @@ struct KakaRemoteClient: Sendable {
             fields["suffix"] = suffix
             fields["contentType"] = contentType
             request = try transferRequest("upload", fields: fields, file: data, timeout: 120)
-        case .heartbeat:
+        case .presence(let roomID):
+            guard roomID > 0 else { throw Fault.invalidBody }
+            fields["roomId"] = String(roomID)
             fields["legacyToken"] = legacy
-            request = try transferRequest("heartbeat", fields: fields, timeout: 50)
+            request = try transferRequest("presence", fields: fields, timeout: 50)
         case .grant:
             request = try transferRequest("grant", fields: fields, timeout: 100)
         }
         return try await send(request)
+    }
+
+    func presenceSocket(ticket: String) throws -> URLSessionWebSocketTask {
+        let endpoint = configuration.transferURL.appendingPathComponent("presence")
+        guard (64...8192).contains(ticket.utf8.count),
+              ticket.range(of: #"[^A-Za-z0-9_-]"#, options: .regularExpression) == nil,
+              var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
+              parts.scheme == "https", parts.path == "/functions/v1/vava-relay/presence",
+              parts.query == nil else { throw Fault.response }
+        parts.scheme = "wss"
+        guard let address = parts.url, address.host == configuration.relayURL.host else { throw Fault.configuration }
+        var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 40)
+        request.setValue(configuration.publishableKey, forHTTPHeaderField: "apikey")
+        request.setValue(ticket, forHTTPHeaderField: "x-vava-presence")
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let socket = network.webSocketTask(with: request)
+        socket.maximumMessageSize = 64
+        return socket
     }
 
     func media(_ url: URL, ticket: String, maximum: Int, timeout: TimeInterval) async throws -> Data {
@@ -332,7 +354,7 @@ struct KakaRemoteClient: Sendable {
         options.httpCookieStorage = nil
         options.httpShouldSetCookies = false
         options.urlCredentialStorage = nil
-        let network = URLSession(configuration: options, delegate: DirectConnection(), delegateQueue: nil)
+        let network = URLSession(configuration: options, delegate: RejectRedirects(), delegateQueue: nil)
         defer { network.invalidateAndCancel() }
         var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -392,7 +414,7 @@ struct KakaRemoteClient: Sendable {
         } catch {
             throw Fault.network
         }
-        guard let http = response.1 as? HTTPURLResponse else { throw Fault.response }
+        guard let http = response.1 as? HTTPURLResponse, http.url == request.url else { throw Fault.response }
         guard (200...299).contains(http.statusCode) else { throw Fault.rejected(http.statusCode) }
         let envelope = try Self.object(response.0)
         guard let status = Self.userID(envelope["code"]), let code = Int(exactly: status) else { throw Fault.response }
@@ -410,7 +432,7 @@ struct KakaRemoteClient: Sendable {
 }
 
 /// Never follow server redirects with credentials or user content.
-private final class DirectConnection: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class RejectRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)

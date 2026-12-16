@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import PhotosUI
@@ -5,12 +6,18 @@ import UIKit
 import UniformTypeIdentifiers
 
 @MainActor
-final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate,
+                              UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     static let shared = KakaAvatarUpload()
+
+    enum Source { case camera, library }
 
     enum Failure: String, Error {
         case busy = "avatar-busy"
         case presentation = "avatar-presentation"
+        case cameraDenied = "avatar-camera-denied"
+        case cameraRestricted = "avatar-camera-restricted"
+        case cameraUnavailable = "avatar-camera-unavailable"
         case image = "avatar-image"
         case upload = "avatar-upload"
         case response = "avatar-response"
@@ -18,18 +25,38 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
 
     private var active = false
     private var selection: CheckedContinuation<[NSItemProvider], Never>?
+    private var capture: CheckedContinuation<UIImage?, Error>?
+    private weak var activePicker: UIViewController?
 
-    func pick(from presenter: UIViewController, session: UUID) async throws -> Data {
+    func pickAvatar(_ source: Source, from presenter: UIViewController) async throws -> Data? {
+        guard !active else { throw Failure.busy }
+        active = true
+        defer { active = false }
+
+        switch source {
+        case .library:
+            return try await chooseJPEG(from: presenter, square: true)
+        case .camera:
+            guard let photo = try await takePhoto(from: presenter) else { return nil }
+            try Task.checkCancellation()
+            return try await Self.avatarJPEG(photo)
+        }
+    }
+
+    func updateAvatar(_ jpeg: Data, session: UUID) async throws -> URL {
         guard !active else { throw Failure.busy }
         active = true
         defer { active = false }
 
         let account = try await KakaAccountStore.shared.remoteUserID(session: session)
-        guard let jpeg = try await chooseJPEG(from: presenter, square: true) else { return Data("null".utf8) }
         let fileURL = try await storePhoto(jpeg, account: account, session: session)
-        let change = try KakaRemoteClient.json(["icon": fileURL.absoluteString])
-        _ = try await KakaAccountStore.shared.call(path: "/_v2/user/update", body: change, session: session)
-        return try KakaRemoteClient.json(["portrait": fileURL.absoluteString])
+        do {
+            let result = try await KakaV2API(session: session).userUpdate(icon: fileURL.absoluteString)
+            if let accepted = result.raw as? Bool, !accepted { throw Failure.response }
+        } catch KakaAccountStore.Failure.rejected {
+            throw Failure.response
+        }
+        return fileURL
     }
 
     func pickRoomCover(from presenter: UIViewController) async throws -> Data? {
@@ -47,18 +74,20 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
 
     func pickMomentPhotos(from presenter: UIViewController, limit: Int) async throws -> [NSItemProvider] {
         guard !active else { throw Failure.busy }
-        guard (1...9).contains(limit), presenter.viewIfLoaded?.window != nil,
-              !presenter.isBeingDismissed, !presenter.isBeingPresented,
-              presenter.presentedViewController == nil else { throw Failure.presentation }
+        guard (1...9).contains(limit), canPresent(from: presenter) else { throw Failure.presentation }
         active = true
         defer { active = false }
         return await select(from: presenter, limit: limit)
     }
 
+    private func canPresent(from presenter: UIViewController) -> Bool {
+        guard let scene = presenter.viewIfLoaded?.window?.windowScene,
+              scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive else { return false }
+        return !presenter.isBeingDismissed && !presenter.isBeingPresented && presenter.presentedViewController == nil
+    }
+
     private func chooseJPEG(from presenter: UIViewController, square: Bool) async throws -> Data? {
-        guard presenter.isViewLoaded, presenter.view.window != nil,
-              !(presenter.isBeingDismissed || presenter.isBeingPresented),
-              presenter.presentedViewController == nil else { throw Failure.presentation }
+        guard canPresent(from: presenter) else { throw Failure.presentation }
         guard let provider = await select(from: presenter, limit: 1).first else { return nil }
         try Task.checkCancellation()
         let jpeg = try await Self.image(from: provider, square: square)
@@ -84,6 +113,8 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
                                                                  account: account, session: session)
         } catch is CancellationError {
             throw CancellationError()
+        } catch let failure as KakaAccountStore.Failure where failure == .expired || failure == .sessionChanged {
+            throw failure
         } catch {
             throw Failure.upload
         }
@@ -102,12 +133,19 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         picker.delegate = self
         return await withCheckedContinuation { continuation in
             selection = continuation
-            presenter.present(picker, animated: true)
-            picker.presentationController?.delegate = self
+            present(picker, from: presenter)
         }
     }
 
+    private func present(_ picker: UIViewController, from presenter: UIViewController) {
+        activePicker = picker
+        presenter.present(picker, animated: true)
+        picker.presentationController?.delegate = self
+    }
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        guard activePicker === picker else { return }
+        activePicker = nil
         let reply = selection
         selection = nil
         let providers = results.map(\.itemProvider)
@@ -115,9 +153,99 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        let reply = selection
+        guard activePicker === presentationController.presentedViewController else { return }
+        finishCancellation()
+    }
+
+    // UIKit does not call presentationControllerDidDismiss on a programmatic sign-out.
+    func cancelPicker() {
+        let picker = activePicker
+        finishCancellation()
+        if picker?.presentingViewController != nil, picker?.isBeingDismissed == false {
+            picker?.dismiss(animated: false)
+        }
+    }
+
+    private func finishCancellation() {
+        activePicker = nil
+        selection?.resume(returning: [])
         selection = nil
-        reply?.resume(returning: [])
+        capture?.resume(returning: nil)
+        capture = nil
+    }
+
+    private static var cameraPermission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .video) }
+    static var cameraAccessDenied: Bool { cameraPermission == .denied }
+
+    private func takePhoto(from presenter: UIViewController) async throws -> UIImage? {
+        guard canPresent(from: presenter) else { throw Failure.cameraUnavailable }
+        if Self.cameraPermission == .notDetermined {
+            guard UIImagePickerController.isSourceTypeAvailable(.camera) else { throw Failure.cameraUnavailable }
+            _ = await AVCaptureDevice.requestAccess(for: .video)
+        }
+        try Task.checkCancellation()
+        switch Self.cameraPermission {
+        case .denied: throw Failure.cameraDenied
+        case .restricted: throw Failure.cameraRestricted
+        case .authorized: break
+        default: throw Failure.cameraUnavailable
+        }
+        guard canPresent(from: presenter) else { throw Failure.cameraUnavailable }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera),
+              UIImagePickerController.availableMediaTypes(for: .camera)?.contains(UTType.image.identifier) == true else {
+            throw Failure.cameraUnavailable
+        }
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.mediaTypes = [UTType.image.identifier]
+        picker.cameraCaptureMode = .photo
+        if UIImagePickerController.isCameraDeviceAvailable(.front) { picker.cameraDevice = .front }
+        picker.modalPresentationStyle = .fullScreen
+        picker.delegate = self
+        return try await withCheckedThrowingContinuation { continuation in
+            capture = continuation
+            present(picker, from: presenter)
+        }
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController,
+                               didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        guard let photo = info[.originalImage] as? UIImage else {
+            finishCamera(picker, result: .failure(Failure.image))
+            return
+        }
+        finishCamera(picker, result: .success(photo))
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        finishCamera(picker, result: .success(nil))
+    }
+
+    private func finishCamera(_ picker: UIImagePickerController, result: Result<UIImage?, Error>) {
+        guard activePicker === picker, let reply = capture else { return }
+        activePicker = nil
+        capture = nil
+        picker.dismiss(animated: true) { reply.resume(with: result) }
+    }
+
+    // Render only the upright square. Never write the capture or its metadata to Photos or disk.
+    nonisolated private static func avatarJPEG(_ photo: UIImage) async throws -> Data {
+        let size = photo.size
+        let edge = min(size.width, size.height)
+        guard edge > 0 else { throw Failure.image }
+        let side = min(800, edge * photo.scale)
+        let scale = side / edge
+        let width = size.width * scale
+        let height = size.height * scale
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+        let jpeg = renderer.jpegData(withCompressionQuality: 0.83) { _ in
+            photo.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
+        }
+        guard !jpeg.isEmpty, jpeg.count <= 4 * 1_024 * 1_024 else { throw Failure.image }
+        return jpeg
     }
 
     static func image(from provider: NSItemProvider, square: Bool, maxSourceBytes: Int? = nil) async throws -> Data {

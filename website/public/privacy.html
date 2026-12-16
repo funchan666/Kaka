@@ -50,6 +50,7 @@
         <section id="rooms">
           <h2>What other people can see and hear</h2>
           <p>Your display name, avatar, profile details and public posts may be visible to others. We process your follows, room visits and interactions to run features such as following lists, recent rooms and rankings.</p>
+          <p>When you tap “Take photo” in Edit profile, Vava asks for camera access if needed. You can also choose a photo with the iPhone photo picker without giving Vava access to your entire library. You can preview the cropped photo before tapping “Use photo” to upload it as your profile photo. Vava doesn’t save camera shots to your photo library.</p>
           <p>When you enter a room, others may see that you joined. Room messages and anything you say on the mic can reach the whole room. Other people may save or share what they see or hear.</p>
           <p>We process the messages, recordings and images you choose to send to deliver them to recipients. Vava asks for microphone permission when you record a voice message or speak in a room. You can listen without granting that permission.</p>
           <p>When you report abuse or contact us, we use the details and evidence you provide to review the issue and respond.</p>
@@ -67,7 +68,7 @@
         </section>
         <section id="providers">
           <h2>Who handles information</h2>
-          <p>Supabase runs the gateway that forwards app requests to Vava. It processes connection details, sign-in information, session tokens and the data needed for each request, such as posts, reports and purchase confirmations. It also handles media uploads and downloads, prepares voice room connections and delivers pages opened in the in-app website reader.</p>
+          <p>Supabase runs the gateway that forwards app requests to Vava. It processes connection details, sign-in information, session tokens and the data needed for each request, such as posts, reports and purchase confirmations. It also handles media uploads and downloads and delivers pages in the in-app website reader. In voice rooms, the gateway relays periodic updates with your room and seat number so Vava can keep track of your presence. Earlier versions may send those updates directly to Vava.</p>
           <p>Agora carries live media and room audio. NetEase IM delivers chat messages. These providers process identifiers, connection details and the content needed to operate those features. Apple supports sign-in, purchase processing and notifications. Groq processes the writing requests described above.</p>
           <p>Cloudflare hosts this website. When the in-app reader uses our gateway, Cloudflare receives the gateway’s request and the page path. When you visit directly, Cloudflare receives your IP address, browser information and the requested path. This site includes no advertising scripts, analytics tags or sign-in forms.</p>
           <p>Providers may process information outside your country. We may also disclose information when required by law or to investigate abuse, protect people or enforce our <a href="/terms">Terms of Use</a>.</p>
@@ -79,7 +80,7 @@
         </section>
         <section id="choices">
           <h2>Permissions and privacy requests</h2>
-          <p>You can edit your profile in Vava and manage microphone and notification permissions in iPhone Settings. You can also block or report people in the app.</p>
+          <p>You can edit your profile in Vava and manage camera, microphone and notification permissions in iPhone Settings. You can also block or report people in the app.</p>
           <p>Depending on where you live, you may have rights to access, correct, transfer or erase your information, object to or limit processing, withdraw consent or contact a data protection authority. <a href="#contact">Email Vava</a> to exercise a right or ask about a record. Please never send a password or verification code.</p>
         </section>
         <section id="changes">

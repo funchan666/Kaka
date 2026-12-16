@@ -65,7 +65,7 @@ async function ticketKey() {
   const raw = Uint8Array.from(value.match(/../g)!, pair => parseInt(pair, 16))
   return await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"])
 }
-async function seal(purpose: string, value: Fields) {
+export async function seal(purpose: string, value: Fields) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(purpose) },
     await ticketKey(), encoder.encode(JSON.stringify(value)))
@@ -74,7 +74,7 @@ async function seal(purpose: string, value: Fields) {
   bytes.set(new Uint8Array(encrypted), 12)
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
-async function open(purpose: string, token: unknown) {
+export async function open(purpose: string, token: unknown) {
   const key = await ticketKey()
   try {
     const bytes = Uint8Array.from(atob(text(token, 16384).replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0))

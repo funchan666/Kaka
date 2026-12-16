@@ -1,6 +1,18 @@
 import SwiftUI
 import WebKit
 
+// The profile camera is native. Web content never inherits its capture permission.
+@MainActor
+final class KakaWebCapturePolicy: NSObject, WKUIDelegate {
+    static let shared = KakaWebCapturePolicy()
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        decisionHandler(type == .microphone ? .prompt : .deny)
+    }
+}
+
 enum KakaWebPage: String, Identifiable, CaseIterable {
     case home, privacy, terms
 
@@ -135,6 +147,7 @@ private struct KakaWebsiteView: UIViewRepresentable {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.setURLSchemeHandler(context.coordinator, forURLScheme: KakaWebPage.readerScheme)
         let view = WKWebView(frame: .zero, configuration: config)
+        view.uiDelegate = KakaWebCapturePolicy.shared
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear

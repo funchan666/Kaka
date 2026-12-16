@@ -491,6 +491,8 @@ struct KakaNativeDirectoryView: View {
                 KakaStudioHelpView()
             case .backpack:
                 KakaStudioGiftBackpackView()
+            case .website(let page):
+                KakaWebReader(initial: page)
             case .page(let target):
                 KakaCampaignPage(target: target)
             case .external, .voiceRoom:
@@ -2061,6 +2063,7 @@ struct KakaDirectoryCampaign: Identifiable {
         case wallet
         case support
         case backpack
+        case website(KakaWebPage)
         case page(URL)
         case external(URL)
         case voiceRoom(Int64)
@@ -2071,6 +2074,7 @@ struct KakaDirectoryCampaign: Identifiable {
             case .wallet: return "wallet"
             case .support: return "support"
             case .backpack: return "backpack"
+            case .website(let page): return "website|\(page.id)"
             case .page(let url): return "page|\(url.absoluteString)"
             case .external(let url): return "external|\(url.absoluteString)"
             }
@@ -2082,6 +2086,7 @@ struct KakaDirectoryCampaign: Identifiable {
             case .wallet: return "Open wallet and rewards"
             case .support: return "Open help center"
             case .backpack: return "Open gift backpack"
+            case .website(let page): return page.title
             case .page: return "Open campaign"
             case .external: return "Open campaign link"
             }
@@ -2118,7 +2123,7 @@ struct KakaDirectoryCampaign: Identifiable {
         case 0:
             destination = Self.internalDestination(action)
         case 1:
-            destination = KakaRoomFields.url(action).map(Destination.external)
+            destination = Self.webDestination(action, external: true)
         default:
             return nil
         }
@@ -2133,9 +2138,25 @@ struct KakaDirectoryCampaign: Identifiable {
         case "customerservice", "support": return .support
         case "backpack": return .backpack
         default:
-            guard let target = KakaRoomFields.url(action), allows(target) else { return nil }
-            return .page(target)
+            return webDestination(action, external: false)
         }
+    }
+
+    @MainActor private static func webDestination(_ action: String, external: Bool) -> Destination? {
+        guard let target = KakaRoomFields.url(action), KakaNativeImage.canDisplay(target),
+              let website = KakaWebPage.home.published else { return nil }
+        // First-party documents always use the relay reader, including external-link banners.
+        if target.host?.lowercased() == website.host?.lowercased() {
+            guard (target.port ?? 443) == 443 else { return nil }
+            switch target.path {
+            case "", "/", "/index.html": return .website(.home)
+            case "/privacy", "/privacy/", "/privacy.html": return .website(.privacy)
+            case "/terms", "/terms/", "/terms.html": return .website(.terms)
+            default: return nil
+            }
+        }
+        if external { return .external(target) }
+        return allows(target) ? .page(target) : nil
     }
 
     @MainActor static func allows(_ url: URL) -> Bool {
@@ -2205,6 +2226,7 @@ private struct KakaCampaignBrowser: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: configuration)
+        view.uiDelegate = KakaWebCapturePolicy.shared
         view.navigationDelegate = context.coordinator
         view.allowsLinkPreview = false
         if KakaDirectoryCampaign.allows(target) {

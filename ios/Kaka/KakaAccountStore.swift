@@ -288,17 +288,12 @@ actor KakaAccountStore {
         return result
     }
 
-    func voiceHeartbeatURL(session: UUID) async throws -> URL {
+    func voiceHeartbeatSocket(session: UUID, roomID: Int64) async throws -> URLSessionWebSocketTask {
         do {
-            // Each reconnect resolves a fresh, matching address and key on the server.
-            let data = try await transfer(.heartbeat, session: session, client: transport())
-            guard let address = try KakaRemoteClient.object(data)["url"] as? String,
-                  let url = URL(string: address), url.scheme?.lowercased() == "wss",
-                  url.host?.isEmpty == false, url.user == nil, url.password == nil, url.fragment == nil,
-                  URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: {
-                      $0.name == "ciphertext" && $0.value?.isEmpty == false
-                  }) == true else { throw Failure.unconfigured }
-            return url
+            let client = try transport()
+            let data = try await transfer(.presence(roomID: roomID), session: session, client: client)
+            guard let ticket = try KakaRemoteClient.object(data)["ticket"] as? String else { throw Failure.unconfigured }
+            return try client.presenceSocket(ticket: ticket)
         } catch {
             throw failure(for: error)
         }
