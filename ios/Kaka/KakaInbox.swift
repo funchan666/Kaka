@@ -8,6 +8,7 @@ struct KakaInbox: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var channelSelection
     @State private var rows: [KakaRoomChat.InboxRow] = []
+    @State private var suggestions: [KakaNativeHost] = []
     @State private var visitedOffsets = Set<Int64>()
     @State private var nextOffset: Int64?
     @State private var opening: KakaRoomChat.InboxRow?
@@ -43,6 +44,16 @@ struct KakaInbox: View {
             VStack(alignment: .leading, spacing: 16) {
                 filters
                 if searching { searchField }
+                if !feedback.isEmpty {
+                    Text(feedback)
+                        .font(.subheadline)
+                        .foregroundStyle(KakaTheme.muted)
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
+                conversations
+                if !searching && !unreadOnly && ready && feedback.isEmpty {
+                    KakaHostStrip(suggested: suggestions)
+                }
                 if !searching && !unreadOnly {
                     HStack(spacing: 10) {
                         VavaFreestyleLink(compact: true)
@@ -59,20 +70,7 @@ struct KakaInbox: View {
                         .buttonStyle(KakaPressStyle())
                     }
                     .padding(.horizontal, 14)
-                    .background(KakaTheme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 18))
-                }
-                if !searching && !unreadOnly && !rows.isEmpty && !store.following.isEmpty {
-                    KakaHostStrip()
-                }
-                if !feedback.isEmpty {
-                    Text(feedback)
-                        .font(.subheadline)
-                        .foregroundStyle(KakaTheme.muted)
-                        .accessibilityAddTraits(.updatesFrequently)
-                }
-                conversations
-                if !searching && !unreadOnly && rows.isEmpty {
-                    KakaHostStrip()
+                    .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18))
                 }
             }
             .frame(maxWidth: 600, alignment: .leading)
@@ -81,7 +79,10 @@ struct KakaInbox: View {
             .frame(maxWidth: .infinity)
         }
         .foregroundStyle(KakaTheme.ink)
-        .refreshable { await load() }
+        .refreshable {
+            await load()
+            await loadSuggestions()
+        }
         .task(id: visible) {
             guard visible else { return }
             await load()
@@ -89,6 +90,9 @@ struct KakaInbox: View {
         .task(id: visible && ready) {
             guard visible, ready, let session = store.session?.token else { return }
             await KakaRoomChat.watchInbox(session: session) { await load() }
+        }
+        .task(id: visible && ready) {
+            if visible && ready { await loadSuggestions() }
         }
         .task(id: visible && !store.followingLoaded) {
             guard visible, !store.followingLoaded else { return }
@@ -101,17 +105,18 @@ struct KakaInbox: View {
         .onChange(of: visible) { active in
             if !active {
                 opening = nil
+                suggestions = []
                 requestID = nil
                 searchFocused = false
             }
         }
-        .sheet(isPresented: $showingPeople) { KakaMemberCenter() }
-        .sheet(item: $safetyConversation) { row in
+        .fullScreenCover(isPresented: $showingPeople) { KakaMemberCenter() }
+        .fullScreenCover(item: $safetyConversation) { row in
             VavaConversationSafety(row: row) {
                 rows.removeAll { $0.account == row.account }
             }
         }
-        .sheet(item: $selected, onDismiss: {
+        .fullScreenCover(item: $selected, onDismiss: {
             if let session = store.session?.token {
                 rows = KakaRoomChat.visibleInboxRows(rows, session: session)
             }
@@ -219,15 +224,16 @@ struct KakaInbox: View {
     private var invitation: some View {
         VStack(alignment: .leading, spacing: 0) {
             KakaEditorialPhoto(asset: "VavaFirstMessage")
-                .aspectRatio(2, contentMode: .fit)
+                .aspectRatio(2.25, contentMode: .fit)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 9) {
-                KakaSectionHeading("Who’s up for a chat?")
-                Text("Meet a host in a live room or find someone in your circle.")
+                KakaSectionHeading("Find your people")
+                Text("Join a room, say hi and keep the conversation going here.")
                     .font(.subheadline).foregroundStyle(KakaTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 KakaRoomActionGroup {
-                    KakaRoomButton(title: "Live now", asset: "line-live.png", selected: true) {
-                        store.select(.live)
+                    KakaRoomButton(title: "Join a Party", asset: "line-voice.png", selected: true) {
+                        store.select(.voice)
                     }
                     KakaRoomButton(title: "My circle", asset: "line-people.png") {
                         showingPeople = true
@@ -336,6 +342,57 @@ struct KakaInbox: View {
         }
         .buttonStyle(KakaPressStyle())
         .disabled(opening != nil)
+    }
+
+    // V2 returns three ordered sources. A missing optional list must never hide
+    // conversations, and spending or call history never belongs in a profile chip.
+    private func loadSuggestions() async {
+        guard let token = store.session?.token, visible else { return }
+        async let online = try? store.withAPI { try await $0.userFollowAnchorsOnline() }
+        async let connections = try? store.withAPI { try await $0.imConnectionList() }
+        async let live = try? store.withAPI { try await $0.imLiveList() }
+        let sources = await (online, connections, live)
+        guard visible, !Task.isCancelled, token == store.session?.token else { return }
+        var people: [(id: Int64, account: String)] = []
+        var seen = Set<Int64>()
+        var profiles: [Int64: KakaNativeHost] = [:]
+        let known = store.following + store.knownRooms.values.compactMap(\.host)
+        func append(_ id: Int64?, _ account: String?, _ raw: Any) {
+            guard let id, id > 0, people.count < 12, id != store.session?.userID,
+                  !store.blockedMemberIDs.contains(id), seen.insert(id).inserted else { return }
+            people.append((id, account ?? ""))
+            if let fields = raw as? KakaMemberFields, !fields.string("nickname").isEmpty {
+                profiles[id] = KakaNativeHost.parse(fields, expectedID: id)
+            } else {
+                profiles[id] = known.first { $0.id == id && $0.name != "Host" && $0.portrait != nil }
+            }
+        }
+        for row in sources.0?.rows ?? [] where row.groupStatus != 3 {
+            append(row.userId, row.yxAccid, row.raw)
+        }
+        for row in sources.1?.rows ?? [] { append(row.userId, row.yxAccid, row.raw) }
+        for row in sources.2?.rows ?? [] {
+            if let id = row.roomId, store.isHidden(String(id)) { continue }
+            append(row.userId, row.userYxId, row.raw)
+        }
+        guard let allowed = try? await KakaRoomChat.visibleDiscoveryHosts(people, session: token) else {
+            if token == store.session?.token && !Task.isCancelled { suggestions = [] }
+            return
+        }
+        let missing = people.map(\.id).filter { allowed.contains($0) && profiles[$0] == nil }
+        if !missing.isEmpty, let data = try? await store.request(.anchorBatchQueryYxStatByUid(userIds: missing)) {
+            for fields in KakaRoomFields.rows(data, keys: ["rows", "data"]) {
+                if let id = fields.number("userId"), missing.contains(id), !fields.string("nickname").isEmpty {
+                    profiles[id] = KakaNativeHost.parse(fields, expectedID: id)
+                }
+            }
+        }
+        guard visible, !Task.isCancelled, token == store.session?.token else { return }
+        suggestions = people.compactMap { person in
+            guard allowed.contains(person.id), let host = profiles[person.id], host.name != "Host",
+                  host.portrait != nil else { return nil }
+            return host
+        }
     }
 
     private func load(offset: Int64 = 0) async {
@@ -477,7 +534,7 @@ struct VavaRoomSender: Identifiable {
 
 struct VavaReportDetails: View {
     @Binding var text: String
-    var limit = 480
+    var limit = 200
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -560,7 +617,7 @@ struct VavaSafetyButton: View {
             let canBlock = userID.map { !store.blockedMemberIDs.contains($0) } ?? false
             let target = name.isEmpty ? "Vava member" : name
             let label = canBlock ? "Report \(subject) or block \(target)" : "Report \(subject), \(target)"
-            Group {
+            let trigger = Group {
                 if let caption {
                     Button { presenting = true } label: {
                         VStack(spacing: 2) {
@@ -583,14 +640,22 @@ struct VavaSafetyButton: View {
                     VavaSafetyTrigger(label: label, placement: placement) { presenting = true }
                 }
             }
-            .sheet(isPresented: $presenting, onDismiss: {
-                if didBlock { didBlock = false; onBlock() }
-            }) {
-                VavaMemberSafety(userID: userID, name: target, account: account,
-                                 context: context, allowsBlock: canBlock, roomID: roomID,
-                                 subject: subject, portrait: portrait, preview: preview) { didBlock = true }
+            let panel = VavaMemberSafety(userID: userID, name: target, account: account,
+                                         context: context, allowsBlock: canBlock, roomID: roomID,
+                                         subject: subject, portrait: portrait, preview: preview) { didBlock = true }
+            // Active room and direct chat views end their connection on disappearance.
+            if roomID != nil || subject == "message" || subject == "conversation" {
+                trigger.sheet(isPresented: $presenting, onDismiss: didDismiss) { panel }
+            } else {
+                trigger.fullScreenCover(isPresented: $presenting, onDismiss: didDismiss) { panel }
             }
         }
+    }
+
+    private func didDismiss() {
+        guard didBlock else { return }
+        didBlock = false
+        onBlock()
     }
 }
 
@@ -611,6 +676,10 @@ struct VavaMemberSafety: View {
     var portrait: URL? = nil
     var preview: String? = nil
     var conversation: KakaRoomChat.InboxRow? = nil
+    var generalFeedback = false
+    @StateObject private var presenter = KakaStudioPresenter()
+    @State private var photos: [Data] = []
+    @State private var email = ""
     let onBlock: () -> Void
     @State private var step: Step = .options
     @State private var owner: UUID?
@@ -622,7 +691,7 @@ struct VavaMemberSafety: View {
     @State private var feedback = ""
 
     private var page: Step { step == .options && !allowsBlock ? .report : step }
-    private var reportTitle: String { "Report \(sender == nil ? subject : "message")" }
+    private var reportTitle: String { generalFeedback ? "Send feedback" : "Report \(sender == nil ? subject : "message")" }
     private var blockTitle: String { subject == "room" ? "Block host" : "Block account" }
     // Only the original reference and the user's note belong in the report payload.
     private var reportPreview: String? {
@@ -643,13 +712,13 @@ struct VavaMemberSafety: View {
         case .options: return "Safety & reports"
         case .report: return reportTitle
         case .block: return blockTitle + "?"
-        case .submitted: return "Report submitted"
+        case .submitted: return generalFeedback ? "Feedback sent" : "Report submitted"
         }
     }
 
     private var sheetHeight: CGFloat? {
         switch page {
-        case .options: return reportPreview == nil ? 276 : 304
+        case .options: return reportPreview == nil ? 232 : 248
         case .report: return nil
         case .block, .submitted: return 336
         }
@@ -714,7 +783,8 @@ struct VavaMemberSafety: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .modifier(VavaSheetPresentation(fraction: 0.76, height: sheetHeight))
+        .background(KakaStudioPresenterAnchor(presenter: presenter).allowsHitTesting(false).accessibilityHidden(true))
+        .modifier(VavaSheetPresentation(fraction: 0.95, height: sheetHeight, fullPage: page == .report))
         .task(id: page) {
             if owner == nil { owner = store.session?.token }
             if page == .report && categories.isEmpty { await loadCategories() }
@@ -746,8 +816,8 @@ struct VavaMemberSafety: View {
         } else if categories.isEmpty {
             KakaStudioButton(title: "Reload report reasons") { Task { await loadCategories() } }
         } else {
-            KakaSectionHeading("Choose a reason")
-            VStack(spacing: 4) {
+            KakaSectionHeading(generalFeedback ? "Choose a topic" : "Choose a reason")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 8)], spacing: 8) {
                 ForEach(categories, id: \.code) { item in
                     Button { selected = item.code } label: {
                         HStack {
@@ -766,13 +836,66 @@ struct VavaMemberSafety: View {
                 }
             }
             .disabled(sending)
-            let limit = max(0, 480 - (context.map { $0.utf16.count + 1 } ?? 0))
+            let limit = max(0, 200 - (context.map { $0.utf16.count + 1 } ?? 0))
             VavaReportDetails(text: $note, limit: limit).disabled(sending)
-            let ready = !sending && !selected.isEmpty && details.utf16.count <= 480
-            KakaStudioButton(title: sending ? "Sending…" : "Send report", icon: "line-send.png",
+            attachments.disabled(sending)
+            TextField("Contact email (optional)", text: $email)
+                .keyboardType(.emailAddress).textInputAutocapitalization(.never).disableAutocorrection(true)
+                .padding(13).background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 15))
+                .disabled(sending)
+            if !validEmail { Text("Check the email address.").font(.caption).foregroundStyle(KakaTheme.liveAccent) }
+            let ready = !sending && !selected.isEmpty && validEmail && details.utf16.count <= 200
+            KakaStudioButton(title: sending ? "Sending…" : (generalFeedback ? "Send feedback" : "Send report"), icon: "line-send.png",
                              emphasis: ready) { submit(block: false) }
                 .disabled(!ready)
         }
+    }
+
+    private var contact: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var validEmail: Bool {
+        contact.isEmpty || contact.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil
+    }
+
+    @ViewBuilder private var attachments: some View {
+        if !photos.isEmpty {
+            HStack {
+                ForEach(photos.indices, id: \.self) { index in
+                    if let image = UIImage(data: photos[index]) {
+                        Button { photos.remove(at: index) } label: {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: 62, height: 62).clipShape(RoundedRectangle(cornerRadius: 12))
+                                .overlay(alignment: .topTrailing) {
+                                    KakaGlyph("close", size: 12).padding(5).background(KakaTheme.surface, in: Circle())
+                                }
+                        }
+                        .buttonStyle(KakaPressStyle()).accessibilityLabel("Remove photo \(index + 1)")
+                    }
+                }
+            }
+        }
+        if photos.count < 3 {
+            KakaStudioButton(title: "Attach photos · \(photos.count)/3", icon: "line-photo.png") {
+                Task { await pickEvidence() }
+            }
+        }
+        if !photos.isEmpty {
+            Text("Photos upload when you send. Remove any private information first.")
+                .font(.caption).foregroundStyle(KakaTheme.muted)
+        }
+    }
+
+    private func pickEvidence() async {
+        guard !sending, let owner, owner == store.session?.token, let controller = presenter.controller else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            let providers = try await KakaAvatarUpload.shared.pickMomentPhotos(from: controller, limit: 3 - photos.count)
+            for provider in providers.prefix(3 - photos.count) {
+                let data = try await KakaAvatarUpload.image(from: provider, square: false)
+                guard owner == store.session?.token, !Task.isCancelled else { return }
+                photos.append(data)
+            }
+        } catch { feedback = store.message(error) }
     }
 
     private var details: String {
@@ -782,6 +905,10 @@ struct VavaMemberSafety: View {
     private func loadCategories() async {
         guard !Task.isCancelled, categoryRequest == nil, page == .report, let owner,
               owner == store.session?.token else { return }
+        guard generalFeedback else {
+            categories = KakaNativeStore.reportReasons
+            return
+        }
         let request = UUID()
         categoryRequest = request
         feedback = ""
@@ -838,10 +965,12 @@ struct VavaMemberSafety: View {
                     dismiss()
                     store.notify("Account blocked.")
                 } else {
-                    guard categories.contains(where: { $0.code == selected }) else { return }
+                    guard validEmail, details.utf16.count <= 200, categories.contains(where: { $0.code == selected }) else { return }
                     try await store.reportContent(userID, reason: selected, roomID: sender?.roomID ?? roomID,
-                                                  context: context, note: note)
+                                                  context: context, note: note, email: contact,
+                                                  photos: photos, generalFeedback: generalFeedback)
                     guard token == store.session?.token else { return }
+                    photos = []
                     step = .submitted
                 }
             } catch {

@@ -252,7 +252,9 @@ struct KakaRemoteClient: Sendable {
         try Task.checkCancellation()
         guard Self.isHTTPS(url), url.absoluteString.utf8.count <= 4096, maximum > 0 else { throw Fault.invalidBody }
         let request = try transferRequest("media", fields: ["url": url.absoluteString, "ticket": ticket], timeout: timeout)
-        let (bytes, response) = try await network.bytes(for: request)
+        let (bytes, response) = try await retryConnection {
+            try await network.bytes(for: request)
+        }
         guard let http = response as? HTTPURLResponse, http.url == request.url,
               http.statusCode == 200, http.expectedContentLength <= Int64(maximum) else {
             bytes.task.cancel()
@@ -363,10 +365,26 @@ struct KakaRemoteClient: Sendable {
             url.user == nil && url.password == nil && url.fragment == nil
     }
 
+    // A dropped handshake can happen as the network comes back on launch. Only
+    // retry setup for reads. Never retry transactions or downgrade TLS validation.
+    private func retryConnection<T>(_ operation: () async throws -> T) async throws -> T {
+        do { return try await operation() }
+        catch let error as URLError where [.secureConnectionFailed, .cannotConnectToHost,
+                                            .cannotFindHost, .dnsLookupFailed].contains(error.code) {
+            try await Task.sleep(nanoseconds: 750_000_000)
+            try Task.checkCancellation()
+            return try await operation()
+        }
+    }
+
     private func send(_ request: URLRequest, route: KakaV2Path? = nil) async throws -> Data {
         let response: (Data, URLResponse)
         do {
-            response = try await network.data(for: request)
+            if route == .configOpen || route == .userInfo || route == .configEntry {
+                response = try await retryConnection { try await network.data(for: request) }
+            } else {
+                response = try await network.data(for: request)
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {

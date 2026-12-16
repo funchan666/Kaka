@@ -99,19 +99,22 @@ struct KakaEditorialPhoto: View {
     }
 }
 
-enum VavaSheetArt: String {
-    case live = "VavaVinyl"
-    case voice = "VavaRipple"
-    case studio = "VavaPrism"
-    case gift = "VavaParcel"
-    case account = "VavaSky.jpg"
+enum VavaSheetArt {
+    case live, voice, studio, gift, account
 }
 
-// The photo belongs to the sheet chrome. Keep scrolling text on an opaque surface.
+// Full pages and short decisions share the same quiet, opaque navigation area.
+private struct VavaDialogKey: EnvironmentKey { static let defaultValue = false }
+private extension EnvironmentValues {
+    var vavaDialog: Bool {
+        get { self[VavaDialogKey.self] }
+        set { self[VavaDialogKey.self] = newValue }
+    }
+}
+
 struct VavaSheetHeader<Tools: View>: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.vavaDialog) private var isDialog
     @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let art: VavaSheetArt
@@ -121,7 +124,7 @@ struct VavaSheetHeader<Tools: View>: View {
     var compact = false
     var maxWidth: CGFloat = 640
     var closeLabel = "Close"
-    var showsBackButton = false
+    var showsBackButton = true
     var onBack: (() -> Void)? = nil
     @ViewBuilder let tools: () -> Tools
 
@@ -129,7 +132,7 @@ struct VavaSheetHeader<Tools: View>: View {
         HStack(spacing: 10) {
             if let onBack {
                 KakaBackButton(action: onBack).disabled(locked)
-            } else if showsBackButton {
+            } else if showsBackButton && !isDialog {
                 KakaBackButton { dismiss() }.disabled(locked)
             }
             if let portrait, typeSize < .xxLarge {
@@ -145,11 +148,10 @@ struct VavaSheetHeader<Tools: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 heading
-                if art != .gift { Spacer(minLength: 0) }
+                Spacer(minLength: 0)
                 tools()
-                if art == .gift { Spacer(minLength: 0) }
             }
-            if !showsBackButton && onBack == nil {
+            if (isDialog || !showsBackButton) && onBack == nil {
                 KakaStageIconButton(title: closeLabel, artwork: "line-close.png", floating: true) {
                     dismiss()
                 }
@@ -159,19 +161,10 @@ struct VavaSheetHeader<Tools: View>: View {
         }
         .foregroundStyle(KakaTheme.ink)
         .padding(.horizontal, 18)
-        .padding(.top, compact ? 6 : 16)
-        .padding(.bottom, compact ? 6 : 14)
-        .frame(maxWidth: maxWidth, minHeight: compact ? 56 : 82)
+        .padding(.vertical, compact ? 6 : 9)
+        .frame(maxWidth: maxWidth, minHeight: compact ? 56 : 62)
         .frame(maxWidth: .infinity)
-        .background {
-            KakaEditorialPhoto(asset: art.rawValue)
-                .opacity(contrast == .increased || reduceTransparency || typeSize.isAccessibilitySize ? 0.16 : 0.84)
-                .mask(LinearGradient(colors: [.black.opacity(0.56), .black.opacity(0.62), .black],
-                                     startPoint: .leading, endPoint: .trailing))
-                .background(KakaTheme.base)
-                .ignoresSafeArea(.container, edges: .top)
-                .allowsHitTesting(false)
-        }
+        .background(KakaTheme.base)
     }
 
     private var heading: some View {
@@ -198,14 +191,30 @@ struct VavaSheetPresentation: ViewModifier {
     @Environment(\.dynamicTypeSize) private var typeSize
     var fraction: CGFloat = 0.60
     var height: CGFloat? = nil
+    var fullPage = false
 
+    // A short decision stays near the middle of its available pane. Room overlays
+    // remain presentations so their live media and chat owners stay mounted.
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 16.0, *) {
-            let initial = height.map { PresentationDetent.height($0) } ?? .fraction(fraction)
-            content
-                .presentationDetents(typeSize >= .xxLarge ? [.large] : [initial, .large])
-                .presentationDragIndicator(.visible)
+        if fullPage {
+            content.environment(\.vavaDialog, false)
+        } else if #available(iOS 16.4, *) {
+            GeometryReader { geometry in
+                let bounds = geometry.size
+                let compact = bounds.height < 470 || typeSize >= .xxLarge
+                let proposed = height ?? max(396, bounds.height * fraction)
+                let cardHeight = compact ? bounds.height : min(bounds.height - 28, proposed)
+                content
+                    .environment(\.vavaDialog, true)
+                    .frame(width: min(540, max(0, bounds.width - (compact ? 0 : 28))),
+                           height: max(0, cardHeight))
+                    .clipShape(RoundedRectangle(cornerRadius: compact ? 0 : 26, style: .continuous))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(KakaTheme.ink.opacity(0.32).ignoresSafeArea())
+            .presentationBackground(.clear)
+            .presentationDragIndicator(.hidden)
         } else {
             content
         }
@@ -290,7 +299,7 @@ struct KakaProfileIdentity<Accessory: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .sheet(item: $photos) { KakaPhotoViewer(album: $0) }
+        .fullScreenCover(item: $photos) { KakaPhotoViewer(album: $0) }
     }
 
     private var identityCover: some View {

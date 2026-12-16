@@ -862,7 +862,7 @@ private struct KakaVoiceRoomLayoutSheet: View {
                 KakaRoomButton(title: "Refresh layouts") { Task { await load() } }
             }
         }
-        .sheet(item: $recharge) { target in
+        .fullScreenCover(item: $recharge) { target in
             KakaRoomLevelCheckout(target: target) { await load() }
         }
         .interactiveDismissDisabled(changing)

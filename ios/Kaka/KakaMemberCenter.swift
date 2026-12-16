@@ -5,7 +5,7 @@ import AVFoundation
 import Combine
 
 // Each section owns its request and presentation. No server-provided route is executable.
-private enum MemberSection: String, Identifiable {
+enum MemberSection: String, Identifiable {
     case events = "Party events", online = "Online now", friends = "Friends", fans = "Followers"
     case connections = "CP Space", hosts = "Discover hosts", support = "Support ratings"
     case stars = "Weekly stars", games = "Game rewards", leaderboards = "Leaderboards", packs = "Welcome pack"
@@ -212,7 +212,7 @@ struct KakaMemberCenter: View {
                 #endif
             }
         }
-        .sheet(item: $selected) { section in MemberList(section: section) }
+        .fullScreenCover(item: $selected) { section in MemberList(section: section) }
         .task(id: store.session?.token) {
             circleCounts = [:]
             guard let profile = try? await store.withAPI({ try await $0.userInfo() }) else { return }
@@ -220,7 +220,7 @@ struct KakaMemberCenter: View {
             if let followers = profile.fansNum, followers >= 0 { circleCounts[.fans] = followers }
         }
         #if DEBUG
-        .sheet(isPresented: $checks) { KakaDeveloperChecks() }
+        .fullScreenCover(isPresented: $checks) { KakaDeveloperChecks() }
         #endif
     }
 
@@ -301,7 +301,7 @@ private struct VavaCampaignDetails: View {
                 roundCard(rounds[index], index: index)
             }
         }
-        .sheet(item: $standings) { board in
+        .fullScreenCover(item: $standings) { board in
             VavaMemberDetail(section: .stars, item: board.data)
         }
     }
@@ -370,7 +370,7 @@ private struct VavaConnectionBenefits: View {
 }
 
 @MainActor
-private struct MemberList: View {
+struct MemberList: View {
     @EnvironmentObject private var store: KakaNativeStore
     let section: MemberSection
     @State private var selectedIndex = 0
@@ -502,7 +502,7 @@ private struct MemberList: View {
         .interactiveDismissDisabled(changing)
         .task(id: [tab, period]) { await load() }
         .task(id: orderNumber) { await trackOrder() }
-        .sheet(item: $checkout) { offer in
+        .fullScreenCover(item: $checkout) { offer in
             KakaRoomSheet(title: "Review purchase", locked: changing, art: .gift) {
                 Text(offer.title).font(.title2.weight(.semibold))
                 Text(offer.price).font(.title.monospacedDigit())
@@ -510,14 +510,14 @@ private struct MemberList: View {
                     Task { await startCheckout(offer) }
                 }.disabled(changing)
                 if changing { KakaRhythmProgress(title: "Checking availability…") }
-            }.interactiveDismissDisabled(changing)
+            }.modifier(VavaSheetPresentation(height: 308)).interactiveDismissDisabled(changing)
         }
-        .sheet(isPresented: $reviewStatus, onDismiss: { Task { await load() } }) { StoreReviewStatus() }
-        .sheet(item: $game) { launch in GamePlayer(session: launch) }
-        .sheet(item: $campaign) { item in VavaCampaignDetails(fields: item.data) }
+        .fullScreenCover(isPresented: $reviewStatus, onDismiss: { Task { await load() } }) { StoreReviewStatus() }
+        .fullScreenCover(item: $game) { launch in GamePlayer(session: launch) }
+        .fullScreenCover(item: $campaign) { item in VavaCampaignDetails(fields: item.data) }
         .sheet(isPresented: $sharing) { KakaRoomSharing(text: invitation) }
-        .sheet(isPresented: $creatingEvent, onDismiss: { Task { await load() } }) { PartyEventEditor() }
-        .sheet(item: $selected, onDismiss: { Task { await load() } }) { item in
+        .fullScreenCover(isPresented: $creatingEvent, onDismiss: { Task { await load() } }) { PartyEventEditor() }
+        .fullScreenCover(item: $selected, onDismiss: { Task { await load() } }) { item in
             VavaMemberDetail(section: section == .vehicles ? .items : section, item: item.data)
         }
     }
@@ -1219,7 +1219,8 @@ private struct MemberList: View {
     }
 
     private func reportCard(_ row: KakaMemberFields) -> some View {
-        let type = row.string("typeName")
+        let type = KakaNativeStore.reportReasons.first { $0.code == row.string("feedbackType") }?.name ?? row.string("typeName")
+        let states: [Int64: String] = [0: "Received", 1: "In review", 2: "Reviewed", 3: "No action needed"]
         let note = row.string("suggestion")
         let reply = row.string("lastReply")
         return VStack(alignment: .leading, spacing: 9) {
@@ -1232,6 +1233,12 @@ private struct MemberList: View {
             }
             if row.number("createTime") != nil {
                 Text(row.dateLabel("createTime")).font(.caption).foregroundStyle(KakaTheme.muted)
+            }
+            if let status = row.number("handleStatus"), let label = states[status] {
+                Text(label).font(.subheadline.bold()).foregroundStyle(KakaTheme.voiceAccent)
+                if let time = row.number("handleTime"), time > 0 {
+                    Text(row.dateLabel("handleTime")).font(.caption).foregroundStyle(KakaTheme.muted)
+                }
             }
             if !note.isEmpty {
                 Text(verbatim: note).font(.subheadline).textSelection(.enabled)
@@ -1546,7 +1553,7 @@ struct VavaMemberDetail: View {
     var body: some View {
         VavaSheetFrame {
             VavaSheetHeader(title: section == .stars && !item.string("subActivityName").isEmpty ? "Leaderboard" : section?.rawValue ?? "Profile", art: section?.sheetArt ?? .account,
-                            locked: locked, compact: section == nil, showsBackButton: section == nil) {
+                            locked: locked, compact: section == nil) {
                 if let owner = profileOwner {
                     VavaSafetyButton(userID: owner.id, name: owner.name, context: "Community profile",
                                      portrait: owner.portrait, placement: .toolbar)
@@ -1588,8 +1595,8 @@ struct VavaMemberDetail: View {
         }) { host in
             KakaProfileConversation(host: host)
         }
-        .sheet(isPresented: $editing, onDismiss: { Task { await update() } }) { PartyEventEditor(event: info) }
-        .sheet(isPresented: $inviting) {
+        .fullScreenCover(isPresented: $editing, onDismiss: { Task { await update() } }) { PartyEventEditor(event: info) }
+        .fullScreenCover(isPresented: $inviting) {
             if let id = info.number("eventId") { PartyEventInvites(eventID: id) }
         }
     }
@@ -2766,9 +2773,9 @@ struct VavaSafetyCenter: View {
             KakaStudioButton(title: "Contact support", icon: "line-chat.png", emphasis: true) { support = true }
         }
         .modifier(VavaSheetPresentation(height: 372))
-        .sheet(isPresented: $support) {
+        .fullScreenCover(isPresented: $support) {
             KakaStudioSheet(title: "Contact support", art: .voice) { KakaNativeChatView() }
         }
-        .sheet(item: $selected) { section in MemberList(section: section) }
+        .fullScreenCover(item: $selected) { section in MemberList(section: section) }
     }
 }

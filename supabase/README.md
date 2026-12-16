@@ -30,7 +30,7 @@
 | --- | --- |
 | POST /verse | 先在原网关调用 `/_v2/user/info` 验证当前用户。只接受主题、风格、BPM、小节数和韵式。服务端固定模型与输出结构，每个实例每分钟同一身份最多 5 次。供应商鉴权错误不触发 Vava 退出。 |
 | POST /upload | 请求体为单行 JSON、换行及二进制文件。校验账号、文件类型与容量，服务端申请 `/_v2/user/ossParam`，生成随机文件名后上传到指定 OSS。图片限 4 MiB，音乐限 10 MiB。返回原站链接，不能把中转票据写回业务字段。 |
-| POST /grant | 验证用户后从启动配置、CDN 进包配置和 OSS 许可取得可信来源。返回 15 分钟有效的加密票据。客户端按会话在内存中复用不超过 13 分钟。 |
+| POST /grant | 验证用户后从启动配置、CDN 进包配置和 OSS 许可取得可信来源。上传许可里的 `cdnUrl` 与 `host` 分别核验并登记。返回 15 分钟有效的加密票据。客户端按会话在内存中复用不超过 13 分钟。 |
 | POST /media、/play | 只接受有效票据及已允许的 HTTPS 来源。前者直接传输资源，后者签发一小时有效的播放链接。GET 和 HEAD /stream 支持单段 Range 及 HLS 子资源。禁止客户端指定任意代理目标，禁止跟随跳转。 |
 | POST /heartbeat | 核验 Vava 会话，重新取启动配置，用独立心跳密钥和既有协议生成 WSS 地址。缺密钥则返回不可用，房间任务负责重试。 |
 | GET /site/ | 只访问官网三页、样式和指定站点图片。登录前可用。iOS 用独立的 WebKit 资源处理器加载，不携带会话。 |
@@ -40,6 +40,9 @@
 - `VAVA_GROQ_API_KEY` 为本应用专用的 Groq 凭据。旧安装包可能持有旧密钥，轮换需考虑旧版兼容。
 - `VAVA_RELAY_KEY` 为独立随机生成的 32 字节小写十六进制密钥。轮换会使已签发的媒体票据失效。
 - `VAVA_MEDIA_ORIGINS` 用逗号分隔额外的精确 HTTPS 来源，初始纳入[云信文档](https://doc.commsease.com/messaging2/guide/DcyMjA1Njk?platform=client)列出的两个下载域名。其他域名需要核实后单独补充。不要配置通配域名。
+- `VAVA_CDN_ORIGIN` 单独登记已核实的 FL-Vava 正式图片来源。取自 `config/open` 下发的 `cdnDomainConfig.defaultCdnUrl`，只填写精确 HTTPS 源站，不带路径、末尾斜杠或查询参数。仅 `/media` 在验证票据有效后额外检查这个来源，已签发的票据也能使用。默认 CDN 迁移时同步核对并替换或删除此项。播放和 HLS 子资源仍按原票据校验。
+
+排查下载 403 时先看 `/grant` 状态，再看 `vava-relay` 的 `media-denied`。每个运行实例按原因最多记录一次，`ticket` 表示票据无效或过期，`format` 表示 URL 不符合要求，`origin` 表示来源未获准。不要把用户传来的地址直接加入白名单。
 
 新版 App 的启动请求使用 `clientRuntimeOnly`。业务网关只返回 RTC App ID、云信 App Key 和通知账号这三个运行字段，保持续签信息、CDN 目录、租户校验和其他业务字段。旧版未带此参数时仍保留原始响应，不能将客户端筛选视为对旧接口的权限封锁。
 

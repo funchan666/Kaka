@@ -1,6 +1,6 @@
 {
   "schema_version": 18,
-  "workspace_root": "/Users/chengdupengyuyan/Fun",
+  "workspace_root": ".",
   "framework": "swiftui",
   "language": "swift",
   "platforms": [
@@ -46,7 +46,7 @@
       "name_theme_rationale": "把说唱、即兴和日常聊天连接起来。",
       "name_social_rationale": "从直播和语音房认识朋友，一起接词。",
       "repo_name": "Kaka",
-      "local_path": "/Users/chengdupengyuyan/Fun/Kaka",
+      "local_path": ".",
       "ios_display_name": "Vava",
       "ios_host_project": "ios/Kaka.xcodeproj",
       "ios_workspace": "ios/Kaka.xcworkspace",
@@ -76,10 +76,10 @@
       "user_discovery_location": "直播列表、语音房和主播资料",
       "message_location": "消息主入口、房间聊天与个人资料",
       "creation_entry": "从主页面的写词按钮打开面板，也可以从即兴练习带入提示词",
-      "profile_structure": "海边耳机封面、个人资料与创作统计、社区与钱包照片卡片、即兴练习、主播和安全设置",
+      "profile_structure": "黑胶唱片封面、个人资料与创作统计、社区与钱包入口、即兴练习、主播和安全设置",
       "showcase_tab": "Live",
       "showcase_media_direction": "晴天户外好友合影与真实主播封面",
-      "showcase_page_composition": "上方横滑精选场次横幅，下方分类筛选与双列直播间卡片",
+      "showcase_page_composition": "页头与分类筛选，下方为精选轮播和直播间网格",
       "showcase_supporting_sections": [
         "精选场次",
         "分类筛选",
@@ -101,7 +101,7 @@
         "浅色语音房列表",
         "浅色图文动态与照片网格",
         "浅色会话列表",
-        "海边耳机与磁带、浅色照片卡片与创作统计"
+        "黑胶唱片封面、社区与钱包插图和创作统计"
       ],
       "seed_data_direction": "正式应用使用服务端数据。产品图中的示例数据仅限独立预览。",
       "architecture_direction": "UIKit 窗口与场景、UIHostingController 根视图、SwiftUI 页面、Keychain 会话和按账号隔离的本地记录",
@@ -110,6 +110,7 @@
         "KakaNativeRooms.swift",
         "VavaMoments.swift",
         "KakaNativeStudio.swift",
+        "KakaWallet.swift",
         "KakaNativeStore.swift"
       ],
       "domain_model_types": [

@@ -5,10 +5,10 @@
 | 资源 | 文件数 | 字节 |
 | --- | ---: | ---: |
 | 线性控件图标 `images/controls/line-*.png` | 33 | 559,785 |
-| `Images.xcassets` 图像 | 33 | 8,075,988 |
-| `Images.xcassets` 清单 | 27 | 5,663 |
+| `Images.xcassets` 图像 | 36 | 8,356,898 |
+| `Images.xcassets` 清单 | 30 | 6,140 |
 | `VavaLaunch.storyboard`、启动图、手写字标、共享背景与隐私清单 | 5 | 641,946 |
-| 合计 | 98 | 9,283,382 |
+| 合计 | 104 | 9,564,769 |
 
 两张原始图集存放在 `assets/navigation`，应用使用切片。App Artwork 只引用 `ios/Kaka/images/controls`，同级的 56 个旧版文件（3,863,108 字节）已从这一资源引用中移出。
 

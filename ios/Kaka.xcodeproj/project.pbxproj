@@ -24,6 +24,7 @@
 		631CAE0788DE43CBA177C271 /* KakaVoiceRoomModeration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631CAE0788DE43CBA177C272 /* KakaVoiceRoomModeration.swift */; };
 		631CAE0788DE43CBA177C273 /* KakaVoiceRoomMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631CAE0788DE43CBA177C274 /* KakaVoiceRoomMusic.swift */; };
 		6720BB1BABD6CB3BC6336E93 /* KakaNativeStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A9000953533296A378A6A8 /* KakaNativeStudio.swift */; };
+		A9E6B219004B4D85A391DFC7 /* KakaWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C73D25C12A4996A0D25416 /* KakaWallet.swift */; };
 		6BC86C120A81DA3522DC90C7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
@@ -60,6 +61,7 @@
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = Kaka/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = Kaka/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		21A9000953533296A378A6A8 /* KakaNativeStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaNativeStudio.swift; path = Kaka/KakaNativeStudio.swift; sourceTree = "<group>"; };
+		D1C73D25C12A4996A0D25416 /* KakaWallet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaWallet.swift; path = Kaka/KakaWallet.swift; sourceTree = "<group>"; };
 		28C8FD81E6D24302BB08D9C2 /* KakaAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaAccountStore.swift; path = Kaka/KakaAccountStore.swift; sourceTree = "<group>"; };
 		37D39C5DCC22484301B863CE /* KakaNativeApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaNativeApp.swift; path = Kaka/KakaNativeApp.swift; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-Kaka.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Kaka.debug.xcconfig"; path = "Target Support Files/Pods-Kaka/Pods-Kaka.debug.xcconfig"; sourceTree = "<group>"; };
@@ -159,6 +161,7 @@
 				631CAE0788DE43CBA177C272 /* KakaVoiceRoomModeration.swift */,
 				631CAE0788DE43CBA177C274 /* KakaVoiceRoomMusic.swift */,
 				21A9000953533296A378A6A8 /* KakaNativeStudio.swift */,
+				D1C73D25C12A4996A0D25416 /* KakaWallet.swift */,
 				517B052C43A4C4570F71A602 /* KakaPractice.swift */,
 				517B052C43A4C4570F71A612 /* KakaPracticeViews.swift */,
 				517B052C43A4C4570F71A622 /* KakaSoloRehearsal.swift */,
@@ -417,6 +420,7 @@
 				631CAE0788DE43CBA177C271 /* KakaVoiceRoomModeration.swift in Sources */,
 				631CAE0788DE43CBA177C273 /* KakaVoiceRoomMusic.swift in Sources */,
 				6720BB1BABD6CB3BC6336E93 /* KakaNativeStudio.swift in Sources */,
+				A9E6B219004B4D85A391DFC7 /* KakaWallet.swift in Sources */,
 				517B052C43A4C4570F71A601 /* KakaPractice.swift in Sources */,
 				517B052C43A4C4570F71A611 /* KakaPracticeViews.swift in Sources */,
 				517B052C43A4C4570F71A621 /* KakaSoloRehearsal.swift in Sources */,

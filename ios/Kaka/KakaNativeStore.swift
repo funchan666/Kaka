@@ -359,19 +359,38 @@ final class KakaNativeStore: ObservableObject {
         }
     }
 
-    func reportContent(_ id: Int64?, reason: String, roomID: Int64?, context: String?, note: String) async throws {
+    // feedback/save defines these codes separately from the general Help dictionary.
+    static let reportReasons: [(code: String, name: String)] = [
+        ("SPAM", "Spam"), ("NUDITY", "Nudity"), ("HARASS", "Harassment"),
+        ("FRAUD", "Scam or fraud"), ("UNDERAGE", "Underage user"), ("OTHER", "Other")
+    ]
+
+    func reportContent(_ id: Int64?, reason: String, roomID: Int64?, context: String?, note: String,
+                       email: String, photos: [Data], generalFeedback: Bool) async throws {
         // Some lists expose an entry but no user ID. Submit its reference as feedback
         // without turning a display name, rank or message account into a targetUserId.
         let reference = context?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let trimmed = [reference, note.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }.joined(separator: "\n")
-        guard let session, id != session.userID, !reason.isEmpty, trimmed.utf16.count <= 480,
-              id.map({ $0 > 0 }) ?? !reference.isEmpty else {
+        let validTarget = generalFeedback ? (id == nil && roomID == nil && reference.isEmpty)
+            : (Self.reportReasons.contains { $0.code == reason } && (id.map { $0 > 0 } ?? !reference.isEmpty))
+        guard let session, validTarget, id != session.userID, !reason.isEmpty,
+              trimmed.utf16.count <= 200, photos.count <= 3 else {
             throw KakaAccountStore.Failure.invalidInput
         }
+        var urls: [String] = []
+        for jpeg in photos {
+            try Task.checkCancellation()
+            guard self.session?.token == session.token else { throw KakaAccountStore.Failure.sessionChanged }
+            let url = try await KakaAvatarUpload.shared.uploadRoomCover(jpeg, session: session.token)
+            urls.append(url)
+        }
+        try Task.checkCancellation()
+        guard self.session?.token == session.token else { throw KakaAccountStore.Failure.sessionChanged }
         let result = try await withAPI {
             try await $0.feedbackSave(feedbackType: reason, targetUserId: id, roomId: roomID.flatMap { $0 > 0 ? $0 : nil },
-                                      suggestion: trimmed.isEmpty ? nil : trimmed)
+                                      suggestion: trimmed.isEmpty ? nil : trimmed, email: email.isEmpty ? nil : email,
+                                      pics: urls.isEmpty ? nil : urls)
         }
         if result.raw as? Bool == false || (result.raw as? [String: Any])?["success"] as? Bool == false {
             throw KakaAccountStore.Failure.rejected
@@ -702,7 +721,7 @@ struct KakaRelayImage<Content: View>: View {
             .task(id: url) {
                 guard let source = url else { resolved = nil; phase = .empty; return }
                 do {
-                    let data = try await KakaAccountStore.shared.download(source, maximum: 12 * 1024 * 1024)
+                    let data = try await KakaAccountStore.shared.imageData(source)
                     try Task.checkCancellation()
                     guard let image = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
                     resolved = source

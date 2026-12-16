@@ -17,8 +17,8 @@ iOS 主屏幕与官网使用[用户提供的 Vava 图标原图](../assets/brand/
 | [VavaCrystal](../ios/Kaka/Images.xcassets/VavaCrystal.imageset/VavaCrystal.jpg) | 840 × 420 | 钱包入口，零钱与紫色钱包 |
 | [VavaFreestyleBeat](../ios/Kaka/Images.xcassets/VavaFreestyleBeat.imageset/VavaFreestyleBeat.jpg) | 1260 × 420 | 即兴练习入口，节拍图 |
 | `VavaFreestyleMic` | 1254 × 412 | 主播资料中的 Party 房间入口 |
-| `VavaVinyl`、`VavaParcel` | 各 1254 × 415 | 直播与礼物面板 |
-| `VavaRipple` | 1254 × 412 | 语音面板、即兴练习与接词 |
+| `VavaVinyl`、`VavaParcel` | 各 1254 × 415 | 唱片图用于主播直播入口和房间音乐页。原礼物横幅已从通用导航栏移除 |
+| `VavaRipple` | 1254 × 412 | 钱包余额、即兴练习与接词 |
 | `VavaPrism` | 1254 × 415 | 写词、动态与创作工具 |
 
 ## 消息页
@@ -27,7 +27,7 @@ iOS 主屏幕与官网使用[用户提供的 Vava 图标原图](../assets/brand/
 
 | 图片 | 尺寸 | 用途 |
 | --- | --- | --- |
-| [VavaFirstMessage](../ios/Kaka/Images.xcassets/VavaFirstMessage.imageset/VavaFirstMessage.jpg) | 1200 × 600 | 全部会话为空，燕子衔信飞过云层 |
+| [VavaFirstMessage](../ios/Kaka/Images.xcassets/VavaFirstMessage.imageset/VavaFirstMessage.jpg) | 1190 × 529 | 暂无会话时展示三位朋友在日落时分享语音的原创插图 |
 | [VavaCaughtUp](../ios/Kaka/Images.xcassets/VavaCaughtUp.imageset/VavaCaughtUp.png) | 480 × 320 | 无未读消息，燕子停在拆开的信封上，透明底 |
 
 ## 历史资源
@@ -63,7 +63,7 @@ iOS 主屏幕与官网使用[用户提供的 Vava 图标原图](../assets/brand/
 | `EntryStage` | 1122 × 1402 | 旧版一键登录页的舞台照片 |
 | `VavaMicSky.jpg` | 911 × 1727 | 启动页和会话恢复界面的麦克风与浅蓝飘带 |
 | `VavaSky.jpg` | 911 × 1727 | 应用其他页面与钱包的浅蓝飘带 |
-| `VavaGem` | 540 × 540 | 钱包余额和钻石档位 |
+| `VavaGem` | 540 × 540 | 钱包余额配图 |
 | `Dock-stage`、`Dock-voice`、`Dock-notebook`、`Dock-crate` | 各 84 × 84 | 旧版底栏图标 |
 | `WorkspaceStudioLight` | 1440 × 960 | 四个主页面顶部的紫粉录音室光影 |
 | `LiveEmptyStage` | 1440 × 600 | 直播列表空状态与首屏加载失败 |

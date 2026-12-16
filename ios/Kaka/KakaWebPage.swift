@@ -54,7 +54,7 @@ struct KakaWebReader: View {
         KakaNativePane {
             VStack(spacing: 0) {
                 VavaSheetHeader(title: current.title, art: .account, locked: false,
-                                subtitle: current.published?.host, compact: true) {
+                                subtitle: current.published?.host, compact: true, showsBackButton: history.isEmpty) {
                     if !history.isEmpty {
                         Button { _ = history.popLast() } label: {
                             KakaGlyph("next", size: 18).scaleEffect(x: -1, y: 1)

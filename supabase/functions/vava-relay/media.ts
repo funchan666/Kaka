@@ -5,6 +5,16 @@ const types: Record<string, string> = {
 }
 const megabyte = 1024 * 1024
 
+// At most one event per reason per worker. Never record the requested address or the ticket.
+const reported = new Set<string>()
+function denied(reason: "ticket" | "format" | "origin"): never {
+  if (!reported.has(reason)) {
+    reported.add(reason)
+    console.warn("media-denied " + reason)
+  }
+  throw new Failure(403)
+}
+
 // Only deployment settings and credentials received directly from FL-Vava can add an origin.
 // Never infer trust from profile data, URLs in messages, a filename, or a client-provided host.
 function https(source: unknown) {
@@ -104,15 +114,31 @@ export async function grant(session: Identity) {
   }
   // Independent sources. One unavailable provider must not block the other approved hosts.
   await Promise.allSettled([directoryHosts(), business(session, "/_v2/user/ossParam").then(permit => {
-    add(permit.cdnUrl || permit.host)
+    // A CDN and its backing OSS bucket may both occur in historical media references.
+    add(permit.cdnUrl)
+    add(permit.host)
   })])
   if (!hosts.size || hosts.size > 64) throw new Failure(503)
   return json({ ticket: await seal("media", { hosts: [...hosts], until: Date.now() + 900000 }) })
 }
 
-function permitted(url: URL, hosts: unknown) {
-  if (!Array.isArray(hosts) || !hosts.includes(url.origin)) throw new Failure(403)
-  return url
+// The tenant's published default image origin can also be approved at deployment time.
+// Check it after opening the ticket, so a partial CDN directory in a still-valid ticket
+// does not leave the app without images until the next grant.
+function approvedImageOrigin(): string | null {
+  const raw = Deno.env.get("VAVA_CDN_ORIGIN")
+  if (!raw) return null
+  try {
+    const url = https(raw)
+    return raw === url.origin ? url.origin : null
+  } catch { return null }
+}
+
+function permitted(url: URL, hosts: unknown, download = false) {
+  if (!Array.isArray(hosts) || !hosts.length) return denied("ticket")
+  if (hosts.includes(url.origin)) return url
+  if (download && url.origin === approvedImageOrigin()) return url
+  return denied("origin")
 }
 async function playback(url: URL, hosts: unknown, until: number) {
   const suffix = url.pathname.match(/\.[a-zA-Z0-9]{1,6}$/)?.[0] || ".bin"
@@ -120,8 +146,17 @@ async function playback(url: URL, hosts: unknown, until: number) {
   return origin() + "/functions/v1/vava-relay/stream/" + ticket + suffix
 }
 export async function media(input: Fields, play: boolean) {
-  const { hosts } = await open("media", input.ticket)
-  const url = permitted(https(input.url), hosts)
+  const { hosts } = await open("media", input.ticket).catch(error => {
+    if (error instanceof Failure && error.status === 403) return denied("ticket")
+    throw error
+  })
+  let url: URL
+  try {
+    url = https(input.url)
+  } catch {
+    return denied("format")
+  }
+  permitted(url, hosts, !play)
   if (play) return json({ url: await playback(url, hosts, Date.now() + 3600000) })
   return await fetchFile(url, null, false)
 }

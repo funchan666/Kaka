@@ -45,6 +45,13 @@
 
 正式导出没有给出所有第三方游戏的启动协议，也没有为每类特殊礼物提供完整的可用条件。通用送礼面板保留原有资格限制，盲盒走单独的介绍和确认流程。活动页使用已定义的详情和榜单接口，不自动执行服务端返回的任意跳转链接。
 
+## 模拟器复核与补充
+
+- 钱包按正式返回的 iOS 渠道识别数字或字符串 7 与 APPSTORE 的组合，同时兼容原有 iOS 支付编码。按 batchNo 匹配 Apple 商品。五档可识别，当前模拟器没有取得有效价格。未匹配、重复批次和订阅商品不能下单。首充额外赠送取决于该档 bought 状态。
+- 签到仅在 canSign、未锁定且今日未签时允许领取。普通奖励只汇总一次金币，区分 VIP 预览、签到日和充值宝箱日。交易记录从 Wallet → History 打开。
+- 消息页按在线关注、关系主播、在播主播的顺序组合 user/follow/anchors-online、im/connection/list 和 im/live/list。按用户编号去重，排除本人、屏蔽对象，并补全可查询到的名称。聊天与推荐独立加载。
+- [正式反馈提交文档](https://hnopen.pages.dev/#opi-docs?appId=47247436)要求内容举报使用 SPAM、NUDITY、HARASS、FRAUD、UNDERAGE 或 OTHER。帮助中心的普通反馈单独读取 getFeedbackType。说明连同内容引用最多 200 个 UTF-16 码元，可选邮箱和至多三张图。图片只在用户确认提交时开始上传。历史记录显示处理状态与回复。
+
 ## 动态
 
 底栏第 3 项 Moments 和社区里的动态入口共用 [VavaMoments.swift](../ios/Kaka/VavaMoments.swift)。七条请求均使用 `/_v2/moments/` 前缀。

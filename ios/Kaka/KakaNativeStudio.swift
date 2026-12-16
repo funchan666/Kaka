@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-private struct KakaStudioIssue: LocalizedError {
+struct KakaStudioIssue: LocalizedError {
     let text: String
     var errorDescription: String? { text }
 }
@@ -345,9 +345,9 @@ struct KakaNativeNotebookView: View {
             }
             self.saved = nil
         }
-        .sheet(isPresented: $settings) { settingsSheet }
-        .sheet(isPresented: $choosingRoom) { practiceSheet }
-        .sheet(item: $practiceTool) { tool in
+        .fullScreenCover(isPresented: $settings) { settingsSheet }
+        .fullScreenCover(isPresented: $choosingRoom) { practiceSheet }
+        .fullScreenCover(item: $practiceTool) { tool in
             KakaPracticeSheet(tool: tool, bpm: score?.bpm ?? practiceTempo,
                               lines: score?.bars.map(\.text) ?? [], write: startFour) { measured in
                 tempo = String(measured)
@@ -355,7 +355,7 @@ struct KakaNativeNotebookView: View {
                 practiceTool = nil
             }
         }
-        .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { KakaStudioDecisionSheet(decision: decision) }
         }
     }
@@ -1112,22 +1112,24 @@ private struct KakaStudioEditor: ViewModifier {
 
 struct KakaHostStrip: View {
     var showCovers = false
+    var suggested: [KakaNativeHost]? = nil
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var hosts: [KakaNativeHost] {
-        if !store.following.isEmpty { return store.following }
+        if let suggested { return suggested.filter { !store.blockedMemberIDs.contains($0.id) && $0.id != store.session?.userID } }
+        if !store.following.isEmpty { return store.following.filter { !store.blockedMemberIDs.contains($0.id) } }
         var seen = Set<Int64>()
         return Array(store.knownRooms.values.filter { !store.isHidden($0.id) }.compactMap(\.host)
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            .filter { seen.insert($0.id).inserted }.prefix(6))
+            .filter { !store.blockedMemberIDs.contains($0.id) && seen.insert($0.id).inserted }.prefix(6))
     }
 
     var body: some View {
         let people = hosts
         if !people.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                KakaSectionHeading(store.following.isEmpty ? "Meet the hosts" : "Following")
+                KakaSectionHeading(suggested != nil ? "People to chat with" : (store.following.isEmpty ? "Meet the hosts" : "Following"))
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(people) { host in
@@ -1266,7 +1268,7 @@ struct KakaNativeProfileView: View {
         }
         .foregroundStyle(KakaTheme.ink)
         .task { await load() }
-        .sheet(item: $panel) { destination in
+        .fullScreenCover(item: $panel) { destination in
             switch destination {
             case .edit:
                 KakaStudioProfileEditor(name: name, style: style, bio: bio, portrait: portrait) { name, bio in
@@ -1290,7 +1292,7 @@ struct KakaNativeProfileView: View {
                 KakaSetList(drafts: drafts)
             }
         }
-        .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
+        .fullScreenCover(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { KakaStudioDecisionSheet(decision: decision) }
         }
     }
@@ -1401,9 +1403,11 @@ struct KakaNativeProfileView: View {
             }
             .clipShape(shape)
             .contentShape(shape)
+            .accessibilityHidden(true)
         }
         .buttonStyle(KakaPressStyle())
         .accessibilityLabel(title)
+        .accessibilityIdentifier("profile." + title.lowercased())
     }
 
     private func toggle(_ kind: CollectionKind) {
@@ -1884,13 +1888,12 @@ private struct KakaStudioAccountView: View {
             .disabled(busy)
             if busy { Text("Please wait…").foregroundStyle(KakaTheme.muted) }
         }
-        .modifier(VavaSheetPresentation(height: 570))
         .interactiveDismissDisabled(busy)
-        .sheet(item: $selectedPage) { KakaWebReader(initial: $0) }
-        .sheet(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
+        .fullScreenCover(item: $selectedPage) { KakaWebReader(initial: $0) }
+        .fullScreenCover(isPresented: Binding(get: { decision != nil }, set: { if !$0 { decision = nil } })) {
             if let decision { KakaStudioDecisionSheet(decision: decision) }
         }
-        .sheet(isPresented: $showingBinding) { KakaAccountLinkView() }
+        .fullScreenCover(isPresented: $showingBinding) { KakaAccountLinkView() }
     }
 
     private func leave(deleting: Bool) async {
@@ -1932,6 +1935,7 @@ struct KakaStudioHelpView: View {
     @State private var destination: KakaDirectoryCampaign.Destination?
     @State private var copiedFAQ: Int?
     @State private var showingWebsite = false
+    @State private var sendingFeedback = false
 
     private func helpTopic(_ faq: FAQ) -> some View {
         let open = expanded.contains(faq.id)
@@ -1986,8 +1990,13 @@ struct KakaStudioHelpView: View {
     var body: some View {
         KakaStudioSheet(title: "Help center", art: .voice) {
             KakaStudioButton(title: "Contact support", icon: "line-chat.png", emphasis: true) { destination = .support }
+            KakaStudioRow(title: "Send feedback", icon: "line-mail.png") { sendingFeedback = true }
+                .fullScreenCover(isPresented: $sendingFeedback) {
+                    VavaMemberSafety(userID: nil, name: "Vava", account: nil, context: nil,
+                                     allowsBlock: false, generalFeedback: true) {}
+                }
             KakaStudioRow(title: KakaWebPage.home.title, icon: "line-signal.png") { showingWebsite = true }
-                .sheet(isPresented: $showingWebsite) { KakaWebReader(initial: .home) }
+                .fullScreenCover(isPresented: $showingWebsite) { KakaWebReader(initial: .home) }
             if !status.isEmpty { Text(status).foregroundStyle(KakaTheme.muted) }
             if retry { KakaStudioButton(title: "Try again") { Task { await load() } } }
             ForEach(questions) { faq in
@@ -2001,7 +2010,7 @@ struct KakaStudioHelpView: View {
             destination = nil
             await load()
         }
-        .sheet(item: $destination) { target in
+        .fullScreenCover(item: $destination) { target in
             switch target {
             case .support:
                 KakaStudioSheet(title: "Contact support", art: .voice) { KakaNativeChatView() }
@@ -2137,424 +2146,6 @@ struct KakaStudioGiftBackpackView: View {
         } catch {
             guard requestID == request, store.session?.token == session, !Task.isCancelled else { return }
             status = store.message(error)
-        }
-    }
-}
-
-struct KakaStudioWalletView: View {
-    struct Recommendation {
-        let id: String
-        let diamonds: Int64
-    }
-
-    var recommendation: Recommendation? = nil
-
-    private struct Pack: Identifiable {
-        let id: String
-        let diamonds: String
-        let bonus: String
-        let firstBonus: String
-        let price: String
-        let available: Bool
-
-        init?(_ raw: [String: Any]) {
-            guard let id = raw["id"] as? String, let diamonds = raw["diamonds"] as? String,
-                  let price = raw["price"] as? String else { return nil }
-            self.id = id
-            self.diamonds = diamonds
-            self.bonus = raw["bonus"] as? String ?? "0"
-            self.firstBonus = raw["firstBonus"] as? String ?? "0"
-            self.price = price
-            self.available = raw["available"] as? Bool == true
-        }
-
-        var note: String {
-            var parts: [String] = []
-            if bonus != "0" { parts.append("+\(bonus) bonus") }
-            if firstBonus != "0" { parts.append("+\(firstBonus) on your first purchase") }
-            return parts.joined(separator: " · ")
-        }
-    }
-
-    @EnvironmentObject private var store: KakaNativeStore
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var balance: String?
-    @State private var walletError = ""
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var chosenID: String?
-    @State private var packs: [Pack] = []
-    @State private var packStatus = "Loading recharge packs…"
-    @State private var level = ""
-    @State private var offerUntil: Date?
-    @State private var triggeredOffer = false
-    @State private var reward = ""
-    @State private var schedule: KakaMemberFields = [:]
-    @State private var canClaim = false
-    @State private var state = ""
-    @State private var status = ""
-    @State private var updating = false
-    @State private var actionInProgress = false
-    @State private var pollRevision = 0
-
-    private static let displayStatus = [
-        "apple": "Continue in the App Store purchase sheet.",
-        "deferred": "Waiting for Apple approval.",
-        "verifying": "Verifying your purchase…",
-        "pending": "Your purchase is waiting for confirmation.",
-        "complete": "Purchase confirmed.",
-        "failed": "The App Store could not complete the request.",
-        "cancelled": "Cancelled.",
-        "restoring": "Checking for purchases with Apple…",
-        "restored": "Restore check finished.",
-        "wrongAccount": "Sign in to the account that started this purchase to finish it.",
-    ]
-
-    private var awaitingApple: Bool { ["apple", "verifying", "restoring"].contains(state) }
-    private var awaitingUpdate: Bool { awaitingApple || state == "pending" }
-    private var disabled: Bool { actionInProgress || updating }
-
-    var body: some View {
-        KakaStudioSheet(title: "Wallet & rewards", art: .gift, locked: actionInProgress) {
-            walletBalance
-            if !walletError.isEmpty {
-                Text(walletError).foregroundStyle(KakaStudioCopy.error)
-                KakaStudioButton(title: "Try again") { Task { await refresh() } }.disabled(disabled)
-            }
-
-            KakaSectionHeading("Diamond packs")
-            if let offerUntil {
-                TimelineView(.periodic(from: Date(), by: 1)) { tick in
-                    let left = Int(offerUntil.timeIntervalSince(tick.date).rounded(.up))
-                    if left > 0 {
-                        Text("Limited offer · \(left / 60):\(String(format: "%02d", left % 60)) left")
-                            .font(.subheadline.bold()).monospacedDigit().foregroundStyle(KakaTheme.accent)
-                    }
-                }
-            }
-            if !packStatus.isEmpty { Text(packStatus).foregroundStyle(KakaTheme.muted) }
-            if packs.isEmpty && !updating && walletError.isEmpty {
-                KakaStudioButton(title: "Reload packs", icon: "line-wallet.png") { Task { await refresh() } }
-                    .disabled(disabled || awaitingUpdate)
-            }
-            if !packs.isEmpty {
-                LazyVGrid(columns: [GridItem(typeSize >= .xxLarge ? .flexible(minimum: 0) : .adaptive(minimum: 136), spacing: 12)],
-                          alignment: .leading, spacing: 12) {
-                    ForEach(packs) { pack in
-                        packButton(pack)
-                    }
-                }
-                if let choice = packs.first(where: { $0.id == chosenID && $0.available }) {
-                    KakaStudioButton(title: "Buy \(choice.diamonds) diamonds · \(choice.price)",
-                                     icon: "line-wallet.png", emphasis: true) {
-                        guard !disabled, !awaitingUpdate, choice.id == chosenID else { return }
-                        Task { await perform("purchase", data: ["productID": choice.id]) }
-                    }
-                    .disabled(disabled || awaitingUpdate)
-                    .transition(.opacity)
-                }
-            }
-            KakaStudioButton(title: "Restore purchases") { Task { await perform("restore") } }
-                .disabled(disabled || awaitingApple)
-            if !status.isEmpty { Text(status).font(.subheadline).foregroundStyle(KakaTheme.muted) }
-
-            KakaSectionHeading("Daily rewards")
-            if !reward.isEmpty { Text(reward).foregroundStyle(KakaTheme.muted) }
-            VavaCheckInSchedule(fields: schedule)
-            if canClaim {
-                KakaStudioButton(title: "Claim reward", emphasis: true) { Task { await perform("claimReward") } }
-                    .disabled(disabled)
-            }
-        }
-        .task { await refresh() }
-        .task(id: pollRevision) { await poll() }
-        .task(id: canShowOffer) {
-            if canShowOffer { await observeOffer() }
-        }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active, !disabled {
-                if awaitingUpdate { pollRevision += 1 }
-                else { Task { await reloadBalance() } }
-            } else if phase != .active {
-                pollRevision += 1
-            }
-        }
-    }
-
-    private func request(_ operation: String, _ payload: [String: Any] = [:]) async throws -> [String: Any] {
-        guard let result = try await store.request("commerce." + operation, payload) as? [String: Any] else {
-            throw KakaStudioIssue(text: "The wallet response could not be opened.")
-        }
-        return result
-    }
-
-    private var walletBalance: some View {
-        HStack(spacing: 4) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Diamond balance").font(.subheadline.bold())
-                if let balance {
-                    Text(balance).font(.system(.largeTitle, design: .rounded).weight(.heavy))
-                        .monospacedDigit().minimumScaleFactor(0.65)
-                } else if walletError.isEmpty {
-                    KakaRhythmProgress(title: "Loading wallet")
-                } else {
-                    Text("Unavailable").font(.headline)
-                }
-                if !level.isEmpty { Text(level).font(.subheadline).foregroundStyle(KakaTheme.muted) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !typeSize.isAccessibilitySize {
-                Image("VavaGem")
-                    .resizable().scaledToFit()
-                    .frame(minWidth: 72, idealWidth: 112, maxWidth: 124, maxHeight: 122)
-                    .layoutPriority(1)
-                    .rotationEffect(.degrees(chosenID == nil || reduceMotion ? -9 : 5))
-                    .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.68), value: chosenID)
-                    .accessibilityHidden(true)
-            }
-        }
-        .padding(.horizontal, 18).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, minHeight: 146)
-        .background { KakaEditorialPhoto(asset: "VavaSky.jpg", alignment: .bottom) }
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-    }
-
-    private func packButton(_ pack: Pack) -> some View {
-        let selected = chosenID == pack.id
-        let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
-        return Button { chosenID = pack.id } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image("VavaGem").resizable().scaledToFit().frame(width: 30, height: 30)
-                    Spacer(minLength: 0)
-                    if selected { KakaGlyph("check", size: 20).foregroundStyle(KakaTheme.accent) }
-                }
-                Text(pack.diamonds).font(.system(.title2, design: .rounded).weight(.heavy))
-                if let recommendation, pack.available, pack.id == recommendation.id,
-                   pack.diamonds == String(recommendation.diamonds) {
-                    Text("Suggested for posting").font(.caption.bold()).foregroundStyle(KakaTheme.voiceAccent)
-                }
-                if !pack.note.isEmpty {
-                    Text(pack.note).font(.caption.weight(.semibold)).foregroundStyle(KakaTheme.voiceAccent)
-                }
-                Text(pack.price).font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(14)
-            .background(selected ? KakaTheme.control : KakaTheme.surface, in: shape)
-            .overlay(shape.strokeBorder(selected ? KakaTheme.accent : KakaTheme.line, lineWidth: selected ? 2 : 0.5))
-            .scaleEffect(selected && !reduceMotion ? 0.975 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.29, dampingFraction: 0.76), value: selected)
-        }
-        .buttonStyle(KakaPressStyle())
-        .opacity(pack.available ? 1 : 0.55)
-        .disabled(!pack.available || disabled || awaitingUpdate)
-        .accessibilityLabel("\(pack.diamonds) diamonds, \(pack.note) \(pack.price)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var canShowOffer: Bool {
-        scenePhase == .active && !disabled && !awaitingUpdate && packs.contains { $0.available }
-    }
-
-    // Resume an existing window without counting another impression. Only continuous foreground
-    // time in the visible catalog counts towards a new one.
-    private func observeOffer() async {
-        guard let token = store.session?.token else { return }
-        let api = KakaV2API(session: token)
-        do {
-            let initial = try await api.paySpecialOfferState()
-            guard initial.enabled == true else { offerUntil = nil; return }
-            if let seconds = initial.remainSeconds, seconds > 0 {
-                offerUntil = Date().addingTimeInterval(TimeInterval(seconds))
-                return
-            }
-            offerUntil = nil
-            guard !triggeredOffer, let delay = initial.stayTriggerSeconds, (0...86400).contains(delay) else { return }
-            try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
-            let person = try await api.userInfo()
-            let latest = try await api.paySpecialOfferState()
-            guard !Task.isCancelled, canShowOffer, token == store.session?.token, latest.enabled == true,
-                  latest.remainSeconds == 0, latest.stayTriggerSeconds == delay,
-                  let balance = person.diamondNum, let maxBalance = latest.balanceThreshold, balance < maxBalance,
-                  let level = person.realUserLevel, let maxLevel = latest.levelThreshold, level < maxLevel,
-                  let limit = latest.dailyLimit, let seen = latest.todayPopupCount, seen < limit else { return }
-            triggeredOffer = true
-            let result = try await api.paySpecialOfferTrigger()
-            if let seconds = result.remainSeconds, seconds > 0 {
-                offerUntil = Date().addingTimeInterval(TimeInterval(seconds))
-            }
-        } catch { if !Task.isCancelled { store.expireIfNeeded(error) } }
-    }
-
-    private func updateState(_ result: [String: Any]) {
-        state = result["purchaseState"] as? String ?? ""
-        status = Self.displayStatus[state] ?? ""
-    }
-
-    private func reloadBalance() async {
-        do {
-            let value = try await request("wallet")
-            guard !Task.isCancelled else { return }
-            guard let amount = value["balance"] as? String else {
-                throw KakaStudioIssue(text: "Wallet unavailable.")
-            }
-            balance = amount
-            walletError = ""
-            updateState(value)
-        } catch {
-            if !Task.isCancelled { walletError = store.message(error) }
-        }
-    }
-
-    private func refresh() async {
-        guard !updating else { return }
-        updating = true
-        defer { updating = false }
-        walletError = ""
-        await reloadBalance()
-        guard !Task.isCancelled else { return }
-        do {
-            let catalog = try await request("catalog")
-            guard !Task.isCancelled else { return }
-            chosenID = nil
-            packs = (catalog["packs"] as? [[String: Any]] ?? []).compactMap(Pack.init)
-            let missing = (catalog["missingAppleProducts"] as? Int ?? 0) > 0
-            packStatus = packs.isEmpty ? (missing ? "Recharge packs aren’t available in the App Store." : "No recharge packs are available.")
-                : (missing ? "Some packs are unavailable in the App Store." : "")
-        } catch {
-            if !Task.isCancelled { chosenID = nil; packs = []; packStatus = "Recharge packs are unavailable." }
-        }
-        guard !Task.isCancelled else { return }
-        await reloadRewards()
-        guard !Task.isCancelled else { return }
-        if let value = try? await request("level"), !Task.isCancelled {
-            level = value["levelName"] as? String ?? "Level unavailable."
-            if value.flag("isMax") {
-                level += " · Highest level"
-            } else if let next = value.number("nextLevel"), let distance = value.number("toNext"), distance > 0 {
-                level += "\n\(distance) points to Level \(next)"
-            }
-        } else if !Task.isCancelled {
-            level = "Level unavailable."
-        }
-        if awaitingUpdate { pollRevision += 1 }
-    }
-
-    private func reloadRewards() async {
-        do {
-            let value = try await request("rewards")
-            guard !Task.isCancelled else { return }
-            schedule = value
-            let locked = permitted(value["locked"])
-            canClaim = permitted(value["canSign"]) && !locked && !permitted(value["signedToday"])
-            if permitted(value["signedToday"]) { reward = "Checked in today." }
-            else if locked { reward = "Daily rewards are locked." }
-            else if canClaim { reward = "Your daily reward is available." }
-            else { reward = "No reward is available right now." }
-        } catch {
-            if !Task.isCancelled {
-                schedule = [:]
-                canClaim = false
-                reward = "Daily rewards unavailable."
-            }
-        }
-    }
-
-    private func permitted(_ value: Any?) -> Bool {
-        value as? Bool == true || value as? Int == 1 || ["true", "1"].contains(value as? String ?? "")
-    }
-
-    private func perform(_ operation: String, data: [String: Any] = [:]) async {
-        guard !disabled, !awaitingApple, let token = store.session?.token else { return }
-        actionInProgress = true
-        defer { actionInProgress = false }
-        let busyCopy = ["purchase": "Starting purchase…", "restore": "Checking purchases…", "claimReward": "Claiming reward…"]
-        status = busyCopy[operation] ?? ""
-        do {
-            let response = try await request(operation, data)
-            guard store.session?.token == token else { return }
-            if operation == "claimReward" {
-                await reloadBalance()
-                await reloadRewards()
-                if store.session?.token == token {
-                    let coins = response.number("coin") ?? 0
-                    status = coins > 0 ? "Reward claimed · \(coins) coins" : "Reward claimed."
-                }
-            } else {
-                updateState(response)
-                pollRevision += 1
-            }
-        } catch {
-            if store.session?.token == token { status = store.message(error) }
-        }
-    }
-
-    private func poll() async {
-        guard pollRevision > 0, scenePhase == .active else { return }
-        for _ in 0..<9 {
-            do { try await Task.sleep(nanoseconds: 5_000_000_000) }
-            catch { return }
-            guard !Task.isCancelled else { return }
-            if disabled { continue }
-            await reloadBalance()
-            if !awaitingUpdate, walletError.isEmpty { return }
-        }
-    }
-}
-
-struct VavaCheckInSchedule: View {
-    let fields: KakaMemberFields
-    var recharge = false
-    @Environment(\.dynamicTypeSize) private var size
-
-    var body: some View {
-        let days = KakaRoomFields.rows(fields, keys: [recharge ? "rechargeAwards" : "days"])
-        if !days.isEmpty {
-            LazyVGrid(columns: [GridItem(size.isAccessibilitySize ? .flexible() : .adaptive(minimum: 94), spacing: 8)], spacing: 8) {
-                ForEach(days.indices, id: \.self) { index in
-                    let day = days[index]
-                    let current = day.flag(recharge ? "isCurrent" : "current")
-                    let claimed = day.flag(recharge ? "isReceived" : "claimed")
-                    let items = KakaRoomFields.rows(day, keys: [recharge ? "awardItems" : "items"])
-                    VStack(spacing: 5) {
-                        if let cycle = day.number(recharge ? "day" : "cycle") {
-                            Text("Day \(cycle)").font(.subheadline.bold())
-                        }
-                        if let coins = day.number("coin"), coins > 0 {
-                            Text("\(coins) coins").font(.footnote.monospacedDigit())
-                        }
-                        ForEach(items.indices, id: \.self) { key in
-                            let item = items[key]
-                            let name = item.string("awardName")
-                            if let url = item.picture(recharge ? "awardIcon" : "icon") {
-                                KakaNativeImage(asset: "line-gift.png", remote: url).scaledToFit()
-                                    .frame(width: 36, height: 36).accessibilityHidden(true)
-                            }
-                            if let count = item.number(recharge ? "awardNum" : "num") {
-                                Text("\(name.isEmpty ? "Reward" : name) × \(count)").font(.caption)
-                            }
-                            if !item.string("validPeriodDesc").isEmpty {
-                                Text(item.string("validPeriodDesc")).font(.caption).foregroundStyle(KakaTheme.muted)
-                            }
-                        }
-                        if current || claimed {
-                            Text(claimed ? "Claimed" : "Today").font(.caption.bold())
-                                .foregroundStyle(claimed ? KakaTheme.voiceAccent : KakaTheme.accent)
-                        }
-                    }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(10)
-                    .background(current ? KakaTheme.control : KakaTheme.surface, in: RoundedRectangle(cornerRadius: 15))
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            if !recharge, fields.flag("isVip"), let extra = fields.number("vipMoreDiamonds"), extra > 0 {
-                Text("VIP extra · \(extra) diamonds").font(.subheadline).foregroundStyle(KakaTheme.accent)
-            }
         }
     }
 }
@@ -2775,8 +2366,8 @@ struct KakaNativeHostView: View {
             }
         }
         .foregroundStyle(KakaTheme.ink)
-        .sheet(isPresented: $showingGifts) { KakaHostGiftWallSheet(host: current) }
-        .sheet(isPresented: $showingSafety) {
+        .fullScreenCover(isPresented: $showingGifts) { KakaHostGiftWallSheet(host: current) }
+        .fullScreenCover(isPresented: $showingSafety) {
             VavaMemberSafety(userID: host.id, name: current.name, account: nil, context: "Host profile",
                              allowsBlock: canBlock, hostProfile: true, portrait: current.portrait) {
                 blocked = true

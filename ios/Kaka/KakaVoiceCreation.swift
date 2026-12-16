@@ -184,7 +184,7 @@ struct KakaVoiceCreation: View {
         }
         .background(KakaStudioPresenterAnchor(presenter: presenter).allowsHitTesting(false).accessibilityHidden(true))
         .interactiveDismissDisabled(creating || verifying)
-        .sheet(item: $recharge) { target in
+        .fullScreenCover(item: $recharge) { target in
             KakaRoomLevelCheckout(target: target) { await load() }
         }
         .task { await load() }
@@ -677,6 +677,7 @@ struct KakaRoomLevelCheckout: View {
                 Text(message).font(.subheadline).accessibilityAddTraits(.updatesFrequently)
             }
         }
+        .modifier(VavaSheetPresentation(height: 352))
         .interactiveDismissDisabled(working)
         .task(id: store.session?.token) { await load() }
         .task(id: order) { await track() }

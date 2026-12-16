@@ -688,7 +688,7 @@ struct VavaFreestyleLink: View {
             }
         }
         .buttonStyle(KakaPressStyle())
-        .sheet(isPresented: $presenting) { VavaFreestyle() }
+        .fullScreenCover(isPresented: $presenting) { VavaFreestyle() }
     }
 }
 

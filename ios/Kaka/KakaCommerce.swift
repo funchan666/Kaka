@@ -166,41 +166,57 @@ final class KakaCommerce: NSObject {
         offers.removeAll()
         let response = try await request("/_v2/pay/rechargeList", buyer: current)
         guard let rows = Self.rows(response) else { throw Issue.response }
-        let eligible = rows.prefix(128).compactMap { row -> (id: String, channel: [String: Any], diamonds: Int64, bonus: Int64, firstBonus: Int64)? in
+        let eligible = rows.prefix(128).compactMap { row -> (id: String, channel: [String: Any], diamonds: Int64, bonus: Int64, firstBonus: Int64, recommended: Bool)? in
             guard let id = row["batchNo"] as? String, !id.isEmpty, id.utf8.count <= 255,
                   let channels = row["channels"] as? [[String: Any]],
                   let channel = Self.appleChannel(channels),
                   let diamonds = Self.integer(row["diamondNum"]), diamonds > 0 else { return nil }
             let bonus = max(0, Self.integer(row["giveDiamondNum"]) ?? 0)
             let firstBonus = Self.flag(row["bought"]) ? 0 : max(0, Self.integer(row["firstChargeGive"]) ?? 0)
-            return (id, channel, diamonds, bonus, firstBonus)
+            return (id, channel, diamonds, bonus, firstBonus, Self.flag(row["recommend"]))
         }
-        let ids = Set(eligible.map(\.id))
-        let products = try await lookup(ids)
+        // Do not associate an App Store product with an ambiguous server tier.
+        let groups = Dictionary(grouping: eligible, by: \.id)
+        let tiers = eligible.filter { groups[$0.id]?.count == 1 }
+        let ids = Set(tiers.map(\.id))
+        let products: [SKProduct]
+        do { products = try await lookup(ids) }
+        catch Issue.unavailable { products = [] }
+        try Task.checkCancellation()
         try await ensureCurrent(current)
-        var byID: [String: SKProduct] = [:]
-        for product in products { byID[product.productIdentifier] = product }
-        offers.removeAll()
         let favorite = try? await KakaV2API(session: current.session).payCommonRecharge()
+        try Task.checkCancellation()
         try await ensureCurrent(current)
-        var packs: [[String: Any]] = eligible.compactMap { row in
-            guard let product = byID[row.id], offers[row.id] == nil,
-                  let channelID = Self.integer(row.channel["id"]), channelID > 0 else { return nil }
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .currency
-            formatter.locale = product.priceLocale
-            guard let price = formatter.string(from: product.price) else { return nil }
-            let channel = Self.text(row.channel["payMethodType"])
-            offers[row.id] = Pack(product: product, channelID: channelID, channel: channel)
+        let commonID = favorite?.matched == true ? favorite?.sku?.batchNo : nil
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        let allowed = SKPaymentQueue.canMakePayments()
+        var confirmed: [String: Pack] = [:]
+        var packs: [[String: Any]] = tiers.map { row in
+            // Quantities come from V2. A purchase always needs a matching one-time
+            // StoreKit product and its localized price. Never guess a currency.
+            var price = ""
+            if let product = products.first(where: { $0.productIdentifier == row.id }),
+               product.subscriptionPeriod == nil, product.price.compare(NSDecimalNumber.zero) == .orderedDescending,
+               let channelID = Self.integer(row.channel["id"]), channelID > 0 {
+                formatter.locale = product.priceLocale
+                if let localized = formatter.string(from: product.price), !localized.isEmpty {
+                    price = localized
+                    confirmed[row.id] = Pack(product: product, channelID: channelID,
+                                             channel: Self.text(row.channel["payMethodType"]))
+                }
+            }
             return ["id": row.id, "diamonds": String(row.diamonds), "bonus": String(row.bonus),
-                    "firstBonus": String(row.firstBonus),
-                    "price": price, "available": SKPaymentQueue.canMakePayments()]
+                    "firstBonus": String(row.firstBonus), "recommended": row.recommended,
+                    "common": row.id == commonID, "price": price, "available": allowed && !price.isEmpty]
         }
-        if favorite?.matched == true, let id = favorite?.sku?.batchNo, let i = packs.firstIndex(where: { ($0["id"] as? String) == id }) {
+        offers = confirmed
+        if let id = commonID, let i = packs.firstIndex(where: { ($0["id"] as? String) == id && confirmed[id] != nil }) {
             let first = packs.remove(at: i)
             packs.insert(first, at: 0)
         }
-        return ["packs": packs, "missingAppleProducts": ids.subtracting(offers.keys).count]
+        return ["packs": packs, "missingAppleProducts": ids.subtracting(offers.keys).count,
+                "paymentsAllowed": allowed]
     }
 
     // The Party recommendation is a single, level-specific diamond pack. It must not
@@ -458,7 +474,7 @@ final class KakaCommerce: NSObject {
             let mode = text(channel["channelType"]).uppercased()
             let name = text(channel["payMethodType"]).uppercased()
             guard (integer(channel["id"]) ?? 0) > 0, !name.isEmpty else { return false }
-            if !mode.isEmpty { return ["IOS", "7"].contains(mode) && ["APPLEPAY", "APPLE_IAP", "IAP"].contains(name) }
+            if !mode.isEmpty { return ["IOS", "7"].contains(mode) && ["APPSTORE", "APPLEPAY", "APPLE_IAP", "IAP"].contains(name) }
             return name == "APPLE_IAP"
         }
         return apple.first { flag($0["recent"]) || flag($0["recentFlag"]) }

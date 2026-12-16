@@ -123,6 +123,7 @@ actor KakaAccountStore {
     private var verseStarts: [Date] = []
     private var mediaGrant: (owner: UUID, issued: Date, ticket: String)?
     private var granting: Pending<Data>?
+    private var imageRequests: [URL: Pending<Data>] = [:]
 
     func perform(_ request: Request) async throws -> Response {
         do {
@@ -342,6 +343,29 @@ actor KakaAccountStore {
         mediaGrant = (session, start, ticket)
         try Task.checkCancellation()
         return (client, session, ticket)
+    }
+
+    // A featured room, its card and its portrait can request the same URL
+    // simultaneously. Only share the in-flight read, never store its result.
+    func imageData(_ url: URL) async throws -> Data {
+        try Task.checkCancellation()
+        guard let session = verifiedSession?.token else { throw Failure.sessionChanged }
+        let pending: Pending<Data>
+        if let active = imageRequests[url], active.session == session {
+            pending = active
+        } else {
+            let task = Task {
+                guard verifiedSession?.token == session else { throw Failure.sessionChanged }
+                return try await download(url, maximum: 12 * 1024 * 1024)
+            }
+            pending = Pending(session: session, task: task)
+            imageRequests[url] = pending
+        }
+        defer { if imageRequests[url]?.attempt == pending.attempt { imageRequests[url] = nil } }
+        let data = try await pending.task.value
+        try Task.checkCancellation()
+        guard verifiedSession?.token == session else { throw Failure.sessionChanged }
+        return data
     }
 
     func download(_ url: URL, maximum: Int, timeout: TimeInterval = 20) async throws -> Data {
@@ -612,6 +636,8 @@ actor KakaAccountStore {
         verifiedSession = nil
         if pushRegistration?.session == token { pushRegistration = nil }
         runtime = nil
+        imageRequests.values.forEach { $0.task.cancel() }
+        imageRequests.removeAll()
         granting?.task.cancel()
         granting = nil
         mediaGrant = nil

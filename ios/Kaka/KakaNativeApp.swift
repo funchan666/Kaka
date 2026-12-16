@@ -142,8 +142,10 @@ private struct KakaWorkspaceView: View {
                         if visited.contains(tab) || tab == store.tab {
                             tabContent(tab)
                                 .opacity(tab == store.tab ? 1 : 0)
+                                .zIndex(tab == store.tab ? 1 : 0)
                                 .allowsHitTesting(tab == store.tab)
-                                .accessibilityHidden(tab != store.tab)
+                                .accessibilityElement(children: .contain)
+                                .accessibilityHidden(tab != store.tab || store.route != nil || store.studioOpen)
                         }
                     }
                 }
@@ -250,7 +252,7 @@ private struct KakaWorkspaceView: View {
         .task(id: NotificationRouteTask(tap: notifications.pendingTap?.id, canNavigate: canOpenPushDestination)) {
             if canOpenPushDestination, let tap = notifications.pendingTap { await openNotification(tap) }
         }
-        .sheet(item: $pushedChat) { recipient in KakaDirectChatSheet(recipient: recipient) }
+        .fullScreenCover(item: $pushedChat) { recipient in KakaDirectChatSheet(recipient: recipient) }
         .task(id: scenePhase == .background) {
             guard scenePhase != .background, let token = store.session?.token else { return }
             await publicGiftChat.watchPublicGifts(session: token) { gift in
@@ -445,10 +447,11 @@ struct KakaBackButton: View {
                 .frame(width: 21, height: 21)
                 .foregroundStyle(KakaTheme.ink)
                 .frame(width: 44, height: 44)
+                .kakaGlass(Circle(), interactive: true)
                 .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
         .buttonStyle(.plain)
-        .kakaGlass(Circle(), interactive: true)
         .accessibilityLabel("Go back")
     }
 }
@@ -604,7 +607,7 @@ private struct KakaEntryView: View {
         }
         .foregroundStyle(KakaTheme.ink)
         .onAppear { if store.error != nil { step = .methods } }
-        .sheet(item: $loginPage) { KakaWebReader(initial: $0) }
+        .fullScreenCover(item: $loginPage) { KakaWebReader(initial: $0) }
     }
 
     private var entryPanel: some View {

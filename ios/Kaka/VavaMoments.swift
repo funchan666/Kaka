@@ -320,7 +320,7 @@ struct VavaHostMoments: View {
                     .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 }
             }
-            .sheet(item: $selected) { post in
+            .fullScreenCover(item: $selected) { post in
                 MomentThread(original: post, timeline: timeline)
             }
         }
@@ -426,7 +426,7 @@ struct VavaMoments: View {
             await loadConfig()
             await store.refreshBlockedMembers()
         }
-        .sheet(isPresented: $composing) {
+        .fullScreenCover(isPresented: $composing) {
             MomentComposer(draft: $draft, allowsPosting: config?.publishEnabled == true,
                            allowsImages: config?.imageUploadEnabled == true) {
                 composing = false
@@ -972,13 +972,13 @@ private struct MomentComposer: View {
         .interactiveDismissDisabled(busy)
         .disabled(busy)
         .onAppear { excerpts = VavaVerseExcerpt.choices(in: store.record) }
-        .sheet(isPresented: $showingWallet, onDismiss: {
+        .fullScreenCover(isPresented: $showingWallet, onDismiss: {
             recommendation = nil
             feedback = "Your draft is saved here. Post again when you’re ready."
         }) {
             KakaStudioWalletView(recommendation: recommendation)
         }
-        .sheet(isPresented: $choosingVerse) {
+        .fullScreenCover(isPresented: $choosingVerse) {
             KakaStudioSheet(title: "Choose four bars") {
                 ForEach(excerpts) { excerpt in
                     Button {
