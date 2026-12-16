@@ -6080,7 +6080,7 @@ struct KakaPeerGiftSheet: View {
             let result = try await sendGift(gift, quantity)
             guard store.session?.token == token else { return }
             switch result {
-            case .sent(let balance):
+            case .sent(let balance, _, _):
                 feedback = balance.map { "Gift sent. Balance \(KakaLiveGifts.display($0)) diamonds." } ?? "Gift sent."
                 if !visible { store.notify("Gift sent.") }
                 else if let effect = gift.effect { onGiftSent?(effect) }
@@ -6933,12 +6933,14 @@ private struct KakaGiftTrayAction: View {
 }
 
 @MainActor
-private struct KakaVoiceGiftSheet: View {
+struct KakaVoiceGiftSheet: View {
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.dynamicTypeSize) private var textSize
     let room: KakaNativeRoom
     let visit: UUID
     let requestedUser: Int64?
+    var initialGiftID: Int64? = nil
+    @State private var appliedGift = false
     @State private var appliedRequest = false
     @State private var recipientUnavailable = false
 
@@ -7222,6 +7224,15 @@ private struct KakaVoiceGiftSheet: View {
                 }
             }
             categoryID = current.categories.first(where: \.preferred)?.id ?? current.categories.first?.id
+            if let initialGiftID, !appliedGift {
+                appliedGift = true
+                if let group = current.categories.first(where: { $0.gifts.contains { $0.id == initialGiftID } }) {
+                    categoryID = group.id
+                    giftID = initialGiftID
+                } else {
+                    feedback = "This gift is unavailable. Choose another gift."
+                }
+            }
             catalog = current
         } catch {
             guard !Task.isCancelled, admitted(session) else { return }
@@ -7250,8 +7261,10 @@ private struct KakaVoiceGiftSheet: View {
             if case .sent = result, !admitted(session) { store.notify("Gift sent.") }
             guard admitted(session) else { return }
             switch result {
-            case .sent(let balance):
+            case .sent(let balance, let wins, let reward):
                 feedback = balance.map { "Gift sent. Balance \(KakaLiveGifts.display($0)) diamonds." } ?? "Gift sent."
+                if let wins, wins >= 0 { feedback += "\nWins · \(wins)" }
+                if let reward { feedback += "\nTotal reward · \(KakaLiveGifts.display(reward))" }
             case .declined:
                 feedback = "The gift wasn’t sent."
             case .uncertain:
@@ -7268,7 +7281,7 @@ private struct KakaVoiceGiftSheet: View {
 }
 
 @MainActor
-private struct KakaRoomGiftSheet: View {
+struct KakaRoomGiftSheet: View {
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.dynamicTypeSize) private var textSize
     let room: KakaNativeRoom

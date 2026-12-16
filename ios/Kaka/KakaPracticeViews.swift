@@ -680,8 +680,9 @@ struct VavaFreestyleLink: View {
                 .multilineTextAlignment(.leading)
                 .background {
                     KakaEditorialPhoto(asset: "VavaFreestyleBeat", alignment: .leading)
-                        .overlay(.white.opacity(typeSize >= .xxLarge ? 0.78 : 0))
+                        .overlay(.white.opacity(typeSize >= .xxLarge ? 0.8 : 0))
                 }
+                .environment(\.colorScheme, .light)
                 .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
                 .contentShape(Rectangle())
             }

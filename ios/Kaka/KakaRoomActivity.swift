@@ -2,6 +2,65 @@ import SwiftUI
 
 private typealias Fields = KakaMemberFields
 
+private struct VavaRocketLevels: View {
+    let fields: Fields
+    @State private var expanded = false
+
+    var body: some View {
+        let levels = KakaRoomFields.rows(fields, keys: ["levels"])
+        if !levels.isEmpty {
+            KakaStudioButton(title: expanded ? "Hide level rewards" : "Level rewards", icon: "line-gift.png") {
+                expanded.toggle()
+            }
+            if expanded {
+                ForEach(levels.indices, id: \.self) { index in
+                    let level = levels[index]
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 10) {
+                            if let url = level.picture("widgetIconUrl") ?? level.picture("rocketImageUrl") {
+                                KakaNativeImage(asset: "line-gift.png", remote: url)
+                                    .scaledToFit().frame(width: 42, height: 42).accessibilityHidden(true)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                let name = level.string("lvName")
+                                Text(name.isEmpty ? "Level \(level.string("lvNo"))" : name).font(.headline)
+                                if let threshold = level.number("fvThreshold") {
+                                    Text("\(threshold) energy").font(.footnote).foregroundStyle(KakaTheme.muted)
+                                }
+                            }
+                        }
+                        rewards(level, "roomUsersRewards", "Room rewards")
+                        rewards(level, "top1Rewards", "Top contributor")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12).modifier(KakaControlSurface(fill: KakaTheme.surface))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func rewards(_ level: Fields, _ key: String, _ title: String) -> some View {
+        let items = KakaRoomFields.rows(level, keys: [key])
+        if !items.isEmpty {
+            Text(title).font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
+            ForEach(items.indices, id: \.self) { i in
+                let item = items[i]
+                HStack(spacing: 8) {
+                    if let art = item.picture("iconUrl") {
+                        KakaNativeImage(asset: "line-gift.png", remote: art)
+                            .scaledToFit().frame(width: 30, height: 30).accessibilityHidden(true)
+                    }
+                    Text(item.string("itemNameEn"))
+                    if let count = item.number("itemQuantity") { Text("× \(count)") }
+                    if let hours = item.number("durationHours"), hours > 0 {
+                        Text("\(hours)h").foregroundStyle(KakaTheme.muted)
+                    }
+                }.font(.footnote).accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
 @MainActor
 struct KakaRoomActivity: View {
     @EnvironmentObject private var store: KakaNativeStore
@@ -97,6 +156,10 @@ struct KakaRoomActivity: View {
     private var groupIndex: Int { groups.firstIndex(where: { $0.tabs.contains(tab) }) ?? 0 }
     private var id: Int64 { room.serverID }
     @State private var game: GameSession?
+    private struct GiftChoice: Identifiable { let id: Int64 }
+    @State private var giftChoice: GiftChoice?
+    @State private var museumGroupID: Int64?
+    @State private var museumFilter = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func select(_ option: Tab) {
@@ -139,13 +202,22 @@ struct KakaRoomActivity: View {
         .sheet(item: $game, onDismiss: { Task { await load() } }) { session in
             GamePlayer(session: session).task { await observeGame(session) }
         }
+        .sheet(item: $giftChoice, onDismiss: { Task { await load() } }) { gift in
+            if room.kind == .voice {
+                KakaVoiceGiftSheet(room: room, visit: visit, requestedUser: nil, initialGiftID: gift.id)
+            } else {
+                KakaRoomGiftSheet(room: room, visit: visit, initialGiftID: gift.id)
+            }
+        }
     }
 
     private func participantID(_ row: Fields) -> Int64? {
         switch tab {
         case .programs: return row.number("performerId")
-        case .battle: return row.number("uid")
+        case .battle: return row.number("uid") ?? row.number("senderUid")
+        case .jackpot: return row.number("userId")
         case .packets: return row.number("senderId")
+        case .rocket: return row["claimStatus"] == nil ? row.number("userId") : nil
         case .contributions, .gifts, .received, .duel, .guardians, .wishes, .wheel, .lucky, .leaderboard:
             return row.number("userId")
         default: return nil
@@ -153,7 +225,13 @@ struct KakaRoomActivity: View {
     }
 
     private var panel: some View {
-        let visible = list.filter { !store.blockedMemberIDs.contains(participantID($0.data) ?? 0) }
+        let visible = list.filter { item in
+            guard !store.blockedMemberIDs.contains(participantID(item.data) ?? 0) else { return false }
+            guard tab == .museum else { return true }
+            if let museumGroupID, item.data.number("displayGroup") != museumGroupID { return false }
+            if museumGroupID == nil, item.data.flag("duplicateGift") { return false }
+            return museumFilter == 0 || item.data.flag("lit") == (museumFilter == 1)
+        }
         return KakaRoomSheet(title: room.title, locked: busy || currentOrder != nil,
                       art: room.kind == .voice ? .voice : .live, portrait: room.cover) {
             navigation
@@ -204,8 +282,8 @@ struct KakaRoomActivity: View {
                         .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
                     }
                 }
-                if !busy && visible.isEmpty && options.isEmpty && note.isEmpty && feedback.isEmpty && detail.isEmpty && fees.isEmpty &&
-                    (state.isEmpty || state["rows"] != nil || tab == .packets || tab == .museum) {
+            if !busy && visible.isEmpty && options.isEmpty && (note.isEmpty || tab == .museum) && feedback.isEmpty && detail.isEmpty && fees.isEmpty &&
+                (state.isEmpty || state["rows"] != nil || tab == .packets || tab == .museum || tab == .rocket) {
                     VStack(spacing: 12) {
                         KakaNativeImage(asset: emptyIcon).scaledToFit().frame(width: 34, height: 34)
                             .foregroundStyle(KakaTheme.accent).accessibilityHidden(true)
@@ -230,7 +308,7 @@ struct KakaRoomActivity: View {
                         KakaPortrait(url: row.picture("userAvatar"), size: 40)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(row.string("userName")).font(.subheadline.bold())
-                            Text("\(row.string("diamonds")) diamonds").font(.caption.monospacedDigit())
+                            Text("\(row.string("diamonds")) diamonds\(row.flag("topShare") ? " · Top share" : "")").font(.caption.monospacedDigit())
                                 .foregroundStyle(KakaTheme.accent)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         VavaSafetyButton(userID: user, name: row.string("userName"),
@@ -261,13 +339,14 @@ struct KakaRoomActivity: View {
         case .packets: return "No active diamond drops."
         case .history: return "Your wins will appear here."
         case .guardians: return "This host has no guardians yet."
+        case .museum: return "No gifts match this selection."
         default: return "No \(tab.rawValue.lowercased()) available right now."
         }
     }
 
     private func display(_ row: Fields) -> some View {
         let art = KakaRoomFields.text(row, "avatar", "icon", "performerAvatar", "giftImg", "giftSmallImg", "coverUrl", "liveIcon")
-        let primaryTitle = KakaRoomFields.text(row, "programName", "nickname", "giftName", "name", "gameName", "liveName", "guideText", "prizeName", "activityType", "userId")
+        let primaryTitle = KakaRoomFields.text(row, "programName", "nickname", "giftName", "name", "gameName", "liveName", "guideText", "prizeName", "activityType")
         let secondaryTitle = KakaRoomFields.text(row, "itemNameEn", "tierName", "levelName", "boxName", "senderName", "prizeType", "targetMinutes")
         let title = !primaryTitle.isEmpty ? primaryTitle : (!secondaryTitle.isEmpty ? secondaryTitle : tab.rawValue)
         let subtitle: String
@@ -278,15 +357,35 @@ struct KakaRoomActivity: View {
         case .guardians: subtitle = "\(row.string("remainDays")) days remaining"
         case .contributions: subtitle = "\(row.string("totalDiamond")) diamonds"
         case .received: subtitle = "\(row.string("costNum")) diamonds"
-        case .duel, .battle: subtitle = KakaRoomFields.text(row, "contribution", "diamonds", "desiredTeam")
+        case .duel: subtitle = KakaRoomFields.text(row, "contribution", "diamonds")
+        case .battle:
+            let score = row.number("personalScore").map { "\($0) points" } ?? row.number("diamonds").map { "\($0) diamonds" }
+            subtitle = [row.string("displayRole"), row.flag("isCrownHolder") ? "Crown" : "", score ?? ""]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         case .lucky: subtitle = row.string("luckyNumber")
         case .wheel: subtitle = "\(row.string("totalBet")) diamonds"
-        case .jackpot: subtitle = row.string("estimateAmount")
+        case .jackpot:
+            subtitle = [row.string("prizeName") == title ? "" : row.string("prizeName"),
+                        KakaRoomFields.text(row, "rewardAmount", "rewardQuantity", "estimateAmount")]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         case .games: subtitle = row.flag("running") ? "Playing" : ""
-        case .museum, .partyGifts, .tips: subtitle = "\(row.string("giftPrice")) diamonds"
-        case .bag: subtitle = "In your bag · \(row.string("quantity"))"
+        case .museum:
+            let progress = row.flag("lit") ? "Lit · Sent × \(row.number("sendCount") ?? 0)" : "Not lit"
+            subtitle = [progress, row.number("giftPrice").map { "\($0) diamonds" }].compactMap { $0 }.joined(separator: " · ")
+        case .partyGifts, .tips: subtitle = "\(row.string("giftPrice")) diamonds"
+        case .bag:
+            subtitle = ["In your bag · \(row.string("quantity"))", row.string("remainingTimeDesc")]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         case .profile: subtitle = row.flag("isObtained") ? "Collected" : ""
-        case .rocket: subtitle = KakaRoomFields.text(row, "diamondAmount", "energy")
+        case .rocket:
+            if let energy = row.number("energy") {
+                subtitle = "\(energy) energy"
+            } else {
+                let amount = row.number("diamondAmount").flatMap { $0 > 0 ? "\($0) diamonds" : nil }
+                let number = row.number("itemQuantity").flatMap { $0 > 0 ? "× \($0)" : nil }
+                let hours = row.number("validHours").flatMap { $0 > 0 ? "\($0)h" : nil }
+                subtitle = [amount, number, hours].compactMap { $0 }.joined(separator: " · ")
+            }
         case .history, .leaderboard: subtitle = "\(row.string("prizeType")) × \(row.string("prizeQuantity"))"
         case .rewards: subtitle = "\(row.string("targetMinutes")) min · \(row.string("remainDraws")) draws left"
         case .boxes: subtitle = "\(row.string("needPoint")) points"
@@ -294,7 +393,11 @@ struct KakaRoomActivity: View {
         case .sendDrop: subtitle = "\(row.string("totalDiamonds")) diamonds"
         case .surprise: subtitle = "\(row.string("boxPrice")) diamonds"
         case .catalog: subtitle = "\(row.string("price")) diamonds"
-        case .play, .activities, .roomTasks, .broadcast, .plans: subtitle = ""
+        case .activities:
+            if let days = row.number("remainDays"), days > 0 { subtitle = "\(days) days left" }
+            else if let end = row.number("endTime"), end > 0 { subtitle = "Ends \(row.dateLabel("endTime"))" }
+            else { subtitle = "" }
+        case .play, .roomTasks, .broadcast, .plans: subtitle = ""
         }
         return HStack(spacing: 12) {
             if let rank = row.number("rank"), rank > 0 {
@@ -353,6 +456,7 @@ struct KakaRoomActivity: View {
             list.append(contentsOf: rows.map { MemberRow(data: $0) })
             page = targetPage
             more = [Tab.guardians, .gifts, .lucky, .bag, .history].contains(tab) && rows.count == 20
+            if tab == .guardians, let hasMore = state["hasMore"] as? Bool { more = hasMore && !rows.isEmpty }
         } catch {
             if !Task.isCancelled { feedback = store.message(error) }
         }
@@ -385,18 +489,42 @@ struct KakaRoomActivity: View {
         case .guardians:
             guard let host else { throw KakaAccountStore.Failure.unavailable }
             let status = try await api.guardianMyStatus(anchorId: host)
-            if let level = (status.raw as? Fields)?.string("currentActiveLevel"), !level.isEmpty { note = level }
+            let active = [("Bronze", status.bronzeRemainDays), ("Silver", status.silverRemainDays), ("Gold", status.goldRemainDays)]
+            note = active.compactMap { title, days -> String? in
+                guard let days, days > 0 else { return nil }
+                return "\(title) · \(days) days left"
+            }.joined(separator: "\n")
             payload = try await api.guardianList(anchorId: host, pageNum: page, pageSize: 20).raw
         case .museum:
             guard let host else { throw KakaAccountStore.Failure.unavailable }
             let value = try await api.giftMuseum(anchorId: host)
-            payload = value.raw
-            keys = ["list"]
+            let fields = value.raw as? Fields ?? [:]
+            let groups = KakaRoomFields.rows(fields, keys: ["groups"])
+            var cards = KakaRoomFields.rows(fields, keys: ["list"])
+            var seen = Set(cards.compactMap { $0.number("giftId") })
+            for group in groups {
+                for var card in KakaRoomFields.rows(group, keys: ["cards"]) {
+                    if let gift = card.number("giftId") { card["duplicateGift"] = !seen.insert(gift).inserted }
+                    card["displayGroup"] = group["groupId"]
+                    cards.append(card)
+                }
+            }
+            if let selected = museumGroupID, !groups.contains(where: { $0.number("groupId") == selected }) {
+                museumGroupID = nil
+            }
+            note = fields.string("wallName")
+            return (fields, cards)
         case .activities:
             let panel = try await api.discoverLiveActivityPanel().raw as? Fields
             let promoted = panel?["launchList"] as? [Fields] ?? []
+            let featured = panel?["exposureList"] as? [Fields] ?? []
             let all = try await api.discoverLiveActivityConfig().raw
-            return ([:], promoted + KakaRoomFields.rows(all, keys: ["rows"]))
+            var seen = Set<Int64>()
+            let entries = (promoted + featured).filter { row in
+                guard let key = row.number("id") else { return true }
+                return seen.insert(key).inserted
+            }
+            return ([:], entries + KakaRoomFields.rows(all, keys: ["rows"]))
         case .tips:
             var gifts: [Fields] = []
             if let tip = try await api.discoverLiveGiftTip(roomId: id).raw as? Fields, tip.flag("isOpen"),
@@ -440,6 +568,7 @@ struct KakaRoomActivity: View {
             return (config, KakaRoomFields.rows(history.raw, keys: ["records"]))
         case .battle:
             let value = try await api.partyBattleState(roomId: id)
+            guard value.roomId == nil || value.roomId == id else { throw OfferError.changed }
             let snapshot = value.raw as? Fields ?? [:]
             let match = snapshot.string("pkId")
             guard !match.isEmpty else {
@@ -450,20 +579,38 @@ struct KakaRoomActivity: View {
                 }
                 return ([:], [])
             }
-            note = "\(snapshot.string("templateName")) · \(snapshot.string("redScore")) — \(snapshot.string("blueScore"))"
+            func members(_ fields: Fields, _ key: String, _ role: String) -> [Fields] {
+                KakaRoomFields.rows(fields[key] ?? [], keys: ["members"]).map { person in
+                    var row = person
+                    row["displayRole"] = role
+                    return row
+                }
+            }
+            note = battleScore(snapshot)
             if (snapshot.number("status") ?? 0) >= 3 {
                 let result = try await api.partyBattleSettlement(pkId: match).raw as? Fields ?? [:]
-                return (snapshot, (result["redTop3"] as? [Fields] ?? []) + (result["blueTop3"] as? [Fields] ?? []))
+                guard result.string("pkId") == match else { throw OfferError.changed }
+                note = battleScore(result)
+                note += result.flag("endedEarly") ? "\nEnded early" : "\nFinal score"
+                var awards = members(result, "redTop3", "Red") + members(result, "blueTop3", "Blue")
+                for (key, role) in [("giftSendMvp", "Top sender"), ("giftReceiveMvp", "Top receiver")] {
+                    if var person = result[key] as? Fields, (person.number("uid") ?? 0) > 0 {
+                        person["displayRole"] = role
+                        awards.append(person)
+                    }
+                }
+                return (snapshot, awards)
             }
+            if let seconds = value.leftSec, seconds >= 0 { note += "\n\(seconds)s remaining at last refresh" }
             if manager {
                 let queue = try await api.partyBattleApplications(roomId: id)
-                if queue.pkId == match {
+                if queue.pkId == match, queue.roomId == nil || queue.roomId == id {
                     options = KakaRoomFields.rows(queue.raw, keys: ["applications"]).map { MemberRow(data: $0) }
                 }
             }
-            let teams = ["redTeam", "blueTeam"].flatMap { key in
-                KakaRoomFields.rows(snapshot[key] ?? [], keys: ["members"])
-            }
+            var teams = members(snapshot, "redTeam", "Red") + members(snapshot, "blueTeam", "Blue")
+            teams += members(snapshot, "neutral", "Unassigned")
+            teams += members(snapshot, "redTop", "Red supporters") + members(snapshot, "blueTop", "Blue supporters")
             return (snapshot, teams)
         case .broadcast:
             guard let voice, voice.state(in: store)?.hasRoomIdentity == true, host != nil else { return ([:], []) }
@@ -476,16 +623,34 @@ struct KakaRoomActivity: View {
             guard config.enabled == true else { return ([:], []) }
             fees = (config.entryFees ?? []).compactMap { KakaRemoteClient.userID($0).flatMap { Int(exactly: $0) } }
             payload = try await api.partySuperWheelState(roomId: id).raw
-            if let value = payload as? Fields, !value.isEmpty { note = "Prize pool · \(value.string("totalPool"))" }
+            if let value = payload as? Fields, !value.isEmpty {
+                if let roomID = value.number("roomId"), roomID != id { throw OfferError.changed }
+                note = "Prize pool · \(value.string("totalPool"))"
+                if let round = value.number("currentRoundNo"), round > 0 { note += "\nRound \(round)" }
+                if let winner = value.number("winnerId"), winner > 0, let amount = value.number("winnerAmount") {
+                    let people = KakaRoomFields.rows(value, keys: ["participants"])
+                    if winner == store.session?.userID { note += "\nYou won \(amount) diamonds" }
+                    else if !store.blockedMemberIDs.contains(winner),
+                            let name = people.first(where: { $0.number("userId") == winner })?.string("nickname"), !name.isEmpty {
+                        note += "\n\(name) won \(amount) diamonds"
+                    }
+                }
+            }
             keys = ["participants"]
         case .jackpot:
             let status = try await api.partyMegaJackpotRoomState(roomId: id)
-            guard let box = (status.raw as? Fields)?.number("runningBoxId") ?? ticketBox, box > 0 else { return ([:], []) }
+            guard status.featureEnabled != false, let box = status.runningBoxId ?? ticketBox, box > 0 else { return ([:], []) }
             ticketBox = box
             let boxInfo = try await api.partyMegaJackpotDetail(boxId: box).raw as? Fields ?? [:]
+            guard boxInfo.number("boxId") == box else { throw OfferError.changed }
             note = "Prize pool · \(boxInfo.string("currentPool"))"
             if boxInfo.number("boxState") == 4 {
                 let result = try await api.partyMegaJackpotResult(boxId: box)
+                guard result.boxId == box else { throw OfferError.changed }
+                if result.settled == true {
+                    if let amount = result.finalPool { note = "Final pool · \(amount) diamonds" }
+                    if result.iWon == true { note += "\nYou won a prize." }
+                } else { note += "\nResults pending" }
                 return (boxInfo, KakaRoomFields.rows(result.raw, keys: ["winners"]))
             }
             return (boxInfo, boxInfo["prizePreview"] as? [Fields] ?? [])
@@ -501,6 +666,12 @@ struct KakaRoomActivity: View {
         return (payload as? Fields ?? [:], KakaRoomFields.rows(payload, keys: keys))
     }
 
+    private func battleScore(_ snapshot: Fields) -> String {
+        let title = snapshot.string("templateName")
+        let score = "Red \(snapshot.string("redScore"))  —  \(snapshot.string("blueScore")) Blue"
+        return title.isEmpty ? score : "\(title)\n\(score)"
+    }
+
     private func submit(_ label: String, emphasis: Bool = false, _ request: @escaping () throws -> KakaV2Request) -> some View {
         KakaStudioButton(title: label, emphasis: emphasis) {
             Task {
@@ -511,7 +682,10 @@ struct KakaRoomActivity: View {
                     try await validatePrice(operation)
                     guard KakaNativeRoomRuntime.shared.owns(visit) else { throw CancellationError() }
                     let result = try await store.request(operation)
-                    guard result as? Bool != false else { throw KakaAccountStore.Failure.rejected }
+                    // Batch receipts use a numeric success count, including zero on partial processing.
+                    guard KakaNativeRoomRuntime.shared.owns(visit), result as? Bool != false,
+                          operation.path == .giftBackpackSendBatch || (result as? Fields)?["success"] as? Bool != false
+                    else { throw KakaAccountStore.Failure.rejected }
                     review = nil
                     if updateGame(operation.path, result as? Fields ?? [:]) {
                         busy = false
@@ -522,8 +696,16 @@ struct KakaRoomActivity: View {
                     busy = false
                     await load()
                     if operation.path == .partyMegaJackpotRewardConfirm, let result = result as? Fields {
-                        detail = (result["myPrizes"] as? [Fields] ?? []).map { $0.string("prizeName") }.joined(separator: " · ")
-                        if detail.isEmpty { detail = "No prizes this round." }
+                        guard let box = try KakaRemoteClient.object(operation.body).number("boxId"),
+                              result.number("boxId") == box, result.flag("settled") else {
+                            detail = "Results pending. Check again shortly."
+                            return
+                        }
+                        detail = (result["myPrizes"] as? [Fields] ?? []).map { prize in
+                            let count = KakaRoomFields.text(prize, "rewardAmount", "rewardQuantity")
+                            return [prize.string("prizeName"), count].filter { !$0.isEmpty }.joined(separator: " × ")
+                        }.joined(separator: "\n")
+                        if detail.isEmpty { detail = result.flag("iWon") ? "Prize details pending." : "No prizes this round." }
                     } else if operation.path == .partyLuckyNumberGenerate, let generated = result as? Fields {
                         note = "Your number · \(generated.string("generatedNumber"))"
                     } else if feedback.isEmpty { feedback = receipt(operation.path, result as? Fields ?? [:]) }
@@ -637,6 +819,9 @@ private extension KakaRoomActivity {
 
     @ViewBuilder var controls: some View {
         switch tab {
+        case .museum: museumControls
+        case .rocket:
+            if state.flag("active") { VavaRocketLevels(fields: state) }
         case .play: liveGameControls
         case .battle:
             if manager { battleControls }
@@ -668,19 +853,39 @@ private extension KakaRoomActivity {
                     let key = ["room", "country", "global"][scope - 1]
                     let price = state.string(key + "Price")
                     let content = bullet.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if state.flag(key + "Enabled"), !price.isEmpty, let max = state.number(key + "MaxTextLength") {
-                        propose("\(key.capitalized) · \(price) diamonds · \(content.count)/\(max)") {
+                    if state.flag(key + "Enabled"), !price.isEmpty, let max = state.number(key + "MaxTextLength"), max > 0 {
+                        let seconds = state.number(key + "ShowDurationSeconds") ?? state.number("showDurationSeconds")
+                        let duration = seconds.map { " · \($0)s" } ?? ""
+                        propose("\(key.capitalized) · \(price) diamonds\(duration) · \(content.utf16.count)/\(max)") {
                             guard voice.state(in: store)?.sameRoom(as: target) == true else {
                                 throw KakaVoiceManagementContext.Failure.layoutChanged
                             }
                             return try .partyBulletSend(roomId: id, content: content, bulletScope: scope,
                                                         yxRoomId: target.messagingRoom, hostUserId: host)
-                        }.disabled(content.isEmpty || content.count > max)
+                        }.disabled(content.isEmpty || content.utf16.count > max)
                     }
                 }
             }
         default: EmptyView()
         }
+    }
+
+    @ViewBuilder private var museumControls: some View {
+        let groups = KakaRoomFields.rows(state, keys: ["groups"]).filter { $0.number("groupId") != nil }
+        let active = groups.firstIndex { $0.number("groupId") == museumGroupID }
+        if !groups.isEmpty {
+            let names = groups.enumerated().map { index, group in
+                group.string("groupName").isEmpty ? "Group \(index + 1)" : group.string("groupName")
+            }
+            KakaSectionPicker(titles: ["All gifts"] + names, selected: active.map { $0 + 1 } ?? 0, compact: true) { selection in
+                museumGroupID = groups.indices.contains(selection - 1) ? groups[selection - 1].number("groupId") : nil
+            }
+        }
+        let counts = active.map { groups[$0] } ?? state
+        if let lit = counts.number("litCount"), let total = counts.number("totalCount") {
+            Text("\(lit) of \(total) lit").font(.headline.monospacedDigit())
+        }
+        KakaSectionPicker(titles: ["All", "Lit", "Not lit"], selected: museumFilter, compact: true) { museumFilter = $0 }
     }
 
     @ViewBuilder var battleControls: some View {
@@ -700,7 +905,7 @@ private extension KakaRoomActivity {
                 propose("Finish team selection and start now") { try .partyBattleStartNow(pkId: match) }
             }
             ForEach(options) { row in
-                if let application = row.data.number("applyId") {
+                if let application = row.data.number("applyId"), !store.blockedMemberIDs.contains(row.data.number("uid") ?? 0) {
                     let name = row.data.string("nickname")
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 8) {
@@ -803,11 +1008,20 @@ private extension KakaRoomActivity {
 
     @ViewBuilder var boxControls: some View {
         if let box = ticketBox, state.number("boxId") == box {
+            if let participants = state.number("participantCount") {
+                Text("\(participants) participants").font(.headline)
+            }
+            if let tickets = state.number("myTickets") {
+                let limit = state.number("maxTicketPerUser").map { " / \($0)" } ?? ""
+                Text("My tickets · \(tickets)\(limit)").font(.subheadline.monospacedDigit())
+            }
             if state.number("boxState") == 4 {
                 submit("Check my rewards") { try .partyMegaJackpotRewardConfirm(boxId: box) }
             } else if state.number("boxState") == 1, let cost = state.number("ticketPrice"), cost > 0 {
                 let values = state["ticketOptions"] as? [Any] ?? []
-                let counts = values.compactMap { KakaRemoteClient.userID($0) }.filter { $0 > 0 && $0 <= Int64.max / cost }
+                let counts = values.compactMap { KakaRemoteClient.userID($0) }.filter {
+                    $0 > 0 && $0 <= Int64.max / cost && allowsTickets($0, in: state)
+                }
                 ForEach(counts, id: \.self) { count in
                     propose("Tickets × \(count) · \(cost * count) diamonds") {
                         try .partyMegaJackpotBuyTicket(boxId: box, ticketCount: Int(count), requestId: requestID.uuidString)
@@ -815,6 +1029,12 @@ private extension KakaRoomActivity {
                 }
             }
         }
+    }
+
+    func allowsTickets(_ count: Int64, in fields: Fields) -> Bool {
+        guard let limit = fields.number("maxTicketPerUser"), limit > 0 else { return true }
+        let used = fields.number("myTickets") ?? 0
+        return used >= 0 && used < limit && count <= limit - used
     }
 
     func leaveBox() {
@@ -845,24 +1065,40 @@ private extension KakaRoomActivity {
             return (data, [])
         case .rocket:
             let panel = try await api.rocketState(roomId: id, roomType: scene)
+            guard panel.roomId == nil || panel.roomId == id else { throw OfferError.changed }
             if let data = panel.raw as? Fields, data.flag("active") {
                 note = "Level \(data.string("level")) · \(data.string("totalEnergy")) energy"
+                if let mine = panel.selfFv { note += "\nMy energy · \(mine)" }
+                if panel.maxedOut == true { note += "\nHighest level reached" }
                 let boost = try? await api.rocketGiftPanel(roomType: scene, roomId: id)
-                if let ratio = (boost?.raw as? Fields)?.string("diamondToFvRatio"), !ratio.isEmpty {
+                if let ratio = boost?.diamondToFvRatio ?? panel.diamondToFvRatio, ratio > 0 {
                     note += "\nEnergy per diamond · \(ratio)"
                 }
             }
             let claims = try await api.rocketClaimList(roomId: id, roomType: scene)
-            let items = KakaRoomFields.rows(claims.raw, keys: keys)
+            let items = KakaRoomFields.rows(claims.raw, keys: keys).filter {
+                ($0.number("roomId") == nil || $0.number("roomId") == id) &&
+                ($0.number("userId") == nil || $0.number("userId") == store.session?.userID)
+            }
             let eligible = try? await api.rocketClaimEligibility(roomId: id, roomType: scene)
             if eligible?.eligible == true { note += "\nEligible for rewards" }
-            return ([:], items + KakaRoomFields.rows(panel.raw, keys: ["top"]))
+            let leaders = KakaRoomFields.rows(panel.raw, keys: ["top"])
+            let ranking = leaders.isEmpty ? (eligible?.top3 ?? []).compactMap { $0.raw as? Fields } : leaders
+            return (panel.raw as? Fields ?? [:], items + ranking)
         case .rewards:
             let info = try await api.luckySlotsActivityDetail(liveRoomId: id)
             guard info.actStatus == 1 else { return ([:], []) }
             let widget = try? await api.luckySlotsWidgetInfo(liveRoomId: id)
             note = info.actName ?? "Watch rewards"
-            if let draws = widget?.remainDraws { note += " · \(draws) draws left" }
+            let current = widget?.activityId == info.activityId ? widget : nil
+            if let draws = current?.remainDraws ?? info.userProgress?.totalRemainDraws { note += " · \(draws) draws left" }
+            if let watched = current?.durationSeconds ?? info.userProgress?.durationSeconds, watched >= 0 {
+                note += "\nWatched \(watched / 60)m \(watched % 60)s"
+                if current?.hasMaxLadder == true { note += " · All stages unlocked" }
+                else if let goal = current?.nextLadderTargetSeconds, goal > watched {
+                    note += " · \(goal - watched)s to the next stage"
+                }
+            }
             let page = try? await api.configRuleConfig(belongAct: 7)
             var rules = page?.rows?.compactMap { $0.ruleContent }.joined(separator: "\n") ?? ""
             if rules.isEmpty {
@@ -882,6 +1118,9 @@ private extension KakaRoomActivity {
         case .sendDrop:
             payload = try await api.diamondGiftTierConfig().raw
             keys = ["tiers"]
+            if let fields = payload as? Fields, let minutes = fields.number("refundMinutes"), minutes > 0 {
+                note = "Unclaimed diamonds return after \(minutes) min."
+            }
         case .catalog: payload = try await api.discoverLiveGiftList().raw
         case .plans:
             guard let host = room.host?.id else { return ([:], []) }
@@ -928,15 +1167,17 @@ private extension KakaRoomActivity {
             guard let host = room.host?.id else { return ([:], []) }
             let products: [Fields]
             if room.kind == .voice {
-                let result = try await api.partyGiftGetPartyRoomGift(apiVersion: 2, roomId: id)
-                let categories = KakaRoomFields.rows(result.raw, keys: ["tabs", "giftInfoDtoList"])
+                let result = try await api.partyGiftGetPartyRoomGift(apiVersion: 2, roomId: id, showMysteryBox: true)
+                let tabs = KakaRoomFields.rows(result.raw, keys: ["tabs"])
+                let categories = tabs.isEmpty ? KakaRoomFields.rows(result.raw, keys: ["giftInfoDtoList"]) : tabs
                 products = categories.flatMap { KakaRoomFields.rows($0, keys: ["gifts", "giftVoList"]) }
             } else {
                 let result = try await api.giftListByWeight(anchorUserId: host)
                 products = KakaRoomFields.rows(result.raw, keys: ["giftList", "rows"])
             }
             var known = Set<Int64>()
-            let ids = products.compactMap { $0.number("mysteryBoxConfigId") }.filter { $0 > 0 && known.insert($0).inserted }
+            let ids = products.filter { $0.number("vaild") != 0 }.compactMap { $0.number("mysteryBoxConfigId") }
+                .filter { $0 > 0 && known.insert($0).inserted }
             var entries: [Fields] = []
             for config in ids {
                 try Task.checkCancellation()
@@ -967,6 +1208,13 @@ private extension KakaRoomActivity {
 
     @ViewBuilder func rewardAction(_ row: Fields) -> some View {
         switch tab {
+        case .museum, .partyGifts, .catalog, .tips:
+            let gift = tab == .museum ? row.number("giftId") : (row.number("giftId") ?? row.number("id"))
+            if let gift, gift > 0, row.number("vaild") != 0, (row.number("mysteryBoxConfigId") ?? 0) == 0 {
+                KakaStudioButton(title: "View in gifts", icon: "line-gift.png") {
+                    giftChoice = GiftChoice(id: gift)
+                }
+            }
         case .rocket:
             if let claim = row.number("id"), row.number("claimStatus") == 0 {
                 submit("Claim reward") { try .rocketClaim(claimId: claim) }
@@ -976,6 +1224,22 @@ private extension KakaRoomActivity {
                 submit("Open box") { try .luckyBoxClaim(boxId: box) }
             }
         case .rewards:
+            let prizes = KakaRoomFields.rows(row, keys: ["prizeList"])
+            if !prizes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(prizes.indices, id: \.self) { index in
+                            let prize = prizes[index]
+                            VStack(spacing: 4) {
+                                KakaNativeImage(asset: "line-gift.png", remote: prize.picture("prizeIcon"))
+                                    .scaledToFit().frame(width: 40, height: 40)
+                                Text("× \(prize.string("prizeQuantity"))").font(.footnote.bold())
+                                if let hours = prize.number("prizeValidityHours"), hours > 0 { Text("\(hours)h").font(.caption) }
+                            }.accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
             if row.flag("unlocked"), let seq = row.number("sortOrder"), (row.number("remainDraws") ?? 0) > 0 {
                 submit("Use one draw") { try .luckySlotsDraw(ladderSeq: Int(seq), drawCount: 1, liveRoomId: id) }
             }
@@ -1009,8 +1273,12 @@ private extension KakaRoomActivity {
             }
         case .surprise:
             if let config = row.number("configId"), let price = row.number("boxPrice"), price >= 0 {
-                let prizes = (row["poolItems"] as? [Fields] ?? []).map { $0.string("giftName") }
+                let prizes = KakaRoomFields.rows(row, keys: ["poolItems"]).map { $0.string("giftName") }
                 Text(prizes.joined(separator: " · ")).font(.footnote)
+                if let jackpot = row["jackpotReward"] as? Fields, !jackpot.string("giftName").isEmpty {
+                    Text("Jackpot · \(jackpot.string("giftName"))").font(.subheadline.bold())
+                }
+                if let draws = row.number("drawCount") { Text("My draws · \(draws)").font(.subheadline) }
                 propose("Open \(row.string("boxName")) · \(price) diamonds") {
                     let batch = requestID.uuidString
                     if room.kind == .voice {
@@ -1053,9 +1321,13 @@ private extension KakaRoomActivity {
                     return ([benefits.levelName ?? "Benefits"] + labels).joined(separator: " · ")
                 }
                 let drop = try await api.diamondGiftDetail(giftId: item)
+                guard drop.id == item, drop.roomId == id else { throw OfferError.changed }
                 let winners = try await api.diamondGiftWinners(giftId: item)
                 dropWinners = KakaRoomFields.rows(winners.raw, keys: ["rows"]).map { MemberRow(data: $0) }
-                return "\(drop.claimedCount ?? 0) claimed"
+            var status = "\(drop.claimedCount ?? 0) of \(drop.giftCount ?? 0) claimed"
+            if let diamonds = drop.claimedDiamonds { status += " · \(diamonds) diamonds" }
+            if drop.userClaimed == true, let amount = drop.userDiamonds { status += "\nYou received \(amount) diamonds." }
+            return status
             }
         } catch { feedback = store.message(error) }
     }
@@ -1081,13 +1353,19 @@ private extension KakaRoomActivity {
                       voice.state(in: store)?.messagingRoom == body.string("yxRoomId") else { return false }
                 let key = ["room", "country", "global"][Int(scope - 1)]
                 let latest = try await api.partyBulletConfig().raw as? Fields ?? [:]
+                let content = body.string("content")
+                guard !content.isEmpty, let maxLength = latest.number(key + "MaxTextLength"),
+                      content.utf16.count <= maxLength, room.host?.id == body.number("hostUserId") else { return false }
                 return latest.flag("enabled") && latest.flag(key + "Enabled") &&
                     latest.string(key + "Price") == state.string(key + "Price")
             case .partyMegaJackpotBuyTicket:
-                guard let box = body.number("boxId"), let count = body.number("ticketCount") else { return false }
+                guard let box = body.number("boxId"), box == ticketBox, let count = body.number("ticketCount"), count > 0 else { return false }
+                let current = try await api.partyMegaJackpotRoomState(roomId: id)
+                guard current.featureEnabled != false, current.runningBoxId == box else { return false }
                 let latest = try await api.partyMegaJackpotDetail(boxId: box).raw as? Fields ?? [:]
                 let counts = (latest["ticketOptions"] as? [Any] ?? []).compactMap { KakaRemoteClient.userID($0) }
-                return latest.number("boxState") == 1 && latest.number("ticketPrice") == state.number("ticketPrice") && counts.contains(count)
+                return latest.number("boxId") == box && latest.number("boxState") == 1 &&
+                    latest.number("ticketPrice") == state.number("ticketPrice") && counts.contains(count) && allowsTickets(count, in: latest)
             case .diamondGiftSend:
                 let latest = try await api.diamondGiftTierConfig()
                 let tier = body.number("tierId")
@@ -1112,10 +1390,22 @@ private extension KakaRoomActivity {
                     $0.data.number("configId") == config
                 })?.data.number("boxPrice") else { return false }
                 let latest = try await api.mysteryBoxIntro(configId: config)
-                return latest.boxPrice == shown
-            case .partySuperWheelJoin:
+                return latest.configId == config && latest.boxPrice == shown
+            case .partySuperWheelOpen:
+                let config = try await api.partySuperWheelConfig()
+                guard config.enabled == true, let fee = body.number("entryFee"), fee > 0,
+                      (config.entryFees ?? []).contains(where: { KakaRemoteClient.userID($0) == fee }) else { return false }
                 let round = try await api.partySuperWheelState(roomId: id)
-                return round.roundId == body.string("roundId") && round.entryFee == state.number("entryFee")
+                return (round.roomId == nil || round.roomId == id) && (round.roundId?.isEmpty != false || round.state == 9)
+            case .partySuperWheelJoin, .partySuperWheelBet:
+                let round = try await api.partySuperWheelState(roomId: id)
+                guard round.roundId == body.string("roundId"), round.roomId == nil || round.roomId == id,
+                      let viewer = store.session?.userID, let people = round.participants else { return false }
+                let me = people.first { $0.userId == viewer }
+                if request.path == .partySuperWheelJoin {
+                    return me == nil && (1...3).contains(round.state ?? 0) && round.entryFee == state.number("entryFee")
+                }
+                return round.state == 5 && me?.status == 1 && round.currentRoundNo == state.number("currentRoundNo")
             case .giftBackpackSend, .giftBackpackSendBatch, .partyGiftSendGiftFromBackpack:
                 guard let host = room.host?.id, !recipient.isEmpty else { return false }
                 let active = try await api.userPersonalCard(userId: host)
@@ -1129,13 +1419,32 @@ private extension KakaRoomActivity {
     func receipt(_ action: KakaV2Path, _ result: Fields) -> String {
         switch action {
         case .diamondGiftClaim: return "Diamonds received · \(result.string("diamonds"))"
-        case .giftBackpackSend: return result.flag("success") ? "Gift sent" : "Gift wasn’t sent."
-        case .giftBackpackSendBatch: return "Sent \(result.string("success")) of \(result.string("total")) gifts"
-        case .partyGiftSendGiftFromBackpack: return "Gift sent"
-        case .rocketClaim: return KakaRoomFields.text(result, "itemNameEn", "diamond")
+        case .giftBackpackSend, .partyGiftSendGiftFromBackpack:
+            if action == .giftBackpackSend && !result.flag("success") { return "Gift wasn’t sent." }
+            guard let remaining = result.number("remainingQuantity") else { return "Check your gift bag for the latest balance." }
+            return "Gift sent · \(remaining) left in your bag"
+        case .giftBackpackSendBatch:
+            let failures = KakaRoomFields.rows(result, keys: ["items"]).filter { !$0.flag("success") }
+            let reasons = failures.map { $0.string("message") }.filter { !$0.isEmpty }
+            let title = "Sent \(result.string("success")) of \(result.string("total")) gifts"
+            return ([title] + reasons).joined(separator: "\n")
+        case .partyMegaJackpotBuyTicket:
+            if let total = result.number("totalDiamonds"), let count = result.number("myTickets") {
+                return "\(total) diamonds · \(count) tickets held"
+            }
+            return "Check your tickets in the jackpot."
+        case .rocketClaim:
+            var rewards: [String] = []
+            if let amount = result.number("diamond"), amount > 0 { rewards.append("\(amount) diamonds") }
+            let name = result.string("itemNameEn")
+            if !name.isEmpty { rewards.append(name + (result.number("itemQuantity").map { " × \($0)" } ?? "")) }
+            return rewards.isEmpty ? "Check the reward list for your claim." : rewards.joined(separator: " · ")
         case .mysteryBoxDraw, .mysteryBoxPartyDraw, .luckySlotsDraw:
             let rows = KakaRoomFields.rows(result, keys: ["rewards", "prizeResults"])
-            return rows.map { KakaRoomFields.text($0, "giftName", "prizeType") }.joined(separator: " · ")
+            return rows.map { item in
+                if let quantity = item.number("prizeQuantity") { return "Reward × \(quantity)" }
+                return item.flag("isJackpot") ? "Jackpot · \(item.string("giftName"))" : item.string("giftName")
+            }.joined(separator: " · ")
         default: return "Saved"
         }
     }

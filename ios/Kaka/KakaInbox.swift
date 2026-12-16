@@ -195,11 +195,12 @@ struct KakaInbox: View {
                                 in: RoundedRectangle(cornerRadius: 19, style: .continuous))
                 }
             }
-        } else if rows.isEmpty && !searching && !unreadOnly && nextOffset == nil && feedback.isEmpty {
-            // Offer discovery while the first page arrives, without claiming the inbox is empty.
-            invitation
-        } else if ready && requestID == nil && feedback.isEmpty {
-            emptyState
+        } else if ready && feedback.isEmpty {
+            if rows.isEmpty && !searching && !unreadOnly && nextOffset == nil {
+                invitation
+            } else if nextOffset == nil || requestID == nil {
+                emptyState
+            }
         }
 
         if requestID != nil {
@@ -217,8 +218,8 @@ struct KakaInbox: View {
 
     private var invitation: some View {
         VStack(alignment: .leading, spacing: 0) {
-            KakaEditorialPhoto(asset: "HostConversation", alignment: .center)
-                .aspectRatio(2.05, contentMode: .fit)
+            KakaEditorialPhoto(asset: "VavaFirstMessage")
+                .aspectRatio(2, contentMode: .fit)
             VStack(alignment: .leading, spacing: 9) {
                 KakaSectionHeading("Who’s up for a chat?")
                 Text("Meet a host in a live room or find someone in your circle.")
@@ -243,10 +244,17 @@ struct KakaInbox: View {
 
     private var emptyState: some View {
         VStack(spacing: 12) {
-            KakaNativeImage(asset: searching ? "line-search.png" : "line-chat.png")
-                .scaledToFit().frame(width: 38, height: 38)
-                .foregroundStyle(KakaTheme.voiceAccent)
-                .accessibilityHidden(true)
+            if unreadOnly && !searching && query.isEmpty && nextOffset == nil {
+                Image("VavaCaughtUp")
+                    .resizable().scaledToFit()
+                    .frame(maxWidth: 160)
+                    .accessibilityHidden(true)
+            } else {
+                KakaNativeImage(asset: searching ? "line-search.png" : "line-chat.png")
+                    .scaledToFit().frame(width: 38, height: 38)
+                    .foregroundStyle(KakaTheme.voiceAccent)
+                    .accessibilityHidden(true)
+            }
             if nextOffset != nil {
                 Text("No matches in these chats").font(.headline)
             } else if !query.isEmpty {

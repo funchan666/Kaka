@@ -106,11 +106,17 @@ final class KakaLiveGifts {
               ![room["alive"], result["alive"]].contains(where: { Self.flag($0) == false }) else {
             throw Failure.unavailable
         }
-        let rawHost = (room["anchor"] as? [String: Any]) ?? (room["anchorInfo"] as? [String: Any]) ?? room
-        let profile = (rawHost["detail"] as? [String: Any]) ?? (rawHost["profile"] as? [String: Any])
-            ?? (rawHost["user"] as? [String: Any]) ?? rawHost
-        guard let hostID = Self.identifier(profile, ["userId", "id"])
-                ?? Self.identifier(room, ["userId"]), hostID != payer else { throw Failure.unavailable }
+        let anchor = (room["anchor"] as? [String: Any]) ?? (room["anchorInfo"] as? [String: Any])
+        let rawHost = anchor ?? room
+        let nested = (rawHost["detail"] as? [String: Any]) ?? (rawHost["profile"] as? [String: Any])
+            ?? (rawHost["user"] as? [String: Any]) ?? anchor
+        let profile = nested ?? room
+        // Only a nested account can use "id" as the user identifier. The root id identifies the room.
+        let owner = Self.identifier(room, ["userId"])
+        let account = nested.flatMap { Self.identifier($0, ["userId", "id"]) }
+        guard let hostID = account ?? owner, hostID != payer, owner == nil || hostID == owner else {
+            throw Failure.unavailable
+        }
         let channel = Self.first(room, ["agoraChannelId", "channelId"])
         let relay = Self.first(profile, ["yxAccid"])
         let name = Self.first(profile, ["nickname", "nickName"])
@@ -201,6 +207,7 @@ final class KakaLiveGifts {
                 guard let id = identifier(entry, ["giftId", "id"]),
                       let cost = number(entry["giftPrice"] ?? entry["price"] ?? entry["diamond"]), cost >= 0,
                       ordinary(genre), flag(entry["vaild"]) == true, flag(entry["guardianOnly"]) != true,
+                      (KakaRemoteClient.userID(entry["mysteryBoxConfigId"]) ?? 0) == 0,
                       (KakaRemoteClient.userID(entry["guardianLevel"]) ?? 0) <= 0 else { continue }
                 let badges = ["EXCLUSIVE", "VIP", "SVIP"]
                 let gated = badges.contains(genre.uppercased()) || badges.contains(category.uppercased())
@@ -249,7 +256,7 @@ final class KakaLiveGifts {
         return nil
     }
 
-    fileprivate static func number(_ value: Any?) -> Decimal? {
+    static func number(_ value: Any?) -> Decimal? {
         let text: String
         if let value = value as? String {
             text = value
@@ -327,7 +334,8 @@ enum KakaPeerGifts {
             guard let id = KakaLiveGifts.identifier(row, ["giftId", "id"]),
                   let cost = KakaLiveGifts.number(row["giftPrice"] ?? row["price"] ?? row["diamond"]),
                   KakaLiveGifts.ordinary(category), KakaLiveGifts.flag(row["vaild"]) == true,
-                  KakaLiveGifts.flag(row["guardianOnly"]) != true,
+                      KakaLiveGifts.flag(row["guardianOnly"]) != true,
+                      (KakaRemoteClient.userID(row["mysteryBoxConfigId"]) ?? 0) == 0,
                   (KakaRemoteClient.userID(row["guardianLevel"]) ?? 0) <= 0,
                   !gated || (unlocked == true && level >= minimumLevel) else { return nil }
             let name = KakaLiveGifts.first(row, ["name", "marquee"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -439,7 +447,7 @@ enum KakaVoiceGifts {
     }
 
     enum Delivery {
-        case sent(balance: Decimal?)
+        case sent(balance: Decimal?, wins: Int64? = nil, reward: Decimal? = nil)
         case declined
         case uncertain
     }
@@ -507,13 +515,18 @@ enum KakaVoiceGifts {
             let data = try await request("gift/sendGift", fields: ["roomId": roomID, "giftId": offered.id,
                                                                   "scene": "PARTY_ROOM", "num": quantity, "yxAccidList": recipients.map(\.account)], session: session)
             let payload = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-            if payload is NSNull { return .sent(balance: nil) }
             guard let receipt = payload as? [String: Any] else { return .uncertain }
             if let success = receipt["success"] {
                 guard let acknowledged = KakaLiveGifts.flag(success) else { return .uncertain }
                 guard acknowledged else { return .declined }
             }
             let balance = KakaLiveGifts.number(receipt["newBalance"] ?? receipt["userDiamond"] ?? receipt["diamond"])
+            guard balance != nil || KakaLiveGifts.flag(receipt["success"]) == true else { return .uncertain }
+            if KakaLiveGifts.flag(receipt["luckyGift"]) == true {
+                let wins = KakaRemoteClient.userID(receipt["luckyWinCount"])
+                let reward = KakaLiveGifts.number(receipt["luckyTotalReward"])
+                return .sent(balance: balance, wins: wins, reward: reward)
+            }
             return .sent(balance: balance)
         } catch {
             // Transport errors may occur after the service charged the account.

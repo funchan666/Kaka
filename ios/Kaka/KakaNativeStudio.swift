@@ -1385,7 +1385,7 @@ struct KakaNativeProfileView: View {
         return Button(action: action) {
             VStack(spacing: 0) {
                 KakaEditorialPhoto(asset: artwork)
-                    .aspectRatio(1.85, contentMode: .fit)
+                    .aspectRatio(2, contentMode: .fit)
                 HStack(spacing: 6) {
                     Text(title)
                         .font(.system(.headline, design: .rounded).weight(.bold))
@@ -2189,6 +2189,7 @@ struct KakaStudioWalletView: View {
     @State private var offerUntil: Date?
     @State private var triggeredOffer = false
     @State private var reward = ""
+    @State private var schedule: KakaMemberFields = [:]
     @State private var canClaim = false
     @State private var state = ""
     @State private var status = ""
@@ -2259,6 +2260,7 @@ struct KakaStudioWalletView: View {
 
             KakaSectionHeading("Daily rewards")
             if !reward.isEmpty { Text(reward).foregroundStyle(KakaTheme.muted) }
+            VavaCheckInSchedule(fields: schedule)
             if canClaim {
                 KakaStudioButton(title: "Claim reward", emphasis: true) { Task { await perform("claimReward") } }
                     .disabled(disabled)
@@ -2430,6 +2432,11 @@ struct KakaStudioWalletView: View {
         guard !Task.isCancelled else { return }
         if let value = try? await request("level"), !Task.isCancelled {
             level = value["levelName"] as? String ?? "Level unavailable."
+            if value.flag("isMax") {
+                level += " · Highest level"
+            } else if let next = value.number("nextLevel"), let distance = value.number("toNext"), distance > 0 {
+                level += "\n\(distance) points to Level \(next)"
+            }
         } else if !Task.isCancelled {
             level = "Level unavailable."
         }
@@ -2440,14 +2447,16 @@ struct KakaStudioWalletView: View {
         do {
             let value = try await request("rewards")
             guard !Task.isCancelled else { return }
+            schedule = value
             let locked = permitted(value["locked"])
-            canClaim = permitted(value["canSign"]) && !locked
+            canClaim = permitted(value["canSign"]) && !locked && !permitted(value["signedToday"])
             if permitted(value["signedToday"]) { reward = "Checked in today." }
-            else if locked { reward = "Daily rewards unlock at Level 1." }
+            else if locked { reward = "Daily rewards are locked." }
             else if canClaim { reward = "Your daily reward is available." }
             else { reward = "No reward is available right now." }
         } catch {
             if !Task.isCancelled {
+                schedule = [:]
                 canClaim = false
                 reward = "Daily rewards unavailable."
             }
@@ -2470,7 +2479,10 @@ struct KakaStudioWalletView: View {
             if operation == "claimReward" {
                 await reloadBalance()
                 await reloadRewards()
-                if store.session?.token == token { status = "Reward claimed." }
+                if store.session?.token == token {
+                    let coins = response.number("coin") ?? 0
+                    status = coins > 0 ? "Reward claimed · \(coins) coins" : "Reward claimed."
+                }
             } else {
                 updateState(response)
                 pollRevision += 1
@@ -2489,6 +2501,60 @@ struct KakaStudioWalletView: View {
             if disabled { continue }
             await reloadBalance()
             if !awaitingUpdate, walletError.isEmpty { return }
+        }
+    }
+}
+
+struct VavaCheckInSchedule: View {
+    let fields: KakaMemberFields
+    var recharge = false
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        let days = KakaRoomFields.rows(fields, keys: [recharge ? "rechargeAwards" : "days"])
+        if !days.isEmpty {
+            LazyVGrid(columns: [GridItem(size.isAccessibilitySize ? .flexible() : .adaptive(minimum: 94), spacing: 8)], spacing: 8) {
+                ForEach(days.indices, id: \.self) { index in
+                    let day = days[index]
+                    let current = day.flag(recharge ? "isCurrent" : "current")
+                    let claimed = day.flag(recharge ? "isReceived" : "claimed")
+                    let items = KakaRoomFields.rows(day, keys: [recharge ? "awardItems" : "items"])
+                    VStack(spacing: 5) {
+                        if let cycle = day.number(recharge ? "day" : "cycle") {
+                            Text("Day \(cycle)").font(.subheadline.bold())
+                        }
+                        if let coins = day.number("coin"), coins > 0 {
+                            Text("\(coins) coins").font(.footnote.monospacedDigit())
+                        }
+                        ForEach(items.indices, id: \.self) { key in
+                            let item = items[key]
+                            let name = item.string("awardName")
+                            if let url = item.picture(recharge ? "awardIcon" : "icon") {
+                                KakaNativeImage(asset: "line-gift.png", remote: url).scaledToFit()
+                                    .frame(width: 36, height: 36).accessibilityHidden(true)
+                            }
+                            if let count = item.number(recharge ? "awardNum" : "num") {
+                                Text("\(name.isEmpty ? "Reward" : name) × \(count)").font(.caption)
+                            }
+                            if !item.string("validPeriodDesc").isEmpty {
+                                Text(item.string("validPeriodDesc")).font(.caption).foregroundStyle(KakaTheme.muted)
+                            }
+                        }
+                        if current || claimed {
+                            Text(claimed ? "Claimed" : "Today").font(.caption.bold())
+                                .foregroundStyle(claimed ? KakaTheme.voiceAccent : KakaTheme.accent)
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(10)
+                    .background(current ? KakaTheme.control : KakaTheme.surface, in: RoundedRectangle(cornerRadius: 15))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            if !recharge, fields.flag("isVip"), let extra = fields.number("vipMoreDiamonds"), extra > 0 {
+                Text("VIP extra · \(extra) diamonds").font(.subheadline).foregroundStyle(KakaTheme.accent)
+            }
         }
     }
 }

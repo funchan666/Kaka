@@ -147,7 +147,8 @@ final class KakaCommerce: NSObject {
             claimingReward = true
             defer { claimingReward = false }
             let availability = try dictionary(await request("/_v2/checkin/detail", buyer: current))
-            guard Self.flag(availability["canSign"]), !Self.flag(availability["locked"]) else { throw Issue.unavailable }
+            guard Self.flag(availability["canSign"]), !Self.flag(availability["locked"]),
+                  !Self.flag(availability["signedToday"]) else { throw Issue.unavailable }
             let reward = try dictionary(await request("/_v2/checkin/perform", buyer: current))
             guard Self.flag(reward["ok"]) else { throw Issue.response }
             view = reward

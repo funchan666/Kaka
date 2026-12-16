@@ -8,16 +8,27 @@ iOS 主屏幕与官网使用[用户提供的 Vava 图标原图](../assets/brand/
 
 ## 个人页与弹窗
 
-[八张素材预览](../assets/brand/vava-mixtape-preview.jpg)和[生成提示词及切片范围](../assets/brand/vava-mixtape-prompts.json)保存在品牌素材目录。应用通过 [Images.xcassets](../ios/Kaka/Images.xcassets) 加载独立图片。
+个人页采用四张原创唱片封套风格插图，见[生成提示词与文件路径](../assets/brand/vava-profile-prompts.json)。应用通过 [Images.xcassets](../ios/Kaka/Images.xcassets) 加载独立图片。旧版[八张素材预览](../assets/brand/vava-mixtape-preview.jpg)和[切片记录](../assets/brand/vava-mixtape-prompts.json)仍可用于查阅其他弹窗的素材。
 
 | 图片 | 尺寸 | 用途 |
 | --- | --- | --- |
-| `VavaDaybreak` | 1774 × 887 | 个人页通栏封面 |
-| `VavaFriends`、`VavaCrystal` | 各 624 × 415 | 社区、钱包入口 |
-| `VavaFreestyleMic` | 1254 × 412 | 即兴练习入口 |
+| [VavaDaybreak](../ios/Kaka/Images.xcassets/VavaDaybreak.imageset/VavaDaybreak.jpg) | 1440 × 720 | 个人页通栏封面，云层、城市与黑胶唱片 |
+| [VavaFriends](../ios/Kaka/Images.xcassets/VavaFriends.imageset/VavaFriends.jpg) | 840 × 420 | 社区入口，对话气泡 |
+| [VavaCrystal](../ios/Kaka/Images.xcassets/VavaCrystal.imageset/VavaCrystal.jpg) | 840 × 420 | 钱包入口，零钱与紫色钱包 |
+| [VavaFreestyleBeat](../ios/Kaka/Images.xcassets/VavaFreestyleBeat.imageset/VavaFreestyleBeat.jpg) | 1260 × 420 | 即兴练习入口，节拍图 |
+| `VavaFreestyleMic` | 1254 × 412 | 主播资料中的 Party 房间入口 |
 | `VavaVinyl`、`VavaParcel` | 各 1254 × 415 | 直播与礼物面板 |
 | `VavaRipple` | 1254 × 412 | 语音面板、即兴练习与接词 |
 | `VavaPrism` | 1254 × 415 | 写词、动态与创作工具 |
+
+## 消息页
+
+两张[原创插图的提示词和资源路径](../assets/brand/vava-inbox-prompts.json)对应不同的会话状态。搜索和分页沿用原有的线性图标。
+
+| 图片 | 尺寸 | 用途 |
+| --- | --- | --- |
+| [VavaFirstMessage](../ios/Kaka/Images.xcassets/VavaFirstMessage.imageset/VavaFirstMessage.jpg) | 1200 × 600 | 全部会话为空，燕子衔信飞过云层 |
+| [VavaCaughtUp](../ios/Kaka/Images.xcassets/VavaCaughtUp.imageset/VavaCaughtUp.png) | 480 × 320 | 无未读消息，燕子停在拆开的信封上，透明底 |
 
 ## 历史资源
 
@@ -46,7 +57,7 @@ iOS 主屏幕与官网使用[用户提供的 Vava 图标原图](../assets/brand/
 | `VavaWordmark.png` | 900 × 300 | 启动及加载动画，欢迎、登录、直播和语音房页头 |
 | `WelcomeFriends` | 887 × 1774 | 欢迎页，晴空下戴耳机的朋友与同伴 |
 | `LoginTogether` | 887 × 1774 | 登录选择和邮箱表单，两位朋友在户外球场用手麦即兴接词 |
-| `HostConversation` | 1536 × 1024 | 消息页的海边咖啡馆合照 |
+| `HostConversation` | 1536 × 1024 | 旧消息页的海边咖啡馆合照，动态页仍在使用 |
 | `WritingSession` | 1536 × 1024 | 写词练习的多人合影 |
 | `SocialCover` | 1774 × 887 | 主播资料缺少房间封面时的海边合影 |
 | `EntryStage` | 1122 × 1402 | 旧版一键登录页的舞台照片 |
