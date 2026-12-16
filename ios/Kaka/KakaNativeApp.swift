@@ -226,7 +226,7 @@ private struct KakaWorkspaceView: View {
             } else if let gift = publicGift, !store.studioOpen, showsPublicGifts {
                 HStack(spacing: 8) {
                     if let artwork = gift.artwork {
-                        AsyncImage(url: artwork) { phase in
+                        KakaRelayImage(url: artwork) { phase in
                             if let image = phase.image { image.resizable().scaledToFit() }
                         }
                         .frame(width: 28, height: 28)

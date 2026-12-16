@@ -38,7 +38,7 @@
 
 - 在当前 Scene 的可用区域内布局。账号表单支持键盘避让与滚动，协议面板关闭后沿用原表单和勾选状态。
 - 底栏通过安全区为内容预留空间，紧凑高度下保留至少 44 点的点击区域。小窗与底栏共用同一组尺寸。
-- 首页按可用容器宽度调整横幅与网格列数。高度不足或开启无障碍大字号时，筛选栏随内容滚动。[Apple iPhone Duo 布局指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
+- 直播与 Party 首页按可用容器宽度调整横幅与网格列数。顶部状态栏区域使用与筛选栏一致的实色背景，高度跟随当前容器的安全区。卡片仍可从底部玻璃栏下方滚过。高度不足或开启无障碍大字号时，筛选栏随内容滚动。[Apple iPhone Duo 布局指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
 - 直播视频作为背景铺到边缘，主播信息、退房、聊天和礼物沿用当前窗格的安全区。可用高度变短时收紧聊天记录，保留输入栏和当前房间连接。[Apple iPhone Duo 布局指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
 - 键盘显示、旋转和开合只更新样式。Tab、房间选择、各页滚动位置与正在编辑的词谱由当前页面会话保留。离开排练详情或 Scene 失活会停止节拍。
 - 写词输入区按可用工作区与底栏占用布局。词谱区和展开的节奏设置能各自滚动，键盘出现时保持当前文本输入可达。

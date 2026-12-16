@@ -121,6 +121,8 @@ actor KakaAccountStore {
     private var renewal: Pending<Credentials>?
     private var verseRequest: Pending<Data>?
     private var verseStarts: [Date] = []
+    private var mediaGrant: (owner: UUID, issued: Date, ticket: String)?
+    private var granting: Pending<Data>?
 
     func perform(_ request: Request) async throws -> Response {
         do {
@@ -156,7 +158,10 @@ actor KakaAccountStore {
         verseStarts.removeAll { now.timeIntervalSince($0) >= 60 || $0 > now }
         guard verseRequest == nil, verseStarts.count < 5 else { throw Failure.verseBusy }
         verseStarts.append(now)
-        let task = Task { try await client.generateVerse(verse) }
+        let task = Task {
+            let result = try await transfer(.verse(verse), session: session, client: client)
+            return try verse.score(from: result)
+        }
         let pending = Pending(session: session, task: task)
         verseRequest = pending
         defer { if verseRequest?.attempt == pending.attempt { verseRequest = nil } }
@@ -168,15 +173,16 @@ actor KakaAccountStore {
             } onCancel: {
                 task.cancel()
             }
-        } catch KakaGroqVerse.Issue.busy {
+        } catch KakaRemoteClient.Fault.rejected(429) {
             throw Failure.verseBusy
         } catch is CancellationError {
             throw CancellationError()
-        } catch let error as URLError {
-            if error.code == .cancelled { throw CancellationError() }
+        } catch KakaRemoteClient.Fault.network {
             throw Failure.network
+        } catch let failure as Failure {
+            throw failure
         } catch {
-            // Provider errors (including 401) must never expire the Kaka session.
+            // Provider errors are isolated from Vava authentication by the relay.
             throw Failure.verseUnavailable
         }
         try Task.checkCancellation()
@@ -270,30 +276,87 @@ actor KakaAccountStore {
         return account
     }
 
-    func voiceHeartbeatURL(session: UUID) async throws -> URL {
+    private func transfer(_ operation: KakaRemoteClient.Transfer, session: UUID,
+                          client: KakaRemoteClient) async throws -> Data {
+        _ = try active(session)
+        let result = try await authenticated(session: session, client: client) { credentials in
+            try await client.transfer(operation, bearer: credentials.access, legacy: credentials.relay)
+        }
         try Task.checkCancellation()
-        var workspace = try active(session)
-        guard let current = runtime else { throw Failure.unavailable }
-        let client = try transport()
+        _ = try active(session)
+        return result
+    }
+
+    func voiceHeartbeatURL(session: UUID) async throws -> URL {
         do {
-            let heartbeat: KakaRemoteClient.Heartbeat
-            if let existing = current.heartbeat {
-                heartbeat = existing
-            } else {
-                // Refresh only Party presence. Never rotate credentials or replace active RTC/IM settings here.
-                let result = try await openConfiguration(client)
-                try Task.checkCancellation()
-                workspace = try active(session)
-                let refreshed = try KakaRemoteClient.Runtime(startup: result, scope: client.configuration.scope)
-                guard let received = refreshed.heartbeat else { throw Failure.unconfigured }
-                runtime?.heartbeat = received
-                heartbeat = received
-            }
-            let credential = workspace.credentials
-            return try client.heartbeatURL(token: credential.relay ?? credential.access, heartbeat: heartbeat)
+            // Each reconnect resolves a fresh, matching address and key on the server.
+            let data = try await transfer(.heartbeat, session: session, client: transport())
+            guard let address = try KakaRemoteClient.object(data)["url"] as? String,
+                  let url = URL(string: address), url.scheme?.lowercased() == "wss",
+                  url.host?.isEmpty == false, url.user == nil, url.password == nil, url.fragment == nil,
+                  URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: {
+                      $0.name == "ciphertext" && $0.value?.isEmpty == false
+                  }) == true else { throw Failure.unconfigured }
+            return url
         } catch {
             throw failure(for: error)
         }
+    }
+
+    func upload(_ data: Data, suffix: String, contentType: String, account: Int64, session: UUID) async throws -> URL {
+        guard try remoteUserID(session: session) == account,
+              runtime?.service.available.contains(KakaV2Path.userOssParam.rawValue) == true else {
+            throw Failure.unavailable
+        }
+        let result = try await transfer(.upload(data, suffix: suffix, contentType: contentType, account: account),
+                                        session: session, client: transport())
+        guard let address = try KakaRemoteClient.object(result)["url"] as? String,
+              let url = KakaChatAttachment.remoteURL(address), url.query == nil,
+              url.deletingLastPathComponent().lastPathComponent == String(account),
+              url.pathExtension == suffix else { throw Failure.rejected }
+        return url
+    }
+
+    // One in-flight grant per login, shared by all visible rows. No media or grants go to disk.
+    private func mediaAccess() async throws -> (KakaRemoteClient, UUID, String) {
+        try Task.checkCancellation()
+        guard let session = verifiedSession?.token else { throw Failure.sessionChanged }
+        let client = try transport()
+        let start = Date()
+        if let grant = mediaGrant, grant.owner == session, (0..<780).contains(start.timeIntervalSince(grant.issued)) {
+            return (client, session, grant.ticket)
+        }
+        let pending: Pending<Data>
+        if let granting, granting.session == session {
+            pending = granting
+        } else {
+            let task = Task { try await transfer(.grant, session: session, client: client) }
+            pending = Pending(session: session, task: task)
+            granting = pending
+        }
+        defer { if granting?.attempt == pending.attempt { granting = nil } }
+        let result = try await pending.task.value
+        guard session == verifiedSession?.token,
+              let ticket = try KakaRemoteClient.object(result)["ticket"] as? String,
+              !ticket.isEmpty else { throw Failure.sessionChanged }
+        mediaGrant = (session, start, ticket)
+        try Task.checkCancellation()
+        return (client, session, ticket)
+    }
+
+    func download(_ url: URL, maximum: Int, timeout: TimeInterval = 20) async throws -> Data {
+        let (client, session, ticket) = try await mediaAccess()
+        let data = try await client.media(url, ticket: ticket, maximum: maximum, timeout: timeout)
+        guard verifiedSession?.token == session else { throw Failure.sessionChanged }
+        return data
+    }
+
+    func playbackURL(_ url: URL) async throws -> URL {
+        let (client, session, ticket) = try await mediaAccess()
+        let link = try await client.playbackURL(url, ticket: ticket)
+        try Task.checkCancellation()
+        guard verifiedSession?.token == session else { throw Failure.sessionChanged }
+        return link
     }
 
     private func signIn(_ method: Login) async throws -> Session {
@@ -422,17 +485,25 @@ actor KakaAccountStore {
     }
 
     private func authenticated(_ path: String, body: Data, session: UUID, client: KakaRemoteClient) async throws -> Data {
+        try await authenticated(session: session, client: client) { credentials in
+            let pushToken = pushRegistration?.session == session ? pushRegistration?.token : nil
+            return try await client.gateway(path, body: body, bearer: credentials.access, pushToken: pushToken)
+        }
+    }
+
+    private func authenticated(session: UUID, client: KakaRemoteClient,
+                               perform: (Credentials) async throws -> Data) async throws -> Data {
         let workspace = try matchingWorkspace(session, client: client)
         do {
-            let pushToken = pushRegistration?.session == session ? pushRegistration?.token : nil
-            let result = try await client.gateway(path, body: body, bearer: workspace.credentials.access, pushToken: pushToken)
+            let result = try await perform(workspace.credentials)
             _ = try matchingWorkspace(session, client: client)
             return result
         } catch let fault as KakaRemoteClient.Fault where fault.isExpired {
+            try Task.checkCancellation()
             let updated = try await renew(workspace, client: client)
             do {
-                let pushToken = pushRegistration?.session == session ? pushRegistration?.token : nil
-                let result = try await client.gateway(path, body: body, bearer: updated.access, pushToken: pushToken)
+                try Task.checkCancellation()
+                let result = try await perform(updated)
                 _ = try matchingWorkspace(session, client: client)
                 return result
             } catch let retryFault as KakaRemoteClient.Fault where retryFault.isExpired {
@@ -541,6 +612,9 @@ actor KakaAccountStore {
         verifiedSession = nil
         if pushRegistration?.session == token { pushRegistration = nil }
         runtime = nil
+        granting?.task.cancel()
+        granting = nil
+        mediaGrant = nil
         renewal?.task.cancel()
         renewal = nil
         verseRequest?.task.cancel()

@@ -49,35 +49,7 @@ enum KakaChatAttachment {
 
     static func download(from url: URL, maximumBytes: Int) async throws -> Data {
         guard remoteURL(url.absoluteString) != nil else { throw URLError(.badURL) }
-        let (stream, response) = try await network.bytes(from: url)
-        guard let http = response as? HTTPURLResponse, http.url == url, (200...299).contains(http.statusCode),
-              http.expectedContentLength <= Int64(maximumBytes) else { throw URLError(.badServerResponse) }
-        var data = Data()
-        for try await byte in stream {
-            guard data.count < maximumBytes else { throw URLError(.dataLengthExceedsMaximum) }
-            data.append(byte)
-        }
-        try Task.checkCancellation()
-        return data
-    }
-
-    private static let network: URLSession = {
-        let options = URLSessionConfiguration.ephemeral
-        options.httpShouldSetCookies = false
-        options.httpCookieStorage = nil
-        options.urlCredentialStorage = nil
-        options.urlCache = nil
-        options.timeoutIntervalForRequest = 12
-        options.timeoutIntervalForResource = 20
-        options.httpMaximumConnectionsPerHost = 2
-        return URLSession(configuration: options, delegate: NoRedirects(), delegateQueue: nil)
-    }()
-
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
+        return try await KakaAccountStore.shared.download(url, maximum: maximumBytes)
     }
 }
 

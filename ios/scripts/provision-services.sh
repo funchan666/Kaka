@@ -1,5 +1,5 @@
 #!/bin/sh
-# Xcode runs this before code signing. A shared credential in an app is extractable.
+# Xcode runs this before code signing. Only public bootstrap values belong in the app.
 set +x
 set -eu
 umask 077
@@ -33,17 +33,3 @@ fi
 /bin/mkdir -p "$resources"
 printf '{"relayURL":"%s","publishableKey":"%s","scope":"%s"}\n' \
     "$relay" "$public_key" "$scope" > "$resources/KakaService.private.json"
-
-# Only the Kaka-specific entry is eligible. Never print it or pass it as a process argument.
-if key="$(/usr/bin/security find-generic-password -s 'Kaka Verse - Groq' -a GROQ_API_KEY -w 2>/dev/null)"; then
-    case "$key" in
-        *[!a-zA-Z0-9_-]*) ;;
-        gsk_*)
-            if [ "${#key}" -ge 34 ] && [ "${#key}" -le 204 ]; then
-                printf '%s' "$key" > "$resources/KakaVerse.key"
-                exit 0
-            fi
-            ;;
-    esac
-fi
-echo "warning: Kaka Verse - Groq is unavailable or invalid in Keychain. Verse generation is disabled for this build." >&2

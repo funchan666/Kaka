@@ -21,6 +21,7 @@ type Input = {
   bearer?: string
   renewal?: string
   pushToken?: string
+  clientRuntimeOnly?: boolean
 }
 
 const encoder = new TextEncoder()
@@ -114,21 +115,26 @@ async function decrypt(hex: string, context: Contract) {
 }
 
 // Extract the JSON value without re-encoding numeric identifiers in plaintext responses.
-function rawResult(text: string): string {
+function fieldRange(text: string, field: string): [number, number] | null {
   let depth = 0
   let start = -1
   for (const match of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?|[{}\[\],]/g)) {
     const token = match[0]
     if (start >= 0 && depth === 1 && (token === "," || token === "}")) {
-      return text.slice(start, match.index).trim()
+      return [start, match.index!]
     }
     if (token === "{" || token === "[") depth++
     else if (token === "}" || token === "]") depth--
-    else if (depth === 1 && match[1] && JSON.parse(token.slice(0, -match[1].length)) === "result") {
+    else if (depth === 1 && match[1] && JSON.parse(token.slice(0, -match[1].length)) === field) {
       start = match.index! + token.length
     }
   }
-  return "null"
+  return null
+}
+
+function rawResult(text: string): string {
+  const range = fieldRange(text, "result")
+  return range ? text.slice(range[0], range[1]).trim() : "null"
 }
 
 async function decodeResult(text: string, result: unknown, context: Contract) {
@@ -233,7 +239,17 @@ async function relay(input: Input, context: Contract) {
   const code = Number(envelope.code)
   if (!Number.isSafeInteger(code)) return fail(502)
   if (code !== 0) return new Response(JSON.stringify({ code }), { headers: responseHeaders })
-  const result = await decodeResult(text, envelope.result, context)
+  let result = await decodeResult(text, envelope.result, context)
+  if (input.path === open && input.clientRuntimeOnly === true) {
+    // Keep renewal fields and long IDs byte-for-byte. Only the SDK configuration is needed on iOS.
+    // The relay and older binaries still consume the original runtime response.
+    const range = fieldRange(result, "runtimeConfig")
+    if (!range) return fail(502)
+    const [start, end] = range
+    const { rtcAppId, imAppKey, noticeAccount } = JSON.parse(result.slice(start, end))
+    if (![rtcAppId, imAppKey, noticeAccount].every(v => typeof v === "string" && v)) return fail(502)
+    result = result.slice(0, start) + JSON.stringify({ rtcAppId, imAppKey, noticeAccount }) + result.slice(end)
+  }
   const info = input.path === open ? ',"service":' + JSON.stringify({
     appId: tenant.appId, origin: tenant.origin, available: routes.available,
   }) : ""

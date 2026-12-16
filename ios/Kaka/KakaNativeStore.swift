@@ -685,6 +685,37 @@ struct KakaControlSurface: ViewModifier {
     }
 }
 
+/// A signed origin URL belongs to the business model. Only the network layer resolves it.
+struct KakaRelayImage<Content: View>: View {
+    let url: URL?
+    let content: (AsyncImagePhase) -> Content
+    @State private var resolved: URL?
+    @State private var phase: AsyncImagePhase = .empty
+
+    init(url: URL?, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
+        self.url = url
+        self.content = content
+    }
+
+    var body: some View {
+        ZStack { content(resolved == url ? phase : .empty) }
+            .task(id: url) {
+                guard let source = url else { resolved = nil; phase = .empty; return }
+                do {
+                    let data = try await KakaAccountStore.shared.download(source, maximum: 12 * 1024 * 1024)
+                    try Task.checkCancellation()
+                    guard let image = UIImage(data: data) else { throw URLError(.cannotDecodeContentData) }
+                    resolved = source
+                    phase = .success(Image(uiImage: image))
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    resolved = source
+                    phase = .failure(error)
+                }
+            }
+    }
+}
+
 struct KakaNativeImage: View {
     let asset: String
     private let remote: URL?
@@ -709,7 +740,7 @@ struct KakaNativeImage: View {
     @ViewBuilder
     var body: some View {
         if let remote, Self.canDisplay(remote) {
-            AsyncImage(url: remote) { phase in
+            KakaRelayImage(url: remote) { phase in
                 if let image = phase.image { image.resizable() }
                 else { local }
             }

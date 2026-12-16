@@ -24,13 +24,15 @@ Git 忽略的 `ios/Kaka/KakaService.private.json` 仅提供中转地址 `relayUR
 
 登录和冷启动恢复会话时，App 在线获取运行配置以及开放的接口。服务不可用时提示重试，不读取上次配置或切回旧网关。关注关系、最近访问的语音房和用户资料均来自服务端。登录凭证、个人创作、书签、隐藏偏好和未完成的购买仍按账号隔离保留。
 
-进入 Party 时，若当前会话缺少心跳密钥，客户端会立即重新请求 `config/open`，在房间内等待时自动重试。取得同一份配置中的 `socketUrl` 和 16 字节的 `runtimeConfig.socketAesKey` 后，客户端会在当前房间连接心跳。心跳就绪后可申请上麦，无需重启或重新登录。当前正式文档尚未列出该密钥，商城 SAPI 和 HTTP 网关密钥均不参与心跳。
+同一项目的 [vava-relay](supabase/functions/vava-relay/index.ts) 处理写词、OSS 上传、媒体下载、视频播放地址和官网阅读。业务接口仍保存原始媒体链接，下载时才换成中转请求。媒体域名来自服务端 CDN 配置、上传许可和精确白名单。请求失败不会切回直连，也不会用本地备份替代。
+
+进入 Party 或重连时，中转从同一份 `config/open` 取 `socketUrl` 和 16 字节的 `socketAesKey`，生成心跳地址。缺少密钥时房内继续等待和自动重试。iOS 只连接返回的 WSS 地址，心跳就绪后才能申请上麦。新版启动请求只接收 SDK 需要的运行字段。旧版仍保留原协议。Agora、云信、Apple 原生流程及依赖原站身份的游戏和活动页保持各自的连接。
 
 - [后端覆盖和联调验收](docs/BACKEND_COVERAGE.md)
 
 ### 官网与协议
 
-[官网](https://kaka-mic.pages.dev/)、[隐私政策](https://kaka-mic.pages.dev/privacy)和[用户协议](https://kaka-mic.pages.dev/terms)共用 `Info.plist` 中的 `KakaWebsiteURL`。登录页和账号设置都通过 [KakaWebPage.swift](ios/Kaka/KakaWebPage.swift) 打开站点。每次进入页面都会发起 HTTPS 请求，失败时显示重试。网站文件独立于 App 资源，协议更新仅需重新部署网站。
+[官网](https://kaka-mic.pages.dev/)、[隐私政策](https://kaka-mic.pages.dev/privacy)和[用户协议](https://kaka-mic.pages.dev/terms)共用 `Info.plist` 中的 `KakaWebsiteURL`。登录页和账号设置都通过 [KakaWebPage.swift](ios/Kaka/KakaWebPage.swift) 打开站点。每次打开都经过 Supabase 请求官网页面、样式和图片，失败时显示重试。网站文件独立于 App 资源，协议更新仅需重新部署网站。
 
 Cloudflare Pages 项目为 `kaka-mic`，生产分支为 `main`。从仓库根目录运行 `wrangler pages deploy website/public --project-name=kaka-mic --branch=main` 更新静态站点。仅发布 [website/public](website/public) 目录。`_headers` 禁止缓存，`404.html` 保证错误路径不会返回首页。
 
@@ -38,11 +40,9 @@ Cloudflare Pages 项目为 `kaka-mic`，生产分支为 `main`。从仓库根目
 
 未登录时从欢迎页点 Step inside 进入登录选择页。勾选协议后可使用 Apple 或邮箱密码登录。新邮箱会注册，手机号验证码用于绑定。不同登录方式可能对应不同账号，不自动合并数据。详见[后端能力核对](docs/BACKEND_COVERAGE.md)和[接口清单](docs/V2_REQUESTS.md)。
 
-Debug 和 Release 都由 [iOS 写词模块](ios/Kaka/KakaGroqVerse.swift) 直接调用 Groq 的 `openai/gpt-oss-20b`，无需单独部署写词服务。发给模型的内容限于生成指令和主题、节拍、风格、小节数、韵式。房间关联、其他草稿和 Vava 账号信息保留在本机。
+Debug 和 Release 共用 [写词中转](supabase/functions/vava-relay/verse.ts)。中转先通过 FL-Vava 验证登录态，再用 `VAVA_GROQ_API_KEY` 调用 Groq 的 `openai/gpt-oss-20b`。只有写词指令、主题、风格、节拍、小节数和韵式传给模型。Vava 账号、房间和其他草稿不会传给 Groq。
 
-在构建 Mac 上，使用“钥匙串访问”保存通用密码，名称为 `Kaka Verse - Groq`，账户为 `GROQ_API_KEY`，密码为 Vava 专用的 Groq 密钥。[Xcode 构建脚本](ios/scripts/provision-services.sh) 读取该条目并写入构建产物。用户无需输入密钥。钥匙串不可读或密钥格式错误时，构建会发出警告，该版本无法生成歌词，已有草稿仍可编辑。
-
-**发布风险**　安装包中包含可提取的共享密钥。持有者可能绕过 App 的请求限制并占用项目额度。建议使用独立项目并限制可用模型和消费额度。更换密钥后需重新构建和分发，撤销旧密钥会影响旧版写词。详见 [Groq 密钥安全指引](https://console.groq.com/docs/production-readiness/security-onboarding)。
+[Xcode 构建脚本](ios/scripts/provision-services.sh) 不再读取写词密钥，会清理构建目录中旧版的密钥文件。旧包内曾分发的密钥仍可被提取。更换旧密钥时须考虑旧版写词会受影响。客户端和单个 Edge 实例都有频率限制，全局预算需在服务商侧管理。
 
 ## 项目文档
 

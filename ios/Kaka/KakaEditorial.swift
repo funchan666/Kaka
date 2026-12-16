@@ -299,7 +299,7 @@ struct KakaProfileIdentity<Accessory: View>: View {
             .overlay {
                 if let cover, KakaNativeImage.canDisplay(cover) {
                     GeometryReader { frame in
-                        AsyncImage(url: cover) { phase in
+                        KakaRelayImage(url: cover) { phase in
                             if let image = phase.image {
                                 image.resizable().scaledToFill()
                                     .frame(width: frame.size.width, height: frame.size.height)

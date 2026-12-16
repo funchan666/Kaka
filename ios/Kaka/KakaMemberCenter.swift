@@ -2115,6 +2115,7 @@ private struct VavaProfileCoverVideo: View {
     @Environment(\.scenePhase) private var phase
     @State private var player: AVPlayer?
     @State private var failed = false
+    @State private var loading: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2134,18 +2135,31 @@ private struct VavaProfileCoverVideo: View {
                 if failed { Text("Video unavailable.").font(.footnote).foregroundStyle(KakaTheme.muted) }
                 KakaStudioButton(title: failed ? "Retry profile video" : "Play profile video") {
                     failed = false
-                    let next = AVPlayer(url: url)
-                    next.isMuted = true
-                    player = next
-                    next.play()
+                    loading = Task { @MainActor in
+                        defer { if !Task.isCancelled { loading = nil } }
+                        do {
+                            let link = try await KakaAccountStore.shared.playbackURL(url)
+                            guard !Task.isCancelled, phase == .active else { return }
+                            let next = AVPlayer(url: link)
+                            next.isMuted = true
+                            player = next
+                            next.play()
+                        } catch {
+                            if !Task.isCancelled { failed = true }
+                        }
+                    }
                 }
+                .disabled(loading != nil)
             }
         }
         .onDisappear { stop() }
+        .onChange(of: url) { _ in stop(); failed = false }
         .onChange(of: phase) { if $0 != .active { stop() } }
     }
 
     private func stop() {
+        loading?.cancel()
+        loading = nil
         player?.pause()
         player = nil
     }

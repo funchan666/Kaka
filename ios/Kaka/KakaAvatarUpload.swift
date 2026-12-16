@@ -16,37 +16,6 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         case response = "avatar-response"
     }
 
-    private struct Permit {
-        let destination: URL
-        let publicBase: URL
-        let fields: [(String, String)]
-
-        init(_ value: [String: Any]) throws {
-            guard let host = value["host"] as? String, let target = Self.httpsURL(host),
-                  let id = Self.formField(value["accessid"]),
-                  let policy = Self.formField(value["policy"]),
-                  let sig = Self.formField(value["signature"]) else { throw Failure.response }
-            let publicAddress = (value["cdnUrl"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? host
-            guard let publicBase = Self.httpsURL(publicAddress), publicBase.query == nil else { throw Failure.response }
-            destination = target
-            self.publicBase = publicBase
-            fields = [("OSSAccessKeyId", id), ("policy", policy), ("Signature", sig), ("success_action_status", "200")]
-        }
-
-        private static func formField(_ value: Any?) -> String? {
-            guard let value = value as? String, !value.isEmpty, value.utf8.count <= 64 * 1024,
-                  !value.contains("\r"), !value.contains("\n") else { return nil }
-            return value
-        }
-
-        private static func httpsURL(_ address: String) -> URL? {
-            guard let url = URL(string: address), url.scheme?.lowercased() == "https",
-                  let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
-                  url.fragment == nil else { return nil }
-            return url
-        }
-    }
-
     private var active = false
     private var selection: CheckedContinuation<[NSItemProvider], Never>?
 
@@ -108,18 +77,16 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
               suffix.range(of: #"^[a-z0-9]{1,8}$"#, options: .regularExpression) != nil,
               contentType.range(of: #"^[a-z0-9]+/[a-z0-9.+-]+$"#, options: .regularExpression) != nil else { throw Failure.image }
         guard stillValid() else { throw CancellationError() }
-        let credentials = try await KakaAccountStore.shared.call(
-            path: "/_v2/user/ossParam", body: Data("{}".utf8), session: session
-        )
-        let permit = try Permit(KakaRemoteClient.object(credentials))
-        let ownerFolder = String(account)
-        let file = UUID().uuidString.lowercased() + "." + suffix
-        let fileURL = permit.publicBase.appendingPathComponent(ownerFolder, isDirectory: true)
-            .appendingPathComponent(file, isDirectory: false)
-        guard try await KakaAccountStore.shared.remoteUserID(session: session) == account else { throw Failure.response }
-        guard stillValid() else { throw CancellationError() }
-        try await upload(data, key: ownerFolder + "/" + file, fileName: suffix == "jpg" ? "portrait.jpg" : "media." + suffix,
-                         contentType: contentType, permit: permit)
+        try Task.checkCancellation()
+        let fileURL: URL
+        do {
+            fileURL = try await KakaAccountStore.shared.upload(data, suffix: suffix, contentType: contentType,
+                                                                 account: account, session: session)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw Failure.upload
+        }
         try Task.checkCancellation()
         guard try await KakaAccountStore.shared.remoteUserID(session: session) == account else { throw Failure.response }
         guard stillValid() else { throw CancellationError() }
@@ -215,47 +182,5 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         CGImageDestinationAddImage(output, outputImage, quality)
         guard CGImageDestinationFinalize(output), bytes.length > 0, bytes.length <= 4 * 1024 * 1024 else { throw Failure.image }
         return bytes as Data
-    }
-
-    private func upload(_ payload: Data, key: String, fileName: String, contentType: String, permit: Permit) async throws {
-        let delimiter = "Kaka-" + UUID().uuidString
-        var data = Data()
-        for (name, value) in [("key", key)] + permit.fields {
-            let field = "--\(delimiter)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n"
-            data.append(contentsOf: field.utf8)
-        }
-        let attachment = "--\(delimiter)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\nContent-Type: \(contentType)\r\n\r\n"
-        data.append(contentsOf: attachment.utf8)
-        data.append(payload)
-        data.append(contentsOf: "\r\n--\(delimiter)--\r\n".utf8)
-
-        var request = URLRequest(url: permit.destination, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
-        request.httpMethod = "POST"
-        request.setValue("multipart/form-data; boundary=\(delimiter)", forHTTPHeaderField: "Content-Type")
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCache = nil
-        configuration.timeoutIntervalForResource = 100
-        let network = URLSession(configuration: configuration, delegate: RedirectGuard(), delegateQueue: nil)
-        defer { network.finishTasksAndInvalidate() }
-
-        do {
-            let (_, reply) = try await network.upload(for: request, from: data)
-            guard let http = reply as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw Failure.upload }
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw Failure.upload
-        }
-    }
-
-    private final class RedirectGuard: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest,
-                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
     }
 }

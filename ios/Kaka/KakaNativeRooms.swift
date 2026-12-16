@@ -436,7 +436,16 @@ struct KakaNativeDirectoryView: View {
         GeometryReader { geometry in
             let gutter: CGFloat = geometry.size.width < 350 ? 10 : 12
             let contentWidth = max(1, min(geometry.size.width, 720) - gutter * 2)
+            let topInset = max(0, geometry.safeAreaInsets.top)
             directory(viewport: CGSize(width: contentWidth, height: geometry.size.height), gutter: gutter)
+                .overlay(alignment: .top) {
+                    // Cover only the space above the pinned filters. Keep the feed visible behind the glass dock.
+                    KakaTheme.base
+                        .frame(height: topInset)
+                        .offset(y: -topInset)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         }
         .task(id: feed) {
             guard !Task.isCancelled, currentFeed != feed || page == 0 else { return }
@@ -2833,7 +2842,7 @@ struct KakaNativeRoomView: View {
         if scenePhase == .active, !isMinimized, !cleanLiveView, !showingLiveExit, let gift = roomGift {
             HStack(spacing: 8) {
                 if let artwork = gift.artwork {
-                    AsyncImage(url: artwork) { phase in
+                    KakaRelayImage(url: artwork) { phase in
                         if let image = phase.image { image.resizable().scaledToFit() }
                     }
                     .frame(width: 30, height: 30)
@@ -3699,7 +3708,7 @@ struct KakaNativeRoomView: View {
             let custom: URL? = background.flatMap { KakaNativeImage.canDisplay($0) ? $0 : nil }
             if !reduceTransparency, contrast != .increased, let url = custom ?? current.cover,
                KakaNativeImage.canDisplay(url) {
-                AsyncImage(url: url) { phase in
+                KakaRelayImage(url: url) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
@@ -6297,7 +6306,7 @@ private struct KakaLiveGift: Identifiable {
     @ViewBuilder
     func artwork(size: CGFloat) -> some View {
         if let image {
-            AsyncImage(url: image) { phase in
+            KakaRelayImage(url: image) { phase in
                 if let picture = phase.image {
                     picture.resizable().scaledToFit()
                 } else {
@@ -6513,7 +6522,7 @@ private struct KakaVoiceExpressionArtwork: View {
             if !reduceMotion, let animation {
                 Player(image: animation)
             } else {
-                AsyncImage(url: expression.artwork) { phase in
+                KakaRelayImage(url: expression.artwork) { phase in
                     if let image = phase.image { image.resizable().scaledToFit() }
                 }
             }
@@ -6545,15 +6554,7 @@ private struct KakaVoiceExpressionArtwork: View {
 
     private nonisolated static func animatedImage(at url: URL) async throws -> UIImage? {
         let limit = 2_000_000
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
-        let (stream, response) = try await URLSession.shared.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              http.url?.scheme?.lowercased() == "https", http.expectedContentLength <= Int64(limit) else { return nil }
-        var data = Data()
-        for try await byte in stream {
-            guard data.count < limit else { return nil }
-            data.append(byte)
-        }
+        let data = try await KakaAccountStore.shared.download(url, maximum: limit, timeout: 4)
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source), type as String == "com.compuserve.gif" else { return nil }
         let frames = CGImageSourceGetCount(source)
@@ -8325,7 +8326,9 @@ private struct KakaPrivateMedia: View {
                 feedback = "The unlock price is unavailable. No diamonds were spent."
             } else if entry.lockStatus == 1, let link = KakaChatAttachment.remoteURL(entry.privateUrl) {
                 if ["mp4", "m4v", "m3u8", "mov"].contains(link.pathExtension.lowercased()) {
-                    player = AVPlayer(url: link)
+                    let playback = try await KakaAccountStore.shared.playbackURL(link)
+                    guard owner == store.session?.token, phase == .active else { return }
+                    player = AVPlayer(url: playback)
                 } else { url = link }
             } else { feedback = "This media is no longer available." }
         } catch { feedback = store.message(error) }

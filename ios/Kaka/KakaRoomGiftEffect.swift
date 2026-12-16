@@ -355,28 +355,7 @@ private enum KakaRoomGiftEffectSource {
     }
 
     private static func download(_ url: URL, limit: Int, timeout: TimeInterval) async throws -> Data {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        configuration.urlCredentialStorage = nil
-        configuration.timeoutIntervalForRequest = min(5, timeout)
-        configuration.timeoutIntervalForResource = timeout
-        let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.invalidateAndCancel() }
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.url == url, http.expectedContentLength <= Int64(limit) else { throw Failure.response }
-        var data = Data()
-        if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
-        for try await byte in bytes {
-            guard data.count < limit else { throw Failure.size }
-            data.append(byte)
-        }
-        try Task.checkCancellation()
-        guard !data.isEmpty else { throw Failure.response }
-        return data
+        try await KakaAccountStore.shared.download(url, maximum: limit, timeout: timeout)
     }
 
     static func movie(_ data: Data) throws -> Movie? {
@@ -624,12 +603,5 @@ private enum KakaRoomGiftEffectSource {
         let clamped = gif ? kCGImagePropertyGIFDelayTime : kCGImagePropertyAPNGDelayTime
         let delay = record?[unclamped] as? Double ?? record?[clamped] as? Double ?? 0.1
         return delay.isFinite ? min(max(0.034, delay), 1) : 0.1
-    }
-
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
     }
 }

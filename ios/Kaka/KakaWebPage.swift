@@ -26,9 +26,18 @@ enum KakaWebPage: String, Identifiable, CaseIterable {
         return self == .home ? origin : origin.appendingPathComponent(rawValue)
     }
 
+    fileprivate static let readerScheme = "vava-document"
+
+    fileprivate static func readerURL(_ url: URL) -> URL? {
+        guard match(url) != nil, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = readerScheme
+        return parts.url
+    }
+
     // Only the three published documents and their in-page anchors belong to this reader.
     static func match(_ url: URL) -> Self? {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        if parts.scheme == readerScheme { parts.scheme = "https" }
         parts.fragment = nil
         guard let document = parts.url else { return nil }
         return allCases.first { $0.published == document }
@@ -124,6 +133,7 @@ private struct KakaWebsiteView: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: KakaWebPage.readerScheme)
         let view = WKWebView(frame: .zero, configuration: config)
         view.isOpaque = false
         view.backgroundColor = .clear
@@ -132,7 +142,11 @@ private struct KakaWebsiteView: UIViewRepresentable {
         view.allowsBackForwardNavigationGestures = false
         view.navigationDelegate = context.coordinator
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        guard let document = KakaWebPage.readerURL(url) else {
+            DispatchQueue.main.async { phase = .failed }
+            return view
+        }
+        var request = URLRequest(url: document, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
         view.load(request)
         return view
@@ -145,12 +159,59 @@ private struct KakaWebsiteView: UIViewRepresentable {
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.navigationDelegate = nil
         view.stopLoading()
+        coordinator.cancelAll()
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKURLSchemeHandler {
         var parent: KakaWebsiteView
+        private var loads: [ObjectIdentifier: Task<Void, Never>] = [:]
         init(_ parent: KakaWebsiteView) { self.parent = parent }
+
+        // Only these public resources travel over the reader's scheme. No login headers or cookies.
+        private static let types = [
+            "/": "text/html", "/terms": "text/html", "/privacy": "text/html", "/site.css": "text/css",
+            "/media/vava.png": "image/png", "/media/stage.webp": "image/webp",
+            "/media/friends.webp": "image/webp", "/media/room.webp": "image/webp",
+            "/media/writing.webp": "image/webp"
+        ]
+
+        func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+            guard let address = task.request.url, address.scheme == KakaWebPage.readerScheme,
+                  address.host == parent.url.host, address.user == nil, address.password == nil,
+                  address.port == nil, address.query == nil, task.request.httpMethod == "GET",
+                  let type = Self.types[address.path] else {
+                task.didFailWithError(URLError(.unsupportedURL))
+                return
+            }
+            let id = ObjectIdentifier(task)
+            loads[id] = Task { @MainActor [weak self] in
+                defer { self?.loads[id] = nil }
+                do {
+                    let data = try await KakaRemoteClient.siteResource(path: address.path)
+                    guard self?.loads[id] != nil, !Task.isCancelled else { return }
+                    let response = URLResponse(url: address, mimeType: type, expectedContentLength: data.count,
+                                               textEncodingName: type.hasPrefix("text/") ? "utf-8" : nil)
+                    task.didReceive(response)
+                    guard self?.loads[id] != nil else { return }
+                    task.didReceive(data)
+                    guard self?.loads[id] != nil else { return }
+                    task.didFinish()
+                } catch {
+                    guard self?.loads[id] != nil, !Task.isCancelled else { return }
+                    task.didFailWithError(error)
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+            loads.removeValue(forKey: ObjectIdentifier(task))?.cancel()
+        }
+
+        func cancelAll() {
+            for load in loads.values { load.cancel() }
+            loads.removeAll()
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -161,7 +222,7 @@ private struct KakaWebsiteView: UIViewRepresentable {
                 return
             }
             if action.navigationType == .linkActivated,
-               target.absoluteString == "mailto:kakahelputimes2222@gmail.com" {
+               target.absoluteString == "mailto:vava_servicehelp@outlook.com" {
                 decisionHandler(.cancel)
                 UIApplication.shared.open(target)
                 return
@@ -172,7 +233,7 @@ private struct KakaWebsiteView: UIViewRepresentable {
                 return
             }
             if next.published == parent.url {
-                decisionHandler(.allow)
+                decisionHandler(target.scheme == KakaWebPage.readerScheme ? .allow : .cancel)
             } else {
                 decisionHandler(.cancel)
                 if action.navigationType == .linkActivated {
@@ -185,9 +246,9 @@ private struct KakaWebsiteView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-            guard response.isForMainFrame, let http = response.response as? HTTPURLResponse,
-                  http.statusCode == 200, http.mimeType == "text/html",
-                  let url = http.url, KakaWebPage.match(url)?.published == parent.url else {
+            guard response.isForMainFrame, response.response.mimeType == "text/html",
+                  let url = response.response.url, url.scheme == KakaWebPage.readerScheme,
+                  KakaWebPage.match(url)?.published == parent.url else {
                 decisionHandler(.cancel)
                 parent.phase = .failed
                 return

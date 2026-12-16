@@ -23,7 +23,7 @@
   </header>
   <main id="main" class="wrap">
     <header class="heading">
-      <p class="label">Effective December 15, 2026</p>
+      <p class="label">Effective December 16, 2026</p>
       <h1>Privacy Policy</h1>
       <p>Here’s how Vava handles your information when you visit this site, join a room or work on a verse.</p>
     </header>
@@ -57,7 +57,7 @@
         <section id="writing">
           <h2>Your drafts and AI requests</h2>
           <p>The app stores verse drafts, personal notes and room bookmarks on your device. These items do not sync between devices.</p>
-          <p>When you request an AI verse, the app sends your topic and selected options, including tempo, style, bar count and rhyme pattern, directly to Groq with writing instructions. The request leaves out your Vava account details, other drafts and linked rooms. As with any network request, Groq receives connection data such as an IP address.</p>
+          <p>When you request an AI verse, our Supabase gateway checks your Vava session. It sends Groq your topic, tempo, style, bar count and rhyme pattern with writing instructions. It leaves out your Vava credentials, other drafts and linked rooms. Earlier app versions may send the writing request directly to Groq.</p>
           <p>Leave personal details out of prompts. You can write and edit a verse without requesting AI generation.</p>
         </section>
         <section id="purchases">
@@ -67,9 +67,9 @@
         </section>
         <section id="providers">
           <h2>Who handles information</h2>
-          <p>Supabase runs the gateway that forwards app requests to Vava. It processes connection details, sign-in information, session tokens and the data needed for each request, such as posts, reports and purchase confirmations.</p>
+          <p>Supabase runs the gateway that forwards app requests to Vava. It processes connection details, sign-in information, session tokens and the data needed for each request, such as posts, reports and purchase confirmations. It also handles media uploads and downloads, prepares voice room connections and delivers pages opened in the in-app website reader.</p>
           <p>Agora carries live media and room audio. NetEase IM delivers chat messages. These providers process identifiers, connection details and the content needed to operate those features. Apple supports sign-in, purchase processing and notifications. Groq processes the writing requests described above.</p>
-          <p>Cloudflare delivers this website, including the policy pages opened in the app. It receives web request details such as your IP address, browser information and requested path. This site includes no advertising scripts, analytics tags or sign-in forms.</p>
+          <p>Cloudflare hosts this website. When the in-app reader uses our gateway, Cloudflare receives the gateway’s request and the page path. When you visit directly, Cloudflare receives your IP address, browser information and the requested path. This site includes no advertising scripts, analytics tags or sign-in forms.</p>
           <p>Providers may process information outside your country. We may also disclose information when required by law or to investigate abuse, protect people or enforce our <a href="/terms">Terms of Use</a>.</p>
         </section>
         <section id="retention">
@@ -93,7 +93,7 @@
     <div>
       <h2>Contact Vava</h2>
       <p>For help, safety reports or privacy requests, email us.</p>
-      <a class="email" href="mailto:kakahelputimes2222@gmail.com">kakahelputimes2222@gmail.com</a>
+      <!--email_off--><a class="email" href="mailto:vava_servicehelp@outlook.com">vava_servicehelp@outlook.com</a><!--/email_off-->
     </div>
     <nav aria-label="Footer">
       <a href="/">Vava home</a>

@@ -4,3 +4,7 @@ project_id = "fl-vava"
 # Vava uses OPI access tokens. The function checks the project's publishable API key
 # and requires the upstream bearer on every signed-in operation.
 verify_jwt = false
+
+[functions.vava-relay]
+# Public website paths, expiring playback capabilities, and Vava sessions have separate checks.
+verify_jwt = false

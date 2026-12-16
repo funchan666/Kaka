@@ -8,14 +8,14 @@
 
 | 接口 | 方法 | 原始路径 | Swift | 请求字段 | 引用位置 |
 | --- | --- | --- | --- | --- | --- |
-| 主播详情 | POST | `/_v2/anchor/detail` | `anchorDetail` | `userId`、`yxAccid` | [KakaRoomChat:173](../ios/Kaka/KakaRoomChat.swift#L173)、[KakaServiceBridge:78](../ios/Kaka/KakaServiceBridge.swift#L78)、[VavaMoments:45](../ios/Kaka/VavaMoments.swift#L45) |
+| 主播详情 | POST | `/_v2/anchor/detail` | `anchorDetail` | `userId`、`yxAccid` | [KakaRoomChat:173](../ios/Kaka/KakaRoomChat.swift#L173)、[KakaServiceBridge:78](../ios/Kaka/KakaServiceBridge.swift#L78)、[VavaMoments:47](../ios/Kaka/VavaMoments.swift#L47) |
 | 批量查询主播云信状态(by yxAccid) | POST | `/_v2/anchor/batchQueryYxStat` | `anchorBatchQueryYxStat` | `yxAccIds` | [KakaMemberCenter:698](../ios/Kaka/KakaMemberCenter.swift#L698) |
 | 批量查询主播云信状态(by userId) | POST | `/_v2/anchor/batchQueryYxStatByUid` | `anchorBatchQueryYxStatByUid` | `userIds` | [KakaServiceBridge:79](../ios/Kaka/KakaServiceBridge.swift#L79) |
-| 刷新访问令牌 | POST | `/_v2/auth/token/refresh` | `authTokenRefresh` | `refreshToken*` | [KakaAccountStore:459](../ios/Kaka/KakaAccountStore.swift#L459) |
-| 退出登录 | POST | `/_v2/auth/logout` | `authLogout` | 无 | [KakaAccountStore:408](../ios/Kaka/KakaAccountStore.swift#L408) |
-| 苹果登录(Sign in with Apple) | POST | `/_v2/auth/apple/login` | `authAppleLogin` | `identityToken*`、`rawNonce*`、`appleUserId`、`nickname`、`adId`、`adjustInviteCode` | [KakaRemoteClient:222](../ios/Kaka/KakaRemoteClient.swift#L222) |
-| 邮箱登录(邮箱+密码,注册登录合流) | POST | `/_v2/auth/email/login` | `authEmailLogin` | `email*`、`password*`、`adId`、`adjustInviteCode` | [KakaRemoteClient:217](../ios/Kaka/KakaRemoteClient.swift#L217) |
-| 注销当前账号 | POST | `/_v2/auth/account/delete` | `authAccountDelete` | 无 | [KakaAccountStore:417](../ios/Kaka/KakaAccountStore.swift#L417) |
+| 刷新访问令牌 | POST | `/_v2/auth/token/refresh` | `authTokenRefresh` | `refreshToken*` | [KakaAccountStore:530](../ios/Kaka/KakaAccountStore.swift#L530) |
+| 退出登录 | POST | `/_v2/auth/logout` | `authLogout` | 无 | [KakaAccountStore:471](../ios/Kaka/KakaAccountStore.swift#L471) |
+| 苹果登录(Sign in with Apple) | POST | `/_v2/auth/apple/login` | `authAppleLogin` | `identityToken*`、`rawNonce*`、`appleUserId`、`nickname`、`adId`、`adjustInviteCode` | [KakaRemoteClient:184](../ios/Kaka/KakaRemoteClient.swift#L184) |
+| 邮箱登录(邮箱+密码,注册登录合流) | POST | `/_v2/auth/email/login` | `authEmailLogin` | `email*`、`password*`、`adId`、`adjustInviteCode` | [KakaRemoteClient:179](../ios/Kaka/KakaRemoteClient.swift#L179) |
+| 注销当前账号 | POST | `/_v2/auth/account/delete` | `authAccountDelete` | 无 | [KakaAccountStore:480](../ios/Kaka/KakaAccountStore.swift#L480) |
 | 查询聊天卡余额 | POST | `/_v2/chatcard/balance` | `chatcardBalance` | 无 | [KakaMemberCenter:603](../ios/Kaka/KakaMemberCenter.swift#L603) |
 | 查询聊天卡新手礼包状态 | POST | `/_v2/chatcard/newbie/status` | `chatcardNewbieStatus` | 无 | [KakaMemberCenter:674](../ios/Kaka/KakaMemberCenter.swift#L674) |
 | 领取聊天卡新手礼包 | POST | `/_v2/chatcard/newbie/claim` | `chatcardNewbieClaim` | 无 | [KakaMemberCenter:835](../ios/Kaka/KakaMemberCenter.swift#L835) |
@@ -27,8 +27,8 @@
 | 签到详情(7天+今日状态) | POST | `/_v2/checkin/detail` | `checkinDetail` | 无 | [KakaCommerce:144](../ios/Kaka/KakaCommerce.swift#L144)、[KakaMemberCenter:669](../ios/Kaka/KakaMemberCenter.swift#L669) |
 | 执行签到(领取今日奖励) | POST | `/_v2/checkin/perform` | `checkinPerform` | 无 | [KakaCommerce:152](../ios/Kaka/KakaCommerce.swift#L152) |
 | 领取签到充值宝箱 | POST | `/_v2/checkin/bonus/perform` | `checkinBonusPerform` | 无 | [KakaMemberCenter:958](../ios/Kaka/KakaMemberCenter.swift#L958) |
-| App 启动一站式 | POST | `/_v2/config/open` | `configOpen` | `useSimCard`、`networkOperator`、`useVpn`、`useProxy`、`language`、`debug`、`otherAppNames`、`timezone`、`keyboards`、`channel`、`ajResult`、`adId` | [KakaAccountStore:193](../ios/Kaka/KakaAccountStore.swift#L193)、[KakaRemoteClient:66](../ios/Kaka/KakaRemoteClient.swift#L66) |
-| 进包配置(CDN 域名替换) | POST | `/_v2/config/entry` | `configEntry` | 无 | [KakaAccountStore:391](../ios/Kaka/KakaAccountStore.swift#L391) |
+| App 启动一站式 | POST | `/_v2/config/open` | `configOpen` | `useSimCard`、`networkOperator`、`useVpn`、`useProxy`、`language`、`debug`、`otherAppNames`、`timezone`、`keyboards`、`channel`、`ajResult`、`adId` | [KakaAccountStore:199](../ios/Kaka/KakaAccountStore.swift#L199)、[KakaRemoteClient:69](../ios/Kaka/KakaRemoteClient.swift#L69) |
+| 进包配置(CDN 域名替换) | POST | `/_v2/config/entry` | `configEntry` | 无 | [KakaAccountStore:454](../ios/Kaka/KakaAccountStore.swift#L454) |
 | 系统配置下发 | POST | `/_v2/config/sysParams` | `configSysParams` | 无 | [KakaRoomChat:1010](../ios/Kaka/KakaRoomChat.swift#L1010) |
 | 根据Key批量查询系统配置 | POST | `/_v2/config/queryByKeys` | `configQueryByKeys` | `keys*` | [KakaMemberCenter:691](../ios/Kaka/KakaMemberCenter.swift#L691) |
 | 规则页配置 | POST | `/_v2/config/ruleConfig` | `configRuleConfig` | `belongAct*` | [KakaRoomActivity:1102](../ios/Kaka/KakaRoomActivity.swift#L1102) |
@@ -44,7 +44,7 @@
 | 钻石福袋详情 | POST | `/_v2/diamondGift/detail` | `diamondGiftDetail` | `giftId*` | [KakaRoomActivity:1323](../ios/Kaka/KakaRoomActivity.swift#L1323) |
 | 钻石福袋中奖名单 | POST | `/_v2/diamondGift/winners` | `diamondGiftWinners` | `giftId*` | [KakaRoomActivity:1325](../ios/Kaka/KakaRoomActivity.swift#L1325) |
 | 直播间列表(精简) | POST | `/_v2/discover/live/list` | `discoverLiveList` | `currentPage`、`pageSize`、`keyword`、`ids`、`isMiddleEast`、`ignoreAnchorIds`、`countryIds` | [KakaServiceBridge:22](../ios/Kaka/KakaServiceBridge.swift#L22) |
-| 直播间详情(精简) | POST | `/_v2/discover/live/room/get` | `discoverLiveRoomGet` | `type`、`roomId*` | [KakaAccountStore:203](../ios/Kaka/KakaAccountStore.swift#L203)、[KakaLiveGifts:97](../ios/Kaka/KakaLiveGifts.swift#L97)、[KakaRealtimeMedia:779](../ios/Kaka/KakaRealtimeMedia.swift#L779)、[KakaRoomChat:1308](../ios/Kaka/KakaRoomChat.swift#L1308)、[KakaServiceBridge:25](../ios/Kaka/KakaServiceBridge.swift#L25) |
+| 直播间详情(精简) | POST | `/_v2/discover/live/room/get` | `discoverLiveRoomGet` | `type`、`roomId*` | [KakaAccountStore:209](../ios/Kaka/KakaAccountStore.swift#L209)、[KakaLiveGifts:97](../ios/Kaka/KakaLiveGifts.swift#L97)、[KakaRealtimeMedia:779](../ios/Kaka/KakaRealtimeMedia.swift#L779)、[KakaRoomChat:1308](../ios/Kaka/KakaRoomChat.swift#L1308)、[KakaServiceBridge:25](../ios/Kaka/KakaServiceBridge.swift#L25) |
 | 上报直播间入场特效 | POST | `/_v2/discover/live/openEffect` | `discoverLiveOpenEffect` | `anchorUserId*` | [KakaServiceBridge:27](../ios/Kaka/KakaServiceBridge.swift#L27) |
 | 直播间 PK 详情/比分 | POST | `/_v2/discover/live/pk/detail` | `discoverLivePkDetail` | `roomId*`、`pkId` | [KakaRealtimeMedia:63](../ios/Kaka/KakaRealtimeMedia.swift#L63)、[KakaRoomActivity:483](../ios/Kaka/KakaRoomActivity.swift#L483) |
 | 直播间 Agora RTC token | POST | `/_v2/discover/live/rtc/token` | `discoverLiveRtcToken` | `roomId*` | [KakaRealtimeMedia:789](../ios/Kaka/KakaRealtimeMedia.swift#L789) |
@@ -64,15 +64,15 @@
 | 完整版直播列表(v3 迁移-通用版) | POST | `/_v2/discover/live/pool` | `discoverLivePool` | `currentPage`、`pageSize`、`ids`、`ignoreAnchorIds`、`isMiddleEast`、`countryIds` | [KakaServiceBridge:23](../ios/Kaka/KakaServiceBridge.swift#L23) |
 | 查询 PK 贡献值排行榜 top30 | POST | `/_v2/discover/live/pk/rank` | `discoverLivePkRank` | `pkId*`、`anchorId*` | [KakaRoomActivity:488](../ios/Kaka/KakaRoomActivity.swift#L488) |
 | 查询用户排行榜(魅力/财富/CP) | POST | `/_v2/discover/user/rank` | `discoverUserRank` | `boardType*`、`period*` | [KakaMemberCenter:553](../ios/Kaka/KakaMemberCenter.swift#L553) |
-| 点赞或取消点赞朋友圈 | POST | `/_v2/moments/like` | `momentsLike` | `id*`、`optionType*` | [VavaMoments:231](../ios/Kaka/VavaMoments.swift#L231) |
-| 获取朋友圈评论 | POST | `/_v2/moments/getComments` | `momentsGetComments` | `friendsCircleId*`、`currentPage`、`pageSize` | [VavaMoments:1236](../ios/Kaka/VavaMoments.swift#L1236) |
-| 评论朋友圈 | POST | `/_v2/moments/comment` | `momentsComment` | `friendsCircleId*`、`commentContent*`、`parentCommentId` | [VavaMoments:1254](../ios/Kaka/VavaMoments.swift#L1254) |
-| 用户发布朋友圈 | POST | `/_v2/moments/create` | `momentsCreate` | `textContent*`、`imgUrls`、`displayRange` | [VavaMoments:951](../ios/Kaka/VavaMoments.swift#L951) |
+| 点赞或取消点赞朋友圈 | POST | `/_v2/moments/like` | `momentsLike` | `id*`、`optionType*` | [VavaMoments:258](../ios/Kaka/VavaMoments.swift#L258) |
+| 获取朋友圈评论 | POST | `/_v2/moments/getComments` | `momentsGetComments` | `friendsCircleId*`、`currentPage`、`pageSize` | [VavaMoments:1565](../ios/Kaka/VavaMoments.swift#L1565) |
+| 评论朋友圈 | POST | `/_v2/moments/comment` | `momentsComment` | `friendsCircleId*`、`commentContent*`、`parentCommentId` | [VavaMoments:1612](../ios/Kaka/VavaMoments.swift#L1612) |
+| 用户发布朋友圈 | POST | `/_v2/moments/create` | `momentsCreate` | `textContent*`、`imgUrls`、`displayRange` | [VavaMoments:1106](../ios/Kaka/VavaMoments.swift#L1106) |
 | 审核态主播列表 | POST | `/_v2/discover/anchor/review` | `discoverAnchorReview` | `currentPage`、`pageSize` | 仅 Debug · [KakaMemberCenter:542](../ios/Kaka/KakaMemberCenter.swift#L542) |
 | 关注主播列表(首页墙 Follow 标签) | POST | `/_v2/discover/anchor/follow` | `discoverAnchorFollow` | `currentPage`、`pageSize` | [KakaMemberCenter:548](../ios/Kaka/KakaMemberCenter.swift#L548) |
 | 新主播列表(首页墙 New 标签) | POST | `/_v2/discover/anchor/new` | `discoverAnchorNew` | `currentPage`、`pageSize`、`countryIds` | [KakaServiceBridge:97](../ios/Kaka/KakaServiceBridge.swift#L97) |
-| 朋友圈图片上传审核 | POST | `/_v2/moments/imgCheck` | `momentsImgCheck` | `imgUrls` | [VavaMoments:932](../ios/Kaka/VavaMoments.swift#L932) |
-| 朋友圈发布配置 | POST | `/_v2/moments/publishConfig` | `momentsPublishConfig` | 无 | [VavaMoments:587](../ios/Kaka/VavaMoments.swift#L587) |
+| 朋友圈图片上传审核 | POST | `/_v2/moments/imgCheck` | `momentsImgCheck` | `imgUrls` | [VavaMoments:1087](../ios/Kaka/VavaMoments.swift#L1087) |
+| 朋友圈发布配置 | POST | `/_v2/moments/publishConfig` | `momentsPublishConfig` | 无 | [VavaMoments:617](../ios/Kaka/VavaMoments.swift#L617) |
 | 主播收礼周榜 | POST | `/_v2/discover/live/receiveRank` | `discoverLiveReceiveRank` | `rankType*`、`anchorUserId*` | [KakaRoomActivity:479](../ios/Kaka/KakaRoomActivity.swift#L479) |
 | 本场贡献榜 | POST | `/_v2/discover/live/contributionRank` | `discoverLiveContributionRank` | `anchorId*`、`roomId*` | [KakaRoomActivity:472](../ios/Kaka/KakaRoomActivity.swift#L472) |
 | 本场礼物记录 | POST | `/_v2/discover/live/giftRecord` | `discoverLiveGiftRecord` | `roomId*`、`currentPage`、`pageSize` | [KakaRoomActivity:473](../ios/Kaka/KakaRoomActivity.swift#L473) |
@@ -88,8 +88,8 @@
 | 我的反馈列表 | POST | `/_v2/feedback/myList` | `feedbackMyList` | `language`、`page`、`size` | [KakaMemberCenter:588](../ios/Kaka/KakaMemberCenter.swift#L588) |
 | GAME Tab 全屏游戏列表 | POST | `/_v2/game/full/list` | `gameFullList` | `lang` | [KakaMemberCenter:556](../ios/Kaka/KakaMemberCenter.swift#L556) |
 | 半屏游戏列表(分组+全量) | POST | `/_v2/game/half/list` | `gameHalfList` | 无 | [KakaMemberCenter:555](../ios/Kaka/KakaMemberCenter.swift#L555) |
-| vvvapis 进入游戏(URL 透传) | POST | `/_v2/game/vvvapis/enter` | `gameVvvapisEnter` | `gameId*` | [KakaMemberCenter:2410](../ios/Kaka/KakaMemberCenter.swift#L2410) |
-| yomi 鉴权 code | POST | `/_v2/game/yomi/code` | `gameYomiCode` | 无 | [KakaMemberCenter:2398](../ios/Kaka/KakaMemberCenter.swift#L2398) |
+| vvvapis 进入游戏(URL 透传) | POST | `/_v2/game/vvvapis/enter` | `gameVvvapisEnter` | `gameId*` | [KakaMemberCenter:2424](../ios/Kaka/KakaMemberCenter.swift#L2424) |
+| yomi 鉴权 code | POST | `/_v2/game/yomi/code` | `gameYomiCode` | 无 | [KakaMemberCenter:2412](../ios/Kaka/KakaMemberCenter.swift#L2412) |
 | 查询直播间转盘配置 | POST | `/_v2/game/wheel/config` | `gameWheelConfig` | `anchorId*` | [KakaRoomActivity:1056](../ios/Kaka/KakaRoomActivity.swift#L1056) |
 | 旋转直播间转盘 | POST | `/_v2/game/wheel/rotate` | `gameWheelRotate` | `anchorId*` | [KakaRoomActivity:1481](../ios/Kaka/KakaRoomActivity.swift#L1481) |
 | 查询直播间小游戏配置 | POST | `/_v2/game/live/config` | `gameLiveConfig` | 无 | [KakaRoomActivity:1061](../ios/Kaka/KakaRoomActivity.swift#L1061) |
@@ -116,14 +116,14 @@
 | 主播守护数据 | POST | `/_v2/guardian/anchor-data` | `guardianAnchorData` | `anchorId*` | [KakaRoomActivity:1133](../ios/Kaka/KakaRoomActivity.swift#L1133) |
 | 首页装饰位列表(banner/挂件) | POST | `/_v2/home/banner/list` | `homeBannerList` | `types*` | [KakaServiceBridge:94](../ios/Kaka/KakaServiceBridge.swift#L94) |
 | 全服公共聊天室 ID | POST | `/_v2/im/publicChatroomId` | `imPublicChatroomId` | 无 | [KakaRoomChat:1302](../ios/Kaka/KakaRoomChat.swift#L1302) |
-| 查询私密消息状态 | POST | `/_v2/im/private/check` | `imPrivateCheck` | `privateIds*` | [KakaNativeRooms:8306](../ios/Kaka/KakaNativeRooms.swift#L8306) |
-| 解锁私密消息 | POST | `/_v2/im/private/unlock` | `imPrivateUnlock` | `recordId*`、`privateId*` | [KakaNativeRooms:8312](../ios/Kaka/KakaNativeRooms.swift#L8312) |
-| 破冰消息列表 | POST | `/_v2/im/breakIce` | `imBreakIce` | 无 | [KakaNativeRooms:5136](../ios/Kaka/KakaNativeRooms.swift#L5136) |
+| 查询私密消息状态 | POST | `/_v2/im/private/check` | `imPrivateCheck` | `privateIds*` | [KakaNativeRooms:8307](../ios/Kaka/KakaNativeRooms.swift#L8307) |
+| 解锁私密消息 | POST | `/_v2/im/private/unlock` | `imPrivateUnlock` | `recordId*`、`privateId*` | [KakaNativeRooms:8313](../ios/Kaka/KakaNativeRooms.swift#L8313) |
+| 破冰消息列表 | POST | `/_v2/im/breakIce` | `imBreakIce` | 无 | [KakaNativeRooms:5145](../ios/Kaka/KakaNativeRooms.swift#L5145) |
 | 普通聊天消息发送前扣费 | POST | `/_v2/im/cost` | `imCost` | `anchorId*` | [KakaRoomChat:1090](../ios/Kaka/KakaRoomChat.swift#L1090) |
 | 补偿发送失败的免费消息额度 | POST | `/_v2/im/restoreFreeUsageLimit` | `imRestoreFreeUsageLimit` | `userYxAccid*` | [KakaRoomChat:1114](../ios/Kaka/KakaRoomChat.swift#L1114) |
 | 消息页高价值关系主播 | POST | `/_v2/im/connection/list` | `imConnectionList` | 无 | [KakaMemberCenter:573](../ios/Kaka/KakaMemberCenter.swift#L573) |
 | 消息页补位直播主播 | POST | `/_v2/im/live/list` | `imLiveList` | 无 | [KakaMemberCenter:574](../ios/Kaka/KakaMemberCenter.swift#L574) |
-| 直播间开播状态查询 | POST | `/_v2/live/room-status` | `liveRoomStatus` | `channelId*` | [KakaAccountStore:219](../ios/Kaka/KakaAccountStore.swift#L219)、[KakaServiceBridge:26](../ios/Kaka/KakaServiceBridge.swift#L26) |
+| 直播间开播状态查询 | POST | `/_v2/live/room-status` | `liveRoomStatus` | `channelId*` | [KakaAccountStore:225](../ios/Kaka/KakaAccountStore.swift#L225)、[KakaServiceBridge:26](../ios/Kaka/KakaServiceBridge.swift#L26) |
 | 幸运宝箱本周列表 | POST | `/_v2/luckyBox/list` | `luckyBoxList` | 无 | [KakaRoomActivity:1112](../ios/Kaka/KakaRoomActivity.swift#L1112) |
 | 领取幸运宝箱 | POST | `/_v2/luckyBox/claim` | `luckyBoxClaim` | `boxId*` | [KakaRoomActivity:1224](../ios/Kaka/KakaRoomActivity.swift#L1224) |
 | LuckySlots活动详情 | POST | `/_v2/luckySlots/activityDetail` | `luckySlotsActivityDetail` | `liveRoomId` | [KakaRoomActivity:1089](../ios/Kaka/KakaRoomActivity.swift#L1089) |
@@ -131,14 +131,14 @@
 | LuckySlots抽奖 | POST | `/_v2/luckySlots/draw` | `luckySlotsDraw` | `ladderSeq*`、`drawCount*`、`liveRoomId` | [KakaRoomActivity:1244](../ios/Kaka/KakaRoomActivity.swift#L1244) |
 | LuckySlots本人中奖记录 | POST | `/_v2/luckySlots/myWinRecords` | `luckySlotsMyWinRecords` | `page`、`size` | [KakaRoomActivity:1109](../ios/Kaka/KakaRoomActivity.swift#L1109) |
 | LuckySlots跑马灯 | POST | `/_v2/luckySlots/marqueeRecords` | `luckySlotsMarqueeRecords` | `activityId` | [KakaRoomActivity:1110](../ios/Kaka/KakaRoomActivity.swift#L1110) |
-| LuckySlots离开挽留弹窗 | POST | `/_v2/luckySlots/retainPopup` | `luckySlotsRetainPopup` | 无 | [KakaNativeRooms:2718](../ios/Kaka/KakaNativeRooms.swift#L2718) |
+| LuckySlots离开挽留弹窗 | POST | `/_v2/luckySlots/retainPopup` | `luckySlotsRetainPopup` | 无 | [KakaNativeRooms:2727](../ios/Kaka/KakaNativeRooms.swift#L2727) |
 | LuckySlots推荐主播 | POST | `/_v2/luckySlots/recommendAnchors` | `luckySlotsRecommendAnchors` | `limit` | [KakaMemberCenter:545](../ios/Kaka/KakaMemberCenter.swift#L545) |
-| LuckySlots进入直播间智能跳转 | POST | `/_v2/luckySlots/enterLiveRoom` | `luckySlotsEnterLiveRoom` | 无 | [KakaNativeRooms:1687](../ios/Kaka/KakaNativeRooms.swift#L1687) |
-| Moments 信息流 | POST | `/_v2/moments/feed` | `momentsFeed` | `cursorId`、`size` | [VavaMoments:50](../ios/Kaka/VavaMoments.swift#L50) |
+| LuckySlots进入直播间智能跳转 | POST | `/_v2/luckySlots/enterLiveRoom` | `luckySlotsEnterLiveRoom` | 无 | [KakaNativeRooms:1696](../ios/Kaka/KakaNativeRooms.swift#L1696) |
+| Moments 信息流 | POST | `/_v2/moments/feed` | `momentsFeed` | `cursorId`、`size` | [VavaMoments:52](../ios/Kaka/VavaMoments.swift#L52) |
 | 盲盒介绍页 | POST | `/_v2/mysteryBox/intro` | `mysteryBoxIntro` | `configId*` | [KakaRoomActivity:1184](../ios/Kaka/KakaRoomActivity.swift#L1184) |
 | 直播间开盲盒 | POST | `/_v2/mysteryBox/draw` | `mysteryBoxDraw` | `configId*`、`count*`、`batchId*`、`roomId` | [KakaRoomActivity:1287](../ios/Kaka/KakaRoomActivity.swift#L1287) |
 | Party房开盲盒 | POST | `/_v2/mysteryBox/party/draw` | `mysteryBoxPartyDraw` | `configId*`、`count*`、`batchId*`、`roomId*` | [KakaRoomActivity:1285](../ios/Kaka/KakaRoomActivity.swift#L1285) |
-| 创建订单 | POST | `/_v2/test/order/create` | `testOrderCreate` | `productId*`、`quantity*`、`couponCode`、`addressId`、`receiver`、`receiver.name`、`receiver.phone`、`receiver.address` | 仅 Debug · [KakaMemberCenter:2699](../ios/Kaka/KakaMemberCenter.swift#L2699) |
+| 创建订单 | POST | `/_v2/test/order/create` | `testOrderCreate` | `productId*`、`quantity*`、`couponCode`、`addressId`、`receiver`、`receiver.name`、`receiver.phone`、`receiver.address` | 仅 Debug · [KakaMemberCenter:2713](../ios/Kaka/KakaMemberCenter.swift#L2713) |
 | Party 房语言列表 | POST | `/_v2/party/room/language/list` | `partyRoomLanguageList` | 无 | [KakaServiceBridge:36](../ios/Kaka/KakaServiceBridge.swift#L36) |
 | Party 房类型列表 | POST | `/_v2/party/room/getRoomTypeList` | `partyRoomGetRoomTypeList` | 无 | [KakaServiceBridge:34](../ios/Kaka/KakaServiceBridge.swift#L34) |
 | Party 房麦位模版列表 | POST | `/_v2/party/room/getRoomTempList` | `partyRoomGetRoomTempList` | `type*` | [KakaServiceBridge:38](../ios/Kaka/KakaServiceBridge.swift#L38) |
@@ -156,14 +156,14 @@
 | UserRich 榜 | POST | `/_v2/party/room/rank/getUserRichRanks` | `partyRoomRankGetUserRichRanks` | `rankType*` | [KakaServiceBridge:91](../ios/Kaka/KakaServiceBridge.swift#L91) |
 | PartyRich 榜 | POST | `/_v2/party/room/rank/getPartyRichRanks` | `partyRoomRankGetPartyRichRanks` | `rankType*`、`periodType` | [KakaServiceBridge:92](../ios/Kaka/KakaServiceBridge.swift#L92) |
 | 房间贡献榜 | POST | `/_v2/party/room/rank/getContributionRanks` | `partyRoomRankGetContributionRanks` | `rankType*`、`roomId*`、`periodType` | [KakaServiceBridge:88](../ios/Kaka/KakaServiceBridge.swift#L88) |
-| 榜单前三名头像 | POST | `/_v2/party/room/rank/getTop3RanksAvatar` | `partyRoomRankGetTop3RanksAvatar` | 无 | [KakaNativeRooms:7622](../ios/Kaka/KakaNativeRooms.swift#L7622) |
+| 榜单前三名头像 | POST | `/_v2/party/room/rank/getTop3RanksAvatar` | `partyRoomRankGetTop3RanksAvatar` | 无 | [KakaNativeRooms:7623](../ios/Kaka/KakaNativeRooms.swift#L7623) |
 | Room 榜 | POST | `/_v2/party/room/rank/getRoomRanks` | `partyRoomRankGetRoomRanks` | `rankType*`、`periodType` | [KakaServiceBridge:90](../ios/Kaka/KakaServiceBridge.swift#L90) |
 | 房间 Honor 榜 | POST | `/_v2/party/room/rank/getHonorRanks` | `partyRoomRankGetHonorRanks` | `rankType*`、`roomId*`、`periodType` | [KakaServiceBridge:87](../ios/Kaka/KakaServiceBridge.swift#L87) |
 | Party 房列表 | POST | `/_v2/party/room/list` | `partyRoomList` | `pageSize`、`offset`、`languageCode`、`snapshotId`、`queryParam`、`version` | [KakaServiceBridge:28](../ios/Kaka/KakaServiceBridge.swift#L28) |
 | 最近进入的 Party 房 | POST | `/_v2/party/room/recent/list` | `partyRoomRecentList` | `pageSize`、`offset` | [KakaServiceBridge:31](../ios/Kaka/KakaServiceBridge.swift#L31) |
 | 关注的人的 Party 房 | POST | `/_v2/party/room/followed/list` | `partyRoomFollowedList` | `pageSize`、`offset` | [KakaServiceBridge:30](../ios/Kaka/KakaServiceBridge.swift#L30) |
 | 我的 Party 房 | POST | `/_v2/party/room/getMyRoomAndFamilyInfo` | `partyRoomGetMyRoomAndFamilyInfo` | 无 | [KakaServiceBridge:39](../ios/Kaka/KakaServiceBridge.swift#L39) |
-| 热度第一的 Party 房 | POST | `/_v2/party/room/top1/roomId` | `partyRoomTop1RoomId` | 无 | [KakaNativeRooms:1677](../ios/Kaka/KakaNativeRooms.swift#L1677) |
+| 热度第一的 Party 房 | POST | `/_v2/party/room/top1/roomId` | `partyRoomTop1RoomId` | 无 | [KakaNativeRooms:1686](../ios/Kaka/KakaNativeRooms.swift#L1686) |
 | Party 房上麦任务弹窗 | POST | `/_v2/party/room/getUserTaskPopInfo` | `partyRoomGetUserTaskPopInfo` | `roomId*` | [KakaRoomActivity:555](../ios/Kaka/KakaRoomActivity.swift#L555) |
 | Party 首页 Banner | POST | `/_v2/party/room/homeBanner/list` | `partyRoomHomeBannerList` | 无 | [KakaServiceBridge:32](../ios/Kaka/KakaServiceBridge.swift#L32) |
 | Party 房在线列表 | POST | `/_v2/party/room/getViewers` | `partyRoomGetViewers` | `roomId*`、`pageSize`、`offset`、`type` | [KakaServiceBridge:57](../ios/Kaka/KakaServiceBridge.swift#L57) |
@@ -183,7 +183,7 @@
 | 活动实时榜（前 100） | POST | `/_v2/leaderboard/getRealTimeRanking` | `leaderboardGetRealTimeRanking` | `subActivityId*` | [KakaMemberCenter:2033](../ios/Kaka/KakaMemberCenter.swift#L2033) |
 | 活动榜我的排名 | POST | `/_v2/leaderboard/getUserRanking` | `leaderboardGetUserRanking` | `subActivityId` | [KakaMemberCenter:2034](../ios/Kaka/KakaMemberCenter.swift#L2034) |
 | 礼物架周星 | POST | `/_v2/weeklyStar/giftRack` | `weeklyStarGiftRack` | 无 | [KakaMemberCenter:559](../ios/Kaka/KakaMemberCenter.swift#L559) |
-| 游戏留存随机游戏 | POST | `/_v2/gameRetention/go` | `gameRetentionGo` | `gameSize` | [KakaMemberCenter:2428](../ios/Kaka/KakaMemberCenter.swift#L2428) |
+| 游戏留存随机游戏 | POST | `/_v2/gameRetention/go` | `gameRetentionGo` | `gameSize` | [KakaMemberCenter:2442](../ios/Kaka/KakaMemberCenter.swift#L2442) |
 | 游戏留存任务面板 | POST | `/_v2/gameRetention/panel` | `gameRetentionPanel` | 无 | [KakaMemberCenter:558](../ios/Kaka/KakaMemberCenter.swift#L558) |
 | 游戏留存投注榜 | POST | `/_v2/gameRetention/rank` | `gameRetentionRank` | `type` | [KakaMemberCenter:557](../ios/Kaka/KakaMemberCenter.swift#L557) |
 | Party 用户资料 | POST | `/_v2/party/user/get` | `partyUserGet` | `userId*` | [KakaMemberCenter:592](../ios/Kaka/KakaMemberCenter.swift#L592)、[KakaRoomActivity:1142](../ios/Kaka/KakaRoomActivity.swift#L1142) |
@@ -192,7 +192,7 @@
 | 宝石流水记录 | POST | `/_v2/gem/exchange/record` | `gemExchangeRecord` | `pageIndex`、`pageSize`、`offset` | [KakaMemberCenter:605](../ios/Kaka/KakaMemberCenter.swift#L605) |
 | Party 礼物架 | POST | `/_v2/party/gift/getPartyRoomGift` | `partyGiftGetPartyRoomGift` | `showType`、`apiVersion`、`roomId`、`showMysteryBox` | [KakaLiveGifts:469](../ios/Kaka/KakaLiveGifts.swift#L469)、[KakaRoomActivity:1170](../ios/Kaka/KakaRoomActivity.swift#L1170) |
 | Party 快捷送礼礼物 | POST | `/_v2/party/gift/quickGiftList` | `partyGiftQuickGiftList` | `roomId` | [KakaRoomActivity:553](../ios/Kaka/KakaRoomActivity.swift#L553) |
-| Party 活动创建页配置 | POST | `/_v2/party/event/createConfig` | `partyEventCreateConfig` | 无 | [KakaMemberCenter:2260](../ios/Kaka/KakaMemberCenter.swift#L2260) |
+| Party 活动创建页配置 | POST | `/_v2/party/event/createConfig` | `partyEventCreateConfig` | 无 | [KakaMemberCenter:2274](../ios/Kaka/KakaMemberCenter.swift#L2274) |
 | Party 活动详情 | POST | `/_v2/party/event/detail` | `partyEventDetail` | `eventId*` | [KakaMemberCenter:2072](../ios/Kaka/KakaMemberCenter.swift#L2072) |
 | Party 活动 Event Center 列表 | POST | `/_v2/party/event/list` | `partyEventList` | `page`、`size` | [KakaMemberCenter:571](../ios/Kaka/KakaMemberCenter.swift#L571) |
 | Party 活动 I Created 列表 | POST | `/_v2/party/event/my/created` | `partyEventMyCreated` | `page`、`size` | [KakaMemberCenter:570](../ios/Kaka/KakaMemberCenter.swift#L570) |
@@ -208,7 +208,7 @@
 | Party 房幸运数字中奖记录 | POST | `/_v2/party/luckyNumber/history` | `partyLuckyNumberHistory` | `roomId*`、`pageNo`、`pageSize` | [KakaRoomActivity:567](../ios/Kaka/KakaRoomActivity.swift#L567) |
 | 「我的背包」已读 | POST | `/_v2/item/markRead` | `itemMarkRead` | 无 | [KakaMemberCenter:975](../ios/Kaka/KakaMemberCenter.swift#L975) |
 | 主页座驾墙已读 | POST | `/_v2/vehicle/markRead` | `vehicleMarkRead` | 无 | [KakaMemberCenter:983](../ios/Kaka/KakaMemberCenter.swift#L983) |
-| 游戏留存心跳 | POST | `/_v2/gameRetention/heartbeat` | `gameRetentionHeartbeat` | `seconds*` | [KakaMemberCenter:2489](../ios/Kaka/KakaMemberCenter.swift#L2489) |
+| 游戏留存心跳 | POST | `/_v2/gameRetention/heartbeat` | `gameRetentionHeartbeat` | `seconds*` | [KakaMemberCenter:2503](../ios/Kaka/KakaMemberCenter.swift#L2503) |
 | 道具穿戴 / 卸下 | POST | `/_v2/item/ops` | `itemOps` | `type*`、`id*` | [KakaMemberCenter:1284](../ios/Kaka/KakaMemberCenter.swift#L1284) |
 | 收藏 / 取消收藏音乐 | POST | `/_v2/party/music/like` | `partyMusicLike` | `songId*`、`type*`、`musicType` | [KakaVoiceRoomMusic:108](../ios/Kaka/KakaVoiceRoomMusic.swift#L108) |
 | 上传本地音乐 | POST | `/_v2/party/music/uploadLocalMusic` | `partyMusicUploadLocalMusic` | `roomId*`、`musicList*`、`musicList.songName`、`musicList.musicUrl`、`musicList.durationSeconds`、`musicList.fileFormat` | [KakaVoiceRoomMusic:167](../ios/Kaka/KakaVoiceRoomMusic.swift#L167) |
@@ -220,13 +220,13 @@
 | 修改 Party 房公告 | POST | `/_v2/party/room/editAnnouncement` | `partyRoomEditAnnouncement` | `roomId*`、`announcement` | [KakaServiceBridge:48](../ios/Kaka/KakaServiceBridge.swift#L48) |
 | 设置 Party 房背景图 | POST | `/_v2/party/room/setBgImages` | `partyRoomSetBgImages` | `roomId*`、`bgImgId*` | [KakaServiceBridge:51](../ios/Kaka/KakaServiceBridge.swift#L51) |
 | 邀请进 Party 房 | POST | `/_v2/party/room/inviteUserRoom` | `partyRoomInviteUserRoom` | `inviteYxAccIds*`、`roomId*` | [KakaServiceBridge:75](../ios/Kaka/KakaServiceBridge.swift#L75) |
-| Party 房进场特效 | POST | `/_v2/party/room/openEffect` | `partyRoomOpenEffect` | `type`、`roomId*` | [KakaNativeRooms:2478](../ios/Kaka/KakaNativeRooms.swift#L2478) |
+| Party 房进场特效 | POST | `/_v2/party/room/openEffect` | `partyRoomOpenEffect` | `type`、`roomId*` | [KakaNativeRooms:2487](../ios/Kaka/KakaNativeRooms.swift#L2487) |
 | 同款坐骑快捷推送配置 | POST | `/_v2/mount/quick/config` | `mountQuickConfig` | `yxRoomId` | [KakaMemberCenter:718](../ios/Kaka/KakaMemberCenter.swift#L718) |
-| 撤回 Party 房公屏消息 | POST | `/_v2/party/msg/delete` | `partyMsgDelete` | `roomId*`、`msgIdServer*`、`msgTimetag*`、`fromAccid*` | [KakaNativeRooms:5734](../ios/Kaka/KakaNativeRooms.swift#L5734) |
+| 撤回 Party 房公屏消息 | POST | `/_v2/party/msg/delete` | `partyMsgDelete` | `roomId*`、`msgIdServer*`、`msgTimetag*`、`fromAccid*` | [KakaNativeRooms:5743](../ios/Kaka/KakaNativeRooms.swift#L5743) |
 | Party 房幸运数字抽数 | POST | `/_v2/party/luckyNumber/generate` | `partyLuckyNumberGenerate` | `roomId*` | [KakaRoomActivity:723](../ios/Kaka/KakaRoomActivity.swift#L723) |
-| Party 活动分享 | POST | `/_v2/party/event/share` | `partyEventShare` | `eventId*`、`inviteYxAccIds*` | [KakaMemberCenter:2358](../ios/Kaka/KakaMemberCenter.swift#L2358) |
-| Party 活动创建 | POST | `/_v2/party/event/create` | `partyEventCreate` | `partyRoomId*`、`title*`、`description`、`coverUrl*`、`startTimeMs*`、`endTimeMs*` | [KakaMemberCenter:2284](../ios/Kaka/KakaMemberCenter.swift#L2284) |
-| Party 活动编辑 | POST | `/_v2/party/event/edit` | `partyEventEdit` | `eventId*`、`title`、`description`、`coverUrl`、`startTimeMs`、`endTimeMs` | [KakaMemberCenter:2289](../ios/Kaka/KakaMemberCenter.swift#L2289) |
+| Party 活动分享 | POST | `/_v2/party/event/share` | `partyEventShare` | `eventId*`、`inviteYxAccIds*` | [KakaMemberCenter:2372](../ios/Kaka/KakaMemberCenter.swift#L2372) |
+| Party 活动创建 | POST | `/_v2/party/event/create` | `partyEventCreate` | `partyRoomId*`、`title*`、`description`、`coverUrl*`、`startTimeMs*`、`endTimeMs*` | [KakaMemberCenter:2298](../ios/Kaka/KakaMemberCenter.swift#L2298) |
+| Party 活动编辑 | POST | `/_v2/party/event/edit` | `partyEventEdit` | `eventId*`、`title`、`description`、`coverUrl`、`startTimeMs`、`endTimeMs` | [KakaMemberCenter:2303](../ios/Kaka/KakaMemberCenter.swift#L2303) |
 | Party 活动取消 | POST | `/_v2/party/event/cancel` | `partyEventCancel` | `eventId*` | [KakaMemberCenter:1637](../ios/Kaka/KakaMemberCenter.swift#L1637) |
 | Party 活动预约 | POST | `/_v2/party/event/subscribe` | `partyEventSubscribe` | `eventId*` | [KakaMemberCenter:1644](../ios/Kaka/KakaMemberCenter.swift#L1644) |
 | Club 申请加入 | POST | `/_v2/club/apply` | `clubApply` | `clubId*` | [KakaMemberCenter:1752](../ios/Kaka/KakaMemberCenter.swift#L1752) |
@@ -248,13 +248,13 @@
 | 申请 Party 上麦 | POST | `/_v2/party/seat/onSeat` | `partySeatOnSeat` | `roomId*`、`seatIndex*`、`yxRoomId*`、`isSelf`、`roomTempId`、`isAdmin` | [KakaRealtimeMedia:616](../ios/Kaka/KakaRealtimeMedia.swift#L616) |
 | 禁用或解禁 Party 麦克风 | POST | `/_v2/party/seat/prohibitSeat` | `partySeatProhibitSeat` | `roomId*`、`seatIndex*`、`yxRoomId*`、`operatorType*`、`roomTempId` | [KakaServiceBridge:64](../ios/Kaka/KakaServiceBridge.swift#L64) |
 | 更新 Party 麦位媒体开关 | POST | `/_v2/party/seat/updateMedia` | `partySeatUpdateMedia` | `roomId*`、`seatIndex*`、`type*`、`enable*`、`yxRoomId*` | [KakaRealtimeMedia:667](../ios/Kaka/KakaRealtimeMedia.swift#L667) |
-| 进入 Party 房间 | POST | `/_v2/party/room/enter` | `partyRoomEnter` | `roomId*`、`password`、`roomTempId`、`isAnchor` | [KakaAccountStore:210](../ios/Kaka/KakaAccountStore.swift#L210)、[KakaRealtimeMedia:800](../ios/Kaka/KakaRealtimeMedia.swift#L800) |
+| 进入 Party 房间 | POST | `/_v2/party/room/enter` | `partyRoomEnter` | `roomId*`、`password`、`roomTempId`、`isAnchor` | [KakaAccountStore:216](../ios/Kaka/KakaAccountStore.swift#L216)、[KakaRealtimeMedia:800](../ios/Kaka/KakaRealtimeMedia.swift#L800) |
 | 退出 Party 房间 | POST | `/_v2/party/room/exitRoom` | `partyRoomExitRoom` | `roomId*`、`seatIndex*`、`yxRoomId*` | [KakaRealtimeMedia:831](../ios/Kaka/KakaRealtimeMedia.swift#L831) |
 | 将用户踢出 Party 房间 | POST | `/_v2/party/room/kickOutRoom` | `partyRoomKickOutRoom` | `roomId*`、`seatIndex*`、`targetUserId*`、`yxRoomId*`、`banType` | [KakaServiceBridge:61](../ios/Kaka/KakaServiceBridge.swift#L61) |
 | 设置或撤销 Party 房管 | POST | `/_v2/party/room/setAdmin` | `partyRoomSetAdmin` | `roomId*`、`userId*`、`operationType*` | [KakaServiceBridge:59](../ios/Kaka/KakaServiceBridge.swift#L59) |
 | 切换麦位 | POST | `/_v2/party/seat/exchangeSeat` | `partySeatExchangeSeat` | `roomId*`、`seatIndex*`、`yxRoomId*`、`operatorType*`、`seatType*`、`roomTempId*` | [KakaRealtimeMedia:630](../ios/Kaka/KakaRealtimeMedia.swift#L630) |
 | 邀请用户上麦 | POST | `/_v2/party/seat/inviteOnSeat` | `partySeatInviteOnSeat` | `roomId*`、`seatIndex*`、`targetUserId*`、`operatorType*`、`yxRoomId*`、`roomTempId*` | [KakaVoiceRoomModeration:578](../ios/Kaka/KakaVoiceRoomModeration.swift#L578) |
-| 响应视频位邀请 | POST | `/_v2/party/seat/respondInvite` | `partySeatRespondInvite` | `roomId*`、`yxRoomId*`、`seatIndex*`、`inviteId*`、`action*`、`roomTempId` | [KakaNativeRooms:4159](../ios/Kaka/KakaNativeRooms.swift#L4159) |
+| 响应视频位邀请 | POST | `/_v2/party/seat/respondInvite` | `partySeatRespondInvite` | `roomId*`、`yxRoomId*`、`seatIndex*`、`inviteId*`、`action*`、`roomTempId` | [KakaNativeRooms:4168](../ios/Kaka/KakaNativeRooms.swift#L4168) |
 | 设置接待位 | POST | `/_v2/party/seat/setHostSeat` | `partySeatSetHostSeat` | `roomId*`、`seatIndex*`、`yxRoomId*`、`roomTempId` | [KakaServiceBridge:66](../ios/Kaka/KakaServiceBridge.swift#L66) |
 | 切换房间模板 | POST | `/_v2/party/seat/switchRoomTemp` | `partySeatSwitchRoomTemp` | `roomId*`、`yxRoomId*`、`roomTempId*`、`oldTempId` | [KakaRealtimeMedia:314](../ios/Kaka/KakaRealtimeMedia.swift#L314) |
 | 宝石兑换钻石 | POST | `/_v2/gem/exchangeDiamond` | `gemExchangeDiamond` | `gemNum*` | [KakaMemberCenter:885](../ios/Kaka/KakaMemberCenter.swift#L885) |
@@ -306,22 +306,22 @@
 | 火箭可领奖列表 | POST | `/_v2/rocket/claim/list` | `rocketClaimList` | `roomId*`、`roomType` | [KakaRoomActivity:1078](../ios/Kaka/KakaRoomActivity.swift#L1078) |
 | 火箭瓜分资格 | POST | `/_v2/rocket/claim/eligibility` | `rocketClaimEligibility` | `roomId*`、`periodNo`、`roomType` | [KakaRoomActivity:1083](../ios/Kaka/KakaRoomActivity.swift#L1083) |
 | 火箭开奖宝箱领奖 | POST | `/_v2/rocket/claim` | `rocketClaim` | `claimId*` | [KakaRoomActivity:1220](../ios/Kaka/KakaRoomActivity.swift#L1220) |
-| 动态列表 | POST | `/_v2/test/feed/list` | `testFeedList` | `pageNum*`、`pageSize*`、`tagFilter`、`onlyVip` | 仅 Debug · [KakaMemberCenter:2688](../ios/Kaka/KakaMemberCenter.swift#L2688) |
-| 回声测试 | GET | `/_v2/test/echo` | `testEcho` | `msg`、`times` | 仅 Debug · [KakaMemberCenter:2675](../ios/Kaka/KakaMemberCenter.swift#L2675) |
+| 动态列表 | POST | `/_v2/test/feed/list` | `testFeedList` | `pageNum*`、`pageSize*`、`tagFilter`、`onlyVip` | 仅 Debug · [KakaMemberCenter:2702](../ios/Kaka/KakaMemberCenter.swift#L2702) |
+| 回声测试 | GET | `/_v2/test/echo` | `testEcho` | `msg`、`times` | 仅 Debug · [KakaMemberCenter:2689](../ios/Kaka/KakaMemberCenter.swift#L2689) |
 | 任务奖励跑马灯 | POST | `/_v2/task/marquee` | `taskMarquee` | 无 | [KakaMemberCenter:597](../ios/Kaka/KakaMemberCenter.swift#L597) |
-| 评价弹窗展示决策 | POST | `/_v2/ratingPopup/decide` | `ratingPopupDecide` | 无 | [KakaMemberCenter:2619](../ios/Kaka/KakaMemberCenter.swift#L2619) |
-| 上报实际展示的评价或任务弹窗 | POST | `/_v2/ratingPopup/report` | `ratingPopupReport` | `popupType` | [KakaMemberCenter:2575](../ios/Kaka/KakaMemberCenter.swift#L2575) |
-| 查询普通商店评价审核结果 | POST | `/_v2/ratingPopup/evaluation/status` | `ratingPopupEvaluationStatus` | 无 | [KakaMemberCenter:2610](../ios/Kaka/KakaMemberCenter.swift#L2610) |
-| 查询商店评价资格与审核详情 | POST | `/_v2/appstore/evaluation/record/queryForceEvaluationV2` | `appstoreEvaluationRecordQueryForceEvaluationV2` | 无 | [KakaMemberCenter:2611](../ios/Kaka/KakaMemberCenter.swift#L2611) |
+| 评价弹窗展示决策 | POST | `/_v2/ratingPopup/decide` | `ratingPopupDecide` | 无 | [KakaMemberCenter:2633](../ios/Kaka/KakaMemberCenter.swift#L2633) |
+| 上报实际展示的评价或任务弹窗 | POST | `/_v2/ratingPopup/report` | `ratingPopupReport` | `popupType` | [KakaMemberCenter:2589](../ios/Kaka/KakaMemberCenter.swift#L2589) |
+| 查询普通商店评价审核结果 | POST | `/_v2/ratingPopup/evaluation/status` | `ratingPopupEvaluationStatus` | 无 | [KakaMemberCenter:2624](../ios/Kaka/KakaMemberCenter.swift#L2624) |
+| 查询商店评价资格与审核详情 | POST | `/_v2/appstore/evaluation/record/queryForceEvaluationV2` | `appstoreEvaluationRecordQueryForceEvaluationV2` | 无 | [KakaMemberCenter:2625](../ios/Kaka/KakaMemberCenter.swift#L2625) |
 | 上报 Live 公屏任务 | POST | `/_v2/task/reportPublicChat` | `taskReportPublicChat` | `content*` | [KakaRoomChat:1363](../ios/Kaka/KakaRoomChat.swift#L1363) |
 | 上报 Party 公屏任务 | POST | `/_v2/task/reportPartyPublicChat` | `taskReportPartyPublicChat` | `content*` | [KakaRoomChat:1362](../ios/Kaka/KakaRoomChat.swift#L1362) |
-| 选择任务跳转直播间 | POST | `/_v2/task/supportPoolLiveRoom` | `taskSupportPoolLiveRoom` | 无 | [KakaNativeRooms:1683](../ios/Kaka/KakaNativeRooms.swift#L1683) |
-| 选择福利任务 Party 房 | POST | `/_v2/task/partyRoom` | `taskPartyRoom` | 无 | [KakaNativeRooms:1676](../ios/Kaka/KakaNativeRooms.swift#L1676) |
+| 选择任务跳转直播间 | POST | `/_v2/task/supportPoolLiveRoom` | `taskSupportPoolLiveRoom` | 无 | [KakaNativeRooms:1692](../ios/Kaka/KakaNativeRooms.swift#L1692) |
+| 选择福利任务 Party 房 | POST | `/_v2/task/partyRoom` | `taskPartyRoom` | 无 | [KakaNativeRooms:1685](../ios/Kaka/KakaNativeRooms.swift#L1685) |
 | 查询任务引导弹窗配置 | POST | `/_v2/popup/mergeAllPopupV2` | `popupMergeAllPopupV2` | 无 | [KakaMemberCenter:563](../ios/Kaka/KakaMemberCenter.swift#L563) |
-| 获取用户资料 | GET | `/_v2/test/user/profile` | `testUserProfile` | `userId*` | 仅 Debug · [KakaMemberCenter:2682](../ios/Kaka/KakaMemberCenter.swift#L2682) |
-| 获取我的资料 | POST | `/_v2/user/info` | `userInfo` | 无 | [AppDelegate:239](../ios/Kaka/AppDelegate.swift#L239)、[KakaAccountStore:321](../ios/Kaka/KakaAccountStore.swift#L321)、[KakaCommerce:140](../ios/Kaka/KakaCommerce.swift#L140)、[KakaLiveGifts:184](../ios/Kaka/KakaLiveGifts.swift#L184)、[KakaMemberCenter:218](../ios/Kaka/KakaMemberCenter.swift#L218)、[KakaNativeStudio:2377](../ios/Kaka/KakaNativeStudio.swift#L2377)、[KakaServiceBridge:81](../ios/Kaka/KakaServiceBridge.swift#L81) |
-| 更新我的资料 | POST | `/_v2/user/update` | `userUpdate` | `countryId`、`nickname`、`signature`、`gender`、`birthday`、`icon` | [KakaAvatarUpload:62](../ios/Kaka/KakaAvatarUpload.swift#L62)、[KakaServiceBridge:82](../ios/Kaka/KakaServiceBridge.swift#L82) |
-| OSS 直传签名(头像/图片) | POST | `/_v2/user/ossParam` | `userOssParam` | 无 | [KakaAvatarUpload:112](../ios/Kaka/KakaAvatarUpload.swift#L112) |
+| 获取用户资料 | GET | `/_v2/test/user/profile` | `testUserProfile` | `userId*` | 仅 Debug · [KakaMemberCenter:2696](../ios/Kaka/KakaMemberCenter.swift#L2696) |
+| 获取我的资料 | POST | `/_v2/user/info` | `userInfo` | 无 | [AppDelegate:239](../ios/Kaka/AppDelegate.swift#L239)、[KakaAccountStore:384](../ios/Kaka/KakaAccountStore.swift#L384)、[KakaCommerce:140](../ios/Kaka/KakaCommerce.swift#L140)、[KakaLiveGifts:184](../ios/Kaka/KakaLiveGifts.swift#L184)、[KakaMemberCenter:218](../ios/Kaka/KakaMemberCenter.swift#L218)、[KakaNativeStudio:2377](../ios/Kaka/KakaNativeStudio.swift#L2377)、[KakaServiceBridge:81](../ios/Kaka/KakaServiceBridge.swift#L81) |
+| 更新我的资料 | POST | `/_v2/user/update` | `userUpdate` | `countryId`、`nickname`、`signature`、`gender`、`birthday`、`icon` | [KakaAvatarUpload:31](../ios/Kaka/KakaAvatarUpload.swift#L31)、[KakaServiceBridge:82](../ios/Kaka/KakaServiceBridge.swift#L82) |
+| OSS 直传签名(头像/图片) | POST | `/_v2/user/ossParam` | `userOssParam` | 无 | [KakaAccountStore:308](../ios/Kaka/KakaAccountStore.swift#L308) |
 | 关系列表(关注/粉丝/朋友) | POST | `/_v2/user/relations` | `userRelations` | `currentPage`、`pageSize`、`type*` | [KakaMemberCenter:580](../ios/Kaka/KakaMemberCenter.swift#L580)、[KakaNativeStore:456](../ios/Kaka/KakaNativeStore.swift#L456)、[KakaServiceBridge:76](../ios/Kaka/KakaServiceBridge.swift#L76) |
 | 关注/取消关注/拉黑 | POST | `/_v2/user/followUser` | `userFollowUser` | `followUserId*`、`followType*` | [KakaServiceBridge:80](../ios/Kaka/KakaServiceBridge.swift#L80) |
 | 关注中在线主播(消息页直播栏) | POST | `/_v2/user/follow/anchors-online` | `userFollowAnchorsOnline` | 无 | [KakaMemberCenter:575](../ios/Kaka/KakaMemberCenter.swift#L575) |
@@ -331,11 +331,11 @@
 | 用户/主播个人名片 | POST | `/_v2/user/personalCard` | `userPersonalCard` | `userId*` | [KakaRoomActivity:1157](../ios/Kaka/KakaRoomActivity.swift#L1157)、[KakaRoomChat:1168](../ios/Kaka/KakaRoomChat.swift#L1168)、[KakaServiceBridge:77](../ios/Kaka/KakaServiceBridge.swift#L77) |
 | 获取用户任务列表 | POST | `/_v2/task/list` | `taskList` | 无 | [KakaMemberCenter:598](../ios/Kaka/KakaMemberCenter.swift#L598) |
 | 领取用户任务奖励 | POST | `/_v2/task/claim` | `taskClaim` | `taskCode*` | [KakaMemberCenter:1300](../ios/Kaka/KakaMemberCenter.swift#L1300) |
-| 获取关注中直播主播 | POST | `/_v2/user/follow/anchors-live` | `userFollowAnchorsLive` | `currentPage`、`pageSize` | [KakaNativeRooms:1741](../ios/Kaka/KakaNativeRooms.swift#L1741) |
+| 获取关注中直播主播 | POST | `/_v2/user/follow/anchors-live` | `userFollowAnchorsLive` | `currentPage`、`pageSize` | [KakaNativeRooms:1750](../ios/Kaka/KakaNativeRooms.swift#L1750) |
 | 拉黑用户 | POST | `/_v2/user/block/add` | `userBlockAdd` | `userId`、`yxAccid`、`type` | [KakaRoomChat:1936](../ios/Kaka/KakaRoomChat.swift#L1936) |
 | 解除拉黑 | POST | `/_v2/user/block/remove` | `userBlockRemove` | `userId`、`yxAccid`、`type` | [KakaRoomChat:1937](../ios/Kaka/KakaRoomChat.swift#L1937) |
 | 我拉黑的用户列表 | POST | `/_v2/user/block/list` | `userBlockList` | `currentPage`、`pageSize` | [KakaMemberCenter:587](../ios/Kaka/KakaMemberCenter.swift#L587) |
-| 我拉黑的用户ID集合 | POST | `/_v2/user/block/ids` | `userBlockIds` | 无 | [KakaNativeRooms:4814](../ios/Kaka/KakaNativeRooms.swift#L4814)、[KakaNativeStore:347](../ios/Kaka/KakaNativeStore.swift#L347) |
+| 我拉黑的用户ID集合 | POST | `/_v2/user/block/ids` | `userBlockIds` | 无 | [KakaNativeRooms:4823](../ios/Kaka/KakaNativeRooms.swift#L4823)、[KakaNativeStore:347](../ios/Kaka/KakaNativeStore.swift#L347) |
 | 对方是否拉黑我(不区分type) | POST | `/_v2/user/block/status` | `userBlockStatus` | `userId`、`yxAccid` | [KakaRoomChat:990](../ios/Kaka/KakaRoomChat.swift#L990) |
 | 是否被指定主播正式拉黑 | POST | `/_v2/user/block/anchor-check` | `userBlockAnchorCheck` | `userId`、`yxAccid` | [KakaRoomChat:974](../ios/Kaka/KakaRoomChat.swift#L974) |
 | 我是否拉黑了对方 | POST | `/_v2/user/block/self-check` | `userBlockSelfCheck` | `userId`、`yxAccid` | [KakaRoomChat:975](../ios/Kaka/KakaRoomChat.swift#L975) |

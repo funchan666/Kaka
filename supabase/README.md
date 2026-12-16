@@ -21,3 +21,26 @@
 各映射均从原名指向已发布别名。租户标识为 HTTPS 上游源站地址、一个零字节及应用 ID 依次拼接后计算的 SHA-256 小写十六进制值。源站地址末尾不带斜杠。保持租户标识稳定才能继续关联原账号草稿和未完成订单。
 
 更新时将后台已发布的映射与[业务清单](../docs/V2_REQUESTS.md)核对，检查 Secret 摘要、已部署源码及鉴权设置。当前 iOS 范围含 352 条业务路径和 5 条仅供 Debug 客户端调用的路径。客户端编译条件不能代替后端权限控制。部署后按[联调清单](../docs/BACKEND_COVERAGE.md#联调验收)另行验收。
+
+## 媒体和写词中转
+
+[线上 vava-relay](https://supabase.com/dashboard/project/jkabpqpnbskzhwchzplu/functions/vava-relay/details) 与业务网关使用同一个项目。部署 [index.ts](functions/vava-relay/index.ts) 及同目录的 core、media、verse 三个模块。两项函数均使用自定义鉴权。项目公开键本身不能授权付费写词或上传。
+
+| 路径 | 行为 |
+| --- | --- |
+| POST /verse | 先在原网关调用 `/_v2/user/info` 验证当前用户。只接受主题、风格、BPM、小节数和韵式。服务端固定模型与输出结构，每个实例每分钟同一身份最多 5 次。供应商鉴权错误不触发 Vava 退出。 |
+| POST /upload | 请求体为单行 JSON、换行及二进制文件。校验账号、文件类型与容量，服务端申请 `/_v2/user/ossParam`，生成随机文件名后上传到指定 OSS。图片限 4 MiB，音乐限 10 MiB。返回原站链接，不能把中转票据写回业务字段。 |
+| POST /grant | 验证用户后从启动配置、CDN 进包配置和 OSS 许可取得可信来源。返回 15 分钟有效的加密票据。客户端按会话在内存中复用不超过 13 分钟。 |
+| POST /media、/play | 只接受有效票据及已允许的 HTTPS 来源。前者直接传输资源，后者签发一小时有效的播放链接。GET 和 HEAD /stream 支持单段 Range 及 HLS 子资源。禁止客户端指定任意代理目标，禁止跟随跳转。 |
+| POST /heartbeat | 核验 Vava 会话，重新取启动配置，用独立心跳密钥和既有协议生成 WSS 地址。缺密钥则返回不可用，房间任务负责重试。 |
+| GET /site/ | 只访问官网三页、样式和指定站点图片。登录前可用。iOS 用独立的 WebKit 资源处理器加载，不携带会话。 |
+
+新增 Secrets 使用原始字符串，无需 gzip。不要在仓库、命令行、日志、网页地址或 App 包内放入私密值。
+
+- `VAVA_GROQ_API_KEY` 为本应用专用的 Groq 凭据。旧安装包可能持有旧密钥，轮换需考虑旧版兼容。
+- `VAVA_RELAY_KEY` 为独立随机生成的 32 字节小写十六进制密钥。轮换会使已签发的媒体票据失效。
+- `VAVA_MEDIA_ORIGINS` 用逗号分隔额外的精确 HTTPS 来源，初始纳入[云信文档](https://doc.commsease.com/messaging2/guide/DcyMjA1Njk?platform=client)列出的两个下载域名。其他域名需要核实后单独补充。不要配置通配域名。
+
+新版 App 的启动请求使用 `clientRuntimeOnly`。业务网关只返回 RTC App ID、云信 App Key 和通知账号这三个运行字段，保持续签信息、CDN 目录、租户校验和其他业务字段。旧版未带此参数时仍保留原始响应，不能将客户端筛选视为对旧接口的权限封锁。
+
+Apple 系统流程、云信 IM 与 Agora 实时传输、活动和游戏原站会话保留现有协议。心跳的持续连接不经 Edge worker，避免[实例生命周期限制](https://supabase.com/docs/guides/functions/limits)导致定期停止推流。

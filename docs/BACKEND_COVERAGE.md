@@ -54,7 +54,10 @@
 - 从动态列表打开个人详情后，View posts 可切换作者筛选。照片、官方、本人及普通作者筛选范围限于可见信息流。主播动态从 `anchor/detail` 返回的动态集合读取并核对作者。
 - 发帖等级不足时，按返回的批次号和钻石数匹配钱包里的可购买档位。仅标记匹配的推荐项，价格来自 StoreKit。保留草稿，购买后由用户决定是否重新发布。
 - `publishConfig` 控制发布和上传入口。按文档，后台开启发布且账号注册满 24 小时后才可发布。正文必填，最多 500 个 UTF-16 码元。最多 9 张照片通过 OSS 上传后逐张调用 `imgCheck`。审核排队成功不代表通过，是否发布以 `create` 的 `published` 为准。
-- `like` 支持点赞和取消。`getComments` 返回一级评论及子回复，`comment` 可传一级评论 ID。当前不展示删除入口。官方帖不提供点赞与评论。
+- [FL-Vava 的 Moments 信息流文档](https://hnopen.pages.dev/#opi-docs?appId=47247436)要求 `appId = "0"` 的主播及官方帖隐藏点赞、评论。卡片和详情标记为 Read only，不请求评论。Members 通过同一条 `feed` 筛选可互动的帖子，每次最多连续查三页，仍有下一页时保留 More posts。互动权限按帖子 `appId` 判断，不按作者的 `userType` 推断。
+- 列表和详情共用 `like`，传动态 `id` 和 `optionType`（1 点赞、0 取消）。同一动态有请求在途时暂停重复点击，服务端确认成功后同步 `likeFlag` 与 `likeNum`。
+- `getComments` 从第 1 页起按每页 20 条请求，`rows` 为一级评论，`subComments` 为回复。`total` 只表示当页的一级评论数，整帖数量来自 `commentNum`。回复成功后重新读取父评论所在页，保留其他已加载的页面。
+- `comment` 提交 `friendsCircleId` 和非空 `commentContent`，客户端限 900 个 UTF-16 码元。仅回复一级评论时传 `parentCommentId`。提交失败保留输入，提交成功后的刷新重试只读评论。正式文档未提供评论点赞、删除评论或删帖接口。
 - 导出文档未提供转发或公开链接接口。本人可通过系统分享面板分享自己的正文，不附带图片地址或访问凭证。
 
 ## 订单及调试入口
@@ -68,10 +71,10 @@
 
 ## 配置与依赖
 
-- [中转函数](../supabase/functions/vava-gateway/index.ts) 从 Supabase Secrets 读取正式别名。上游保留明文 `appId`、标准 Authorization 和原名 GET 查询参数。POST 递归替换字段后执行 AES-CBC 加密，解密后仅还原 result 内的字段。外部媒体、云信、Groq、H5 和 WebSocket 沿用各自协议。
-- 业务请求使用当前会话，包括 `im/publicChatroomId`。登录与恢复时在线读取 `config/open`，其中有 RTC、云信、系统通知账号、SAPI 和 WebSocket 地址。缺失 CDN 配置时再请求 `config/entry`。不缓存启动响应，不使用历史数据代替网络响应。
+- [中转函数](../supabase/functions/vava-gateway/index.ts) 从 Supabase Secrets 读取正式别名。上游保留明文 `appId`、标准 Authorization 和原名 GET 查询参数。POST 递归替换字段后执行 AES-CBC 加密，解密后仅还原 result 内的字段。[vava-relay](../supabase/functions/vava-relay/index.ts) 接手写词、OSS、媒体、官方站点和心跳签名。云信与 Agora 的 SDK 连接、Apple 系统服务、持续 WSS 和依赖原始来源的游戏与活动网页保留原协议。
+- 业务请求使用当前会话，包括 `im/publicChatroomId`。登录与恢复时在线读取 `config/open`，新版设置 `clientRuntimeOnly`，仅从 `runtimeConfig` 读取 RTC、云信和系统通知账号。旧版和中转仍按原契约读取。缺失 CDN 配置时再请求 `config/entry`。不缓存启动响应，不使用历史数据代替网络响应。
 - 此前通过正式中转核对的一次未登录 `config/open` 返回了 `runtimeConfig.socketUrl`，未返回 `socketAesKey`。`config/queryByKeys` 未注明专用配置名。Party 已支持[入房时补拉和房内重试](PARTY_V2.md)，仍需在服务端实际下发有效密钥后验证心跳与上麦。
-- Groq 使用构建 Mac 钥匙串中的专用密钥，见[写词配置与风险](../README.md#登录与写词)。共享密钥随安装包分发，可被提取。对象存储服务端密钥和支付验证密钥仍由服务器负责。私有生产值不写进仓库或日志。
+- Groq 由中转使用专用 Secret 调用，见[写词配置与风险](../README.md#登录与写词)。新版构建不再打包供应商密钥。对象存储服务端密钥和支付验证密钥仍由服务器负责。私有生产值不写进仓库或日志。
 - StoreKit 原生回调关联账户、服务租户、SKU、订单和 Apple transaction ID。退到后台或退出登录时回执待处理记录仍保留，归属正确的账户恢复后继续结算。
 - SDK 的现有安装记录不能证明服务 entitlement 生效。RTC、IM、推送、对象存储和 App Store Connect 分别需要有效的应用配置。
 - APNs 需要 Vava App ID 的 Push Notifications capability、匹配环境的签名配置和推送服务。NIM 投递使用与 Vava bundle 匹配的 `KAKA_NIM_APNS_CERTIFICATE` 构建设置，客户端源码不包含证书密钥。
@@ -81,4 +84,5 @@
 1. 检查 Apple 真机授权、邮箱新老账号、未勾选时不能登录、两条协议可分别阅读、同设备重登和会话续期、既有邮箱会话恢复、切换账号时的本地数据隔离。
 2. 使用有权限的测试房间验证目录、进入、视频接收、语音接收、麦克风授权与回收、Room/RTC 离开和重连。双设备验证成员状态、实时消息、屏蔽和举报结果。PK 覆盖进房已开战、观看中开战、右路无首帧、切换对手、清屏与小窗、切房以及结束恢复单路。
 3. 使用 Vava 的沙盒商品验证取消、待批准、退款或失败、重复回调、离线重试和恢复。只有订单确认到账才结束购买交易，并与钱包查询核对。Gift、签到和付费媒体验证重复提交不重复扣款或发放。
-4. 用 Groq 直连验证 4、8、16 小节词谱、两种韵式、无网、无效密钥、429 限流和退出账号取消。确认请求不含 Vava 用户凭证、设备号和房间 ID。客户端限制同一会话一次生成一首，每分钟最多发起五次，无法限制其他客户端使用共享密钥。对远程发布、附件和私信分别验证访问权限、媒体校验及错误反馈。
+4. 通过中转验证 Groq 的 4、8、16 小节词谱、两种韵式、无网、无效密钥、429 限流和退出账号取消。确认发给 Groq 的请求不含 Vava 用户凭证、设备号和房间 ID。客户端限制同一会话一次生成一首，每分钟最多发起五次。中转的单实例限流不等于全局额度。对远程发布、附件和私信分别验证访问权限、媒体校验及错误反馈。
+5. 核对官网与协议页的样式、图片、页内导航。使用受控账号验证头像、动态照片、房间封面和音乐的上传及原地址回写，验证媒体票据过期、切换账号、云信附件、礼物特效和视频分段请求。未知域名和跳转应拒绝。
