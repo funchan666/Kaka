@@ -11,4 +11,8 @@ DerivedData/
 xcuserdata/
 __pycache__/
 ios/Kaka/KakaService.private.json
+ios/.private/
 KakaVerse.key
+supabase/.temp/
+supabase/.branches/
+supabase/**/.env*

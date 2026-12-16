@@ -1,6 +1,8 @@
 # Vava
 
-[查看 Vava 横屏产品全景图（启动、欢迎、登录、五个主页面及二三级页面）](docs/Vava-产品全景图.png)
+[产品设计总览（18 个界面）](docs/Vava-产品设计图.jpg) · [个人页、练习与房间弹窗（手机竖版）](docs/Vava-二级页面与弹窗.jpg)
+
+两张图结合已保存的截图、项目原图和新版布局制作，仅作静态设计示意。礼物价格与余额为示例。
 
 Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、参加语音派对、发动态、私聊和写词。客户端支持 Apple 登录和邮箱密码登录。设备保留当前已验证账号的房间书签、私人笔记和词谱草稿。
 
@@ -14,7 +16,15 @@ Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、�
 
 ## 服务配置
 
-本机配置放在被 Git 忽略的 `ios/Kaka/KakaService.private.json`。写入 `origin`、`appId` 和网关要求的 `aesKey`、`aesIv` 后，Xcode 将它加入原生资源。语音心跳可配置 `socketAesKey`。应用身份继续使用原有 Bundle ID。部署时确认所有配置和协议属于实际运营环境。
+FL-Vava 使用团队平台的 opiV2 正式配置。Debug 和 Release 使用正式导出中的包名。Apple 登录、推送描述文件、NIM 证书和内购商品必须与该包名匹配。
+
+所有 opiV2 请求经 [Supabase Edge Function](supabase/functions/vava-gateway/index.ts) 转发到 FL-Vava 正式网关。App 发送业务原名，中转负责正式别名、请求加密和响应解密。正式网关 AES、IV 和别名表只放在 Supabase Secrets。部署和更新见[中转说明](supabase/README.md)。
+
+Git 忽略的 `ios/Kaka/KakaService.private.json` 仅提供中转地址 `relayURL`、项目公开键 `publishableKey`、租户标识 `scope`。构建脚本按这三个字段生成资源。切换中转地址不会改变原应用的账号、草稿和订单归属。
+
+登录和冷启动恢复会话时，App 在线获取运行配置以及开放的接口。服务不可用时提示重试，不读取上次配置或切回旧网关。关注关系、最近访问的语音房和用户资料均来自服务端。登录凭证、个人创作、书签、隐藏偏好和未完成的购买仍按账号隔离保留。
+
+进入 Party 时，若当前会话缺少心跳密钥，客户端会立即重新请求 `config/open`，在房间内等待时自动重试。取得同一份配置中的 `socketUrl` 和 16 字节的 `runtimeConfig.socketAesKey` 后，客户端会在当前房间连接心跳。心跳就绪后可申请上麦，无需重启或重新登录。当前正式文档尚未列出该密钥，商城 SAPI 和 HTTP 网关密钥均不参与心跳。
 
 - [后端覆盖和联调验收](docs/BACKEND_COVERAGE.md)
 

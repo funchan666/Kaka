@@ -10,6 +10,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        // AsyncImage and shared media requests must not replay a previous session's responses.
+        URLCache.shared.removeAllCachedResponses()
+        URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0, diskPath: nil)
         UNUserNotificationCenter.current().delegate = self
         let notifications = NotificationCenter.default
         notifications.addObserver(self, selector: #selector(restoreWindowIfNeeded(_:)),
@@ -128,11 +131,13 @@ final class KakaPushNotifications: ObservableObject {
     private var unaddressedTapSession: UUID?
 
     static var messagingCertificate: String? {
-        let configured = [Bundle.main.object(forInfoDictionaryKey: "NIMPushCertificate") as? String,
-                          KakaServiceBridge.configuration["nimPushCertificate"]]
-        return configured.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first {
-            (1...128).contains($0.utf8.count) && !$0.hasPrefix("$(") && $0.rangeOfCharacter(from: .controlCharacters) == nil
+        guard let configured = Bundle.main.object(forInfoDictionaryKey: "NIMPushCertificate") as? String else {
+            return nil
         }
+        let certificate = configured.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...128).contains(certificate.utf8.count), !certificate.hasPrefix("$("),
+              certificate.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return certificate
     }
 
     var settingsTitle: String {

@@ -3,7 +3,7 @@ import SwiftUI
 extension KakaVoiceManagementContext {
     enum ModerationSection: String, CaseIterable {
         case members = "Members"
-        case blocklist = "Blocklist"
+        case blocklist = "Room bans"
     }
 
     enum ModerationAction: Equatable {
@@ -16,8 +16,8 @@ extension KakaVoiceManagementContext {
             switch self {
             case .administrator(let add): return add ? "Make administrator" : "Remove administrator"
             case .kick: return "Remove from room"
-            case .block: return "Block permanently"
-            case .unblock: return "Unblock"
+            case .block: return "Ban from this room"
+            case .unblock: return "Lift room ban"
             }
         }
     }
@@ -259,18 +259,15 @@ struct KakaVoiceRoomModeration: View {
 
     private var roster: some View {
         VStack(alignment: .leading, spacing: 10) {
-            KakaRoomActionGroup {
-                ForEach(KakaVoiceManagementContext.ModerationSection.allCases, id: \.self) { tab in
-                    KakaRoomButton(title: tab.rawValue, selected: section == tab) {
-                        guard section != tab else { return }
-                        members = []
-                        hasMore = false
-                        feedback = ""
-                        section = tab
-                    }
-                    .disabled(busy)
-                }
+            let sections = KakaVoiceManagementContext.ModerationSection.allCases
+            KakaSectionPicker(titles: sections.map(\.rawValue), selected: sections.firstIndex(of: section) ?? 0) { index in
+                guard !busy, sections.indices.contains(index) else { return }
+                members = []
+                hasMore = false
+                feedback = ""
+                section = sections[index]
             }
+            .disabled(busy)
             if !busy, members.isEmpty, feedback.isEmpty {
                 KakaVoiceControlNotice(message: section == .members ? "No members to manage." : "The room blocklist is empty.")
             }
@@ -304,8 +301,15 @@ struct KakaVoiceRoomModeration: View {
     @ViewBuilder
     private func memberActions(_ member: KakaVoiceManagementContext.ModerationMember) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            KakaVoiceControlIdentity(name: member.name, portrait: member.portrait,
-                                     subtitle: nil)
+            HStack(spacing: 8) {
+                KakaVoiceControlIdentity(name: member.name, portrait: member.portrait, subtitle: nil)
+                Spacer(minLength: 4)
+                if confirming == nil {
+                    VavaSafetyButton(userID: member.id, name: member.name, context: "Party member",
+                                     roomID: context.roomID, portrait: member.portrait)
+                        .disabled(busy)
+                }
+            }
             if let confirming {
                 Text("\(confirming.title) for \(member.name)?").font(.subheadline.weight(.semibold))
                 KakaRoomActionGroup {
@@ -481,6 +485,12 @@ struct KakaVoiceRoomSeatControls: View {
                             Task { await select(seat) }
                         }
                         .disabled(busy)
+                        if let user = seat.occupant {
+                            VavaSafetyButton(userID: user, name: seat.name.isEmpty ? "Seat \(seat.index)" : seat.name,
+                                             context: "Party seat #\(seat.index)", roomID: context.roomID, portrait: seat.portrait)
+                                .id(user)
+                                .disabled(busy)
+                        }
                     }
                     .padding(10)
                     .modifier(KakaVoiceControlSurface())

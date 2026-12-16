@@ -1,8 +1,16 @@
 import SwiftUI
 import UIKit
 
+private extension KakaV2API.AnchorDetailResult {
+    func posts(by author: Int64) -> [KakaMemberFields] {
+        guard detail?.userId == author else { return [] }
+        let items = moments?.map(\.raw) ?? friendCircleList ?? []
+        return items.compactMap { $0 as? KakaMemberFields }.filter { $0.number("userId") == author }
+    }
+}
+
 private enum MomentFilter: Hashable {
-    case feed, photos, official, mine, author(Int64, String)
+    case feed, photos, official, mine, author(Int64, String, isHost: Bool)
 
     static let tabs: [MomentFilter] = [.feed, .photos, .official, .mine]
 
@@ -12,23 +20,45 @@ private enum MomentFilter: Hashable {
         case .photos: return "Photos"
         case .official: return "Official"
         case .mine: return "My posts"
-        case .author(_, let name): return name
+        case .author(_, let name, _): return name
+        }
+    }
+
+    @MainActor var usesFeed: Bool {
+        if case .author(_, _, true) = self { return false }
+        return self == .feed || !KakaServiceBridge.supports(.momentsQueryList)
+    }
+
+    func matches(_ post: Moment, viewer: Int64) -> Bool {
+        switch self {
+        case .feed: return true
+        case .photos: return !post.photos.isEmpty
+        case .official: return post.isOfficial
+        case .mine: return post.author == viewer
+        case .author(let id, _, _): return post.author == id
         }
     }
 
     @MainActor
     func page(api: KakaV2API, viewer: Int64, index: Int, cursor: Int64?, size: Int) async throws -> MomentPage {
-        let type: Int
-        var authorID: Int64?
-        switch self {
-        case .feed:
+        if case .author(let id, _, true) = self {
+            let result = try await api.anchorDetail(userId: id)
+            guard result.detail?.userId == id else { throw KakaAccountStore.Failure.rejected }
+            return MomentPage(rows: result.posts(by: id), cursor: nil)
+        }
+        if usesFeed {
             let feed = try await api.momentsFeed(cursorId: cursor, size: size)
             guard let rows = feed.list?.rows else { throw KakaAccountStore.Failure.rejected }
             return MomentPage(rows: rows.compactMap { $0.raw as? KakaMemberFields }, cursor: feed.nextCursor)
+        }
+        let type: Int
+        var authorID: Int64?
+        switch self {
+        case .feed: throw KakaAccountStore.Failure.invalidInput
         case .photos: type = 2
         case .official: type = 1
         case .mine: type = 3; authorID = viewer
-        case .author(let id, _): type = 3; authorID = id
+        case .author(let id, _, _): type = 3; authorID = id
         }
         let result = try await api.momentsQueryList(officalType: type, keyword: authorID, currentPage: index,
                                                     pageSize: size, onlyImgFlag: self == .photos ? 1 : nil)
@@ -42,10 +72,25 @@ private struct MomentPage {
     let cursor: Int64?
 }
 
+// Posts, comments and replies all carry their own id alongside the author's userId.
+private struct MomentAuthor: Identifiable {
+    let member: KakaNativeHost
+    let isHost: Bool
+    var id: Int64 { member.id }
+
+    init?(_ fields: KakaMemberFields) {
+        guard let id = KakaRoomFields.id(fields, keys: ["userId"]) else { return nil }
+        let name = fields.string("nickname")
+        member = KakaNativeHost(id: id, name: name.isEmpty ? "Vava member" : name, bio: "",
+                                portrait: fields.picture("icon"), style: "")
+        isHost = fields.number("userType") == 2
+    }
+}
+
 private struct Moment: Identifiable {
     let id: Int64
     var data: KakaMemberFields
-    var author: Int64? { data.number("userId") }
+    var author: Int64? { KakaRoomFields.id(data, keys: ["userId"]) }
     var name: String { data.string("nickname").isEmpty ? "Vava member" : data.string("nickname") }
     var isOfficial: Bool { data.string("appId") == "0" }
     var liked: Bool { data.flag("likeFlag") }
@@ -55,11 +100,12 @@ private struct Moment: Identifiable {
             .compactMap { KakaRoomFields.url($0) }.filter { seen.insert($0).inserted }
     }
     var caption: String { data.string("textContent") }
+    var hasText: Bool { !caption.isEmpty || !data.string("title").isEmpty }
     var liveID: Int64? { (data["agoraLiveSimpleVO"] as? KakaMemberFields)?.number("id") }
     var partyID: Int64? { data.number("partyRoomId") }
 
     init?(_ fields: KakaMemberFields) {
-        guard let id = fields.number("id"), id > 0 else { return nil }
+        guard let id = KakaRoomFields.id(fields, keys: ["id"]) else { return nil }
         self.id = id
         data = fields
     }
@@ -72,9 +118,9 @@ private struct Moment: Identifiable {
 }
 
 @MainActor
-private final class MomentTimeline: ObservableObject {
-    @Published private(set) var filter: MomentFilter = .feed
-    @Published private(set) var posts: [Moment] = []
+final class MomentTimeline: ObservableObject {
+    @Published fileprivate private(set) var filter: MomentFilter = .feed
+    @Published fileprivate private(set) var posts: [Moment] = []
     @Published private(set) var blocked = Set<Int64>()
     @Published private(set) var pendingLikes = Set<Int64>()
     @Published private(set) var loading = false
@@ -83,15 +129,24 @@ private final class MomentTimeline: ObservableObject {
     private var page = 0
     private var cursor: Int64?
     private var requestID = UUID()
-    private var blocksRequestID = UUID()
     private(set) var retryNext = false
     private var backFilter: MomentFilter = .feed
     private let pageSize = 20
 
-    func select(_ destination: MomentFilter) {
+    // The profile already requested this host's card for room availability.
+    // Keep its posts separate from the selected tab, feed cursor and draft.
+    func showHostPosts(_ card: KakaV2API.AnchorDetailResult, author: Int64, excluding ids: Set<Int64>) {
+        blocked = ids
+        var seen = Set<Int64>()
+        posts = ids.contains(author) ? [] : card.posts(by: author).compactMap(Moment.init).filter {
+            seen.insert($0.id).inserted && (!$0.photos.isEmpty || $0.hasText)
+        }
+    }
+
+    fileprivate func select(_ destination: MomentFilter) {
         guard filter != destination else { return }
-        if case .author(let id, _) = destination {
-            if case .author(let activeID, _) = filter, id == activeID { return }
+        if case .author(let id, _, _) = destination {
+            if case .author(let activeID, _, _) = filter, id == activeID { return }
             backFilter = filter
         }
         requestID = UUID()
@@ -114,53 +169,62 @@ private final class MomentTimeline: ObservableObject {
         requestID = id
         let scope = filter
         let currentPage = next ? page + 1 : 1
-        let after = next ? cursor : nil
+        var after = next ? cursor : nil
         loading = true
         error = ""
         defer { if requestID == id { loading = false } }
         do {
-            let slice = try await store.withAPI { api in
-                try await scope.page(api: api, viewer: session.userID, index: currentPage, cursor: after, size: pageSize)
-            }
-            guard requestID == id, !Task.isCancelled else { return }
+            let localFilter = scope.usesFeed && scope != .feed
+            let size = localFilter ? 50 : pageSize
             var seen = next ? Set(posts.map(\.id)) : Set<Int64>()
-            let unique = slice.rows.compactMap(Moment.init).filter { seen.insert($0.id).inserted }
-            let visible = unique.filter { !blocked.contains($0.author ?? 0) }
-            posts = next ? posts + visible : visible
-            page = currentPage
-            // Both totals are per-page. The merged feed also requires a fresh cursor.
-            cursor = slice.cursor
-            more = slice.rows.count == pageSize && !unique.isEmpty
-                && (scope != .feed || ((cursor ?? 0) > 0 && cursor != after))
+            // Bound the work for sparse filters. A filtered-out page is not the end of the feed.
+            for attempt in 0..<3 {
+                let start = after
+                let slice = try await store.withAPI { api in
+                    try await scope.page(api: api, viewer: session.userID, index: currentPage, cursor: start, size: size)
+                }
+                guard requestID == id, !Task.isCancelled, store.session?.token == session.token else { return }
+                let unique = slice.rows.compactMap(Moment.init).filter { seen.insert($0.id).inserted }
+                let visible = unique.filter {
+                    !blocked.contains($0.author ?? 0) && (!localFilter || scope.matches($0, viewer: session.userID))
+                }
+                let hasNext: Bool
+                if case .author(_, _, true) = scope {
+                    hasNext = false // The anchor card returns one collection without a paging parameter.
+                } else if scope.usesFeed {
+                    hasNext = slice.rows.count == size && (slice.cursor ?? 0) > 0 && slice.cursor != start
+                } else {
+                    hasNext = slice.rows.count == size && !unique.isEmpty
+                }
+                if localFilter, visible.isEmpty, hasNext, attempt < 2 {
+                    after = slice.cursor
+                    continue
+                }
+                posts = next ? posts + visible : visible
+                page = currentPage
+                cursor = slice.cursor
+                more = hasNext
+                break
+            }
         } catch {
             if requestID == id && !Task.isCancelled { self.error = store.message(error) }
         }
     }
 
-    func updateBlocks(_ store: KakaNativeStore) async {
-        let id = UUID()
-        blocksRequestID = id
-        guard let result = try? await store.withAPI({ try await $0.userBlockIds() }),
-              id == blocksRequestID, let ids = result.rows else { return }
-        let exclusions = Set(ids.compactMap { KakaRemoteClient.userID(($0 as? KakaMemberFields)?["userId"] ?? $0) })
-        guard exclusions.count == ids.count else { return }
+    func applyBlocks(_ exclusions: Set<Int64>) {
+        guard exclusions != blocked else { return }
         blocked = exclusions
         posts.removeAll { exclusions.contains($0.author ?? 0) }
+        if case .author(let id, _, _) = filter, exclusions.contains(id) { back() }
     }
 
-    func hide(_ author: Int64) {
-        blocksRequestID = UUID()
-        blocked.insert(author)
-        posts.removeAll { $0.author == author }
-    }
-
-    func changed(_ post: Moment, to replacement: Moment?) {
+    fileprivate func changed(_ post: Moment, to replacement: Moment?) {
         guard let index = posts.firstIndex(where: { $0.id == post.id }) else { return }
         if let replacement { posts[index] = replacement }
         else { posts.remove(at: index) }
     }
 
-    func like(_ post: Moment, in store: KakaNativeStore) async {
+    fileprivate func like(_ post: Moment, in store: KakaNativeStore) async {
         guard !post.isOfficial, !loading, pendingLikes.insert(post.id).inserted else { return }
         defer { pendingLikes.remove(post.id) }
         do {
@@ -174,12 +238,105 @@ private final class MomentTimeline: ObservableObject {
 }
 
 @MainActor
+struct VavaHostMoments: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ObservedObject var timeline: MomentTimeline
+    @State private var selected: Moment?
+    @State private var expanded = false
+
+    var body: some View {
+        let posts = timeline.posts
+        if !posts.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    KakaSectionHeading("Moments")
+                    Spacer(minLength: 0)
+                    if posts.count > 3 {
+                        Button { expanded.toggle() } label: {
+                            Text(expanded ? "Show less" : "See all")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(KakaTheme.accent)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(KakaPressStyle())
+                    }
+                }
+                let visible = posts.prefix(expanded ? posts.count : 3)
+                if !textSize.isAccessibilitySize, posts.allSatisfy({ !$0.photos.isEmpty }) {
+                    let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: min(3, visible.count))
+                    LazyVGrid(columns: columns, spacing: 6) {
+                        ForEach(visible) { post in
+                            Button { selected = post } label: {
+                                thumbnail(post).aspectRatio(visible.count == 1 ? 1.65 : 1, contentMode: .fit)
+                            }
+                            .buttonStyle(KakaPressStyle())
+                            .accessibilityLabel(post.caption.isEmpty ? "Photo post" : post.caption)
+                            .accessibilityValue(post.data.dateLabel("createTime"))
+                        }
+                    }
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(visible) { post in
+                            postRow(post)
+                                .overlay(alignment: .bottom) {
+                                    if post.id != visible.last?.id { KakaTheme.line.frame(height: 0.5) }
+                                }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
+            }
+            .sheet(item: $selected) { post in
+                MomentThread(original: post, timeline: timeline)
+            }
+        }
+    }
+
+    private func thumbnail(_ post: Moment) -> some View {
+        KakaTheme.control
+            .overlay {
+                KakaNativeImage(asset: "line-photo.png", remote: post.photos.first).scaledToFill()
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+            .accessibilityHidden(true)
+    }
+
+    private func postRow(_ post: Moment) -> some View {
+        let text = post.caption.isEmpty ? post.data.string("title") : post.caption
+        return Button { selected = post } label: {
+            HStack(spacing: 12) {
+                if !post.photos.isEmpty && !textSize.isAccessibilitySize {
+                    thumbnail(post).frame(width: 68, height: 68)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: text.isEmpty ? "Photo post" : text)
+                        .font(.body).lineLimit(textSize.isAccessibilitySize ? nil : 3)
+                    let date = post.data.dateLabel("createTime")
+                    if !date.isEmpty { Text(date).font(.caption).foregroundStyle(KakaTheme.muted) }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                KakaGlyph("next", size: 15).foregroundStyle(KakaTheme.muted)
+            }
+            .padding(.vertical, 12)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KakaPressStyle())
+    }
+}
+
+@MainActor
 struct VavaMoments: View {
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var timeline = MomentTimeline()
     @State private var selected: Moment?
+    @State private var profile: MomentAuthor?
     @State private var composing = false
     @State private var draft = MomentDraft()
     @State private var config: KakaV2API.MomentsPublishConfigResult?
@@ -218,29 +375,43 @@ struct VavaMoments: View {
         .frame(maxWidth: 620)
         .frame(maxWidth: .infinity)
         .foregroundStyle(KakaTheme.ink)
-        .task(id: timeline.filter) { await timeline.load(store) }
+        .task(id: timeline.filter) {
+            timeline.applyBlocks(store.blockedMemberIDs)
+            // A full-screen thread can temporarily remove the feed from the view hierarchy.
+            if timeline.posts.isEmpty { await timeline.load(store) }
+        }
+        .onChange(of: store.blockedMemberIDs) { ids in
+            timeline.applyBlocks(ids)
+        }
         .task(id: visible) {
             guard visible else { return }
             await loadConfig()
-            await timeline.updateBlocks(store)
+            await store.refreshBlockedMembers()
         }
         .sheet(isPresented: $composing) {
             MomentComposer(draft: $draft, allowsPosting: config?.publishEnabled == true,
                            allowsImages: config?.imageUploadEnabled == true) {
                 composing = false
-                store.notify("Posted to My posts.")
+                store.notify("Moment posted.")
                 if timeline.filter == .mine { Task { await timeline.load(store) } }
                 else { timeline.select(.mine) }
             }
         }
-        .sheet(item: $selected) { post in
+        .fullScreenCover(item: $selected) { post in
             MomentThread(original: post, timeline: timeline)
+        }
+        .fullScreenCover(item: $profile) { author in
+            VavaMemberDetail(member: author.member) {
+                guard let viewer = store.session?.userID, !store.blockedMemberIDs.contains(author.id) else { return }
+                let filter = MomentFilter.author(author.id, author.member.name, isHost: author.isHost)
+                timeline.select(author.id == viewer ? .mine : filter)
+            }
         }
     }
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            if case .author(_, let name) = timeline.filter {
+            if case .author(_, let name, _) = timeline.filter {
                 Button { timeline.back() } label: {
                     KakaGlyph("next", size: 18).rotationEffect(.degrees(180)).frame(width: 44, height: 44)
                 }
@@ -282,18 +453,22 @@ struct VavaMoments: View {
     private func postCard(_ post: Moment) -> some View {
         let photos = post.photos
         return VStack(alignment: .leading, spacing: 10) {
-            MomentHeader(post: post, onBlock: timeline.hide) {
-                if let id = post.author, id > 0 {
-                    timeline.select(id == store.session?.userID ? .mine : .author(id, post.name))
-                }
-            }
-            if !post.caption.isEmpty || !post.data.string("title").isEmpty {
+            MomentHeader(post: post) { profile = $0 }
+            if post.hasText || !photos.isEmpty {
                 Button { selected = post } label: {
-                    MomentText(post: post, expanded: false)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if post.hasText { MomentText(post: post, expanded: false) }
+                        if !photos.isEmpty { MomentPhotoGrid(urls: photos) }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(KakaPressStyle())
+                .accessibilityLabel([post.data.string("title"), post.caption,
+                                     photos.isEmpty ? "" : (photos.count == 1 ? "1 photo" : "\(photos.count) photos")]
+                    .filter { !$0.isEmpty }.joined(separator: ", "))
+                .accessibilityHint("Opens the full post")
             }
-            if !photos.isEmpty { MomentPhotos(urls: photos) }
             if let roomID = post.liveID, roomID > 0 {
                 roomButton(id: roomID, voice: false)
             } else if let roomID = post.partyID, roomID > 0 {
@@ -303,7 +478,14 @@ struct VavaMoments: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 14).padding(.bottom, 5)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background {
+            // Fill the gaps without putting a tap gesture around the other controls.
+            Button { selected = post } label: {
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(KakaTheme.surface)
+            }
+            .buttonStyle(KakaPressStyle())
+            .accessibilityHidden(true)
+        }
     }
 
     private func postActions(_ post: Moment) -> some View {
@@ -334,7 +516,6 @@ struct VavaMoments: View {
         .buttonStyle(KakaPressStyle())
         .foregroundStyle(KakaTheme.muted)
         .animation(reduceMotion ? nil : .spring(response: 0.29, dampingFraction: 0.74), value: post.liked)
-        .disabled(pending)
     }
 
     private func roomButton(id: Int64, voice: Bool) -> some View {
@@ -361,7 +542,7 @@ struct VavaMoments: View {
         defer { openingRoom = false }
         do {
             let room = try await store.resolveRoom(id: id, voice: voice)
-            guard visible, timeline.filter == filter, !store.hasOpenSheet, !composing, selected == nil,
+            guard visible, timeline.filter == filter, !store.hasOpenSheet, !composing, selected == nil, profile == nil,
                   store.session?.token == token else { return }
             guard let room, !store.isHidden(room.id), !store.isLiveEnded(room) else { store.notify("This room is unavailable."); return }
             if !room.awaitingVoiceDetails { store.remember([room]) }
@@ -379,6 +560,10 @@ struct VavaMoments: View {
             Text(timeline.error).font(.subheadline).foregroundStyle(KakaTheme.liveAccent)
             KakaStudioButton(title: "Try again") { Task { await timeline.load(store, next: timeline.retryNext) } }
         } else if timeline.more {
+            if timeline.posts.isEmpty {
+                Text("No matching posts in this part of the feed.")
+                    .font(.subheadline).foregroundStyle(KakaTheme.muted)
+            }
             KakaStudioButton(title: "More posts") { Task { await timeline.load(store, next: true) } }
         } else if timeline.posts.isEmpty {
             VStack(spacing: 14) {
@@ -411,25 +596,39 @@ struct VavaMoments: View {
     }
 }
 
+private struct MomentAuthorLink<Label: View>: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    let fields: KakaMemberFields
+    let open: (MomentAuthor) -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        if let author = MomentAuthor(fields), store.session != nil, !store.blockedMemberIDs.contains(author.id) {
+            Button {
+                guard !store.blockedMemberIDs.contains(author.id) else { return }
+                open(author)
+            } label: {
+                label().frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(KakaPressStyle())
+            .accessibilityHint("Opens this person’s profile")
+        } else {
+            label()
+        }
+    }
+}
+
 private struct MomentHeader: View {
     let post: Moment
-    let onBlock: (Int64) -> Void
-    var onAuthor: (() -> Void)? = nil
+    let onAuthor: (MomentAuthor) -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            if let onAuthor, (post.author ?? 0) > 0 {
-                Button(action: onAuthor) { identity }.buttonStyle(KakaPressStyle())
-                    .accessibilityHint("View posts by this person")
-            } else {
-                identity
-            }
-            Spacer(minLength: 0)
-            if let author = post.author, !post.isOfficial {
-                VavaSafetyButton(userID: author, name: post.name, context: "Post #\(post.id)") {
-                    onBlock(author)
-                }
-            }
+            MomentAuthorLink(fields: post.data, open: onAuthor) { identity }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            VavaSafetyButton(userID: post.author, name: post.name, context: "Post #\(post.id)",
+                             subject: "post", portrait: post.data.picture("icon"),
+                             preview: post.caption.isEmpty ? post.data.string("title") : post.caption)
         }
     }
 
@@ -493,26 +692,28 @@ private struct MomentCount: View {
     }
 }
 
-private struct MomentPhotos: View {
+private struct MomentPhotoGrid: View {
     let urls: [URL]
-    @State private var album: KakaPhotoAlbum?
+    var openPhoto: ((Int) -> Void)? = nil
 
     var body: some View {
         let count = urls.count == 1 ? 1 : ([2, 4].contains(urls.count) ? 2 : 3)
         let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: count)
         LazyVGrid(columns: columns, spacing: 4) {
             ForEach(Array(urls.enumerated()), id: \.element) { index, url in
-                Button { album = KakaPhotoAlbum(images: urls, start: index) } label: {
-                    Color.clear.aspectRatio(count == 1 ? 1.12 : 1, contentMode: .fit)
-                        .overlay { KakaNativeImage(asset: "line-photo.png", remote: url).scaledToFill() }
-                        .clipped().contentShape(Rectangle())
+                let image = Color.clear.aspectRatio(count == 1 ? 1.12 : 1, contentMode: .fit)
+                    .overlay { KakaNativeImage(asset: "line-photo.png", remote: url).scaledToFill() }
+                    .clipped().contentShape(Rectangle())
+                if let openPhoto {
+                    Button { openPhoto(index) } label: { image }
+                        .buttonStyle(KakaPressStyle())
+                        .accessibilityLabel("View photo \(index + 1) of \(urls.count)")
+                } else {
+                    image.accessibilityHidden(true)
                 }
-                .buttonStyle(KakaPressStyle())
-                .accessibilityLabel("View photo \(index + 1) of \(urls.count)")
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .fullScreenCover(item: $album) { KakaPhotoViewer(album: $0) }
     }
 }
 
@@ -550,6 +751,8 @@ private struct MomentComposer: View {
     @State private var feedback = ""
     @State private var excerpts: [VavaVerseExcerpt] = []
     @State private var choosingVerse = false
+    @State private var recommendation: KakaStudioWalletView.Recommendation?
+    @State private var showingWallet = false
     @State private var discard = false
 
     private var busy: Bool { !working.isEmpty }
@@ -581,6 +784,12 @@ private struct MomentComposer: View {
             } else if !feedback.isEmpty {
                 Text(feedback).font(.subheadline).foregroundStyle(KakaTheme.liveAccent)
                     .accessibilityAddTraits(.updatesFrequently)
+                if recommendation != nil {
+                    KakaStudioButton(title: "View diamond packs", icon: "line-wallet.png") {
+                        focused = false
+                        showingWallet = true
+                    }
+                }
             }
             KakaStudioButton(title: "Post", icon: "line-send.png", emphasis: true) {
                 Task { await publish() }
@@ -592,6 +801,7 @@ private struct MomentComposer: View {
                         KakaStudioButton(title: "Keep editing") { discard = false }
                         KakaStudioButton(title: "Discard draft", icon: "line-trash.png") {
                             draft = MomentDraft()
+                            recommendation = nil
                             feedback = ""
                             discard = false
                         }
@@ -607,6 +817,12 @@ private struct MomentComposer: View {
         .interactiveDismissDisabled(busy)
         .disabled(busy)
         .onAppear { excerpts = VavaVerseExcerpt.choices(in: store.record) }
+        .sheet(isPresented: $showingWallet, onDismiss: {
+            recommendation = nil
+            feedback = "Your draft is saved here. Post again when you’re ready."
+        }) {
+            KakaStudioWalletView(recommendation: recommendation)
+        }
         .sheet(isPresented: $choosingVerse) {
             KakaStudioSheet(title: "Choose four bars") {
                 ForEach(excerpts) { excerpt in
@@ -726,6 +942,7 @@ private struct MomentComposer: View {
         guard canPost, let token = store.session?.token else { return }
         focused = false
         working = "Posting…"
+        recommendation = nil
         feedback = ""
         defer { working = "" }
         let photos = draft.photos
@@ -734,11 +951,16 @@ private struct MomentComposer: View {
                 try await $0.momentsCreate(textContent: draft.trimmed, imgUrls: photos.isEmpty ? nil : photos,
                                            displayRange: draft.audience.rawValue)
             }
+            guard store.session?.token == token else { return }
             if result.published == true {
                 draft = MomentDraft()
                 published()
-            } else if let level = result.targetLevel {
+            } else if let level = result.targetLevel, level > 0 {
                 feedback = "Posting unlocks at level \(level). Your draft is still here."
+                if let id = result.recommendBatchNo, !id.isEmpty, let diamonds = result.recommendDiamondNum,
+                   diamonds > 0, (result.currentLevel ?? 0) < level {
+                    recommendation = .init(id: id, diamonds: diamonds)
+                }
             } else if let valid = result.validImgUrls, photos.contains(where: { !valid.contains($0) }) {
                 draft.photos = photos.filter { valid.contains($0) }
                 feedback = "Photos that didn’t pass review were removed. Check your post before trying again."
@@ -757,8 +979,8 @@ private struct MomentComposer: View {
 private struct MomentComment: Identifiable {
     let id: Int64
     let data: KakaMemberFields
-    var author: Int64? { data.number("userId") }
-    var name: String { data.string("nickname") }
+    var author: Int64? { KakaRoomFields.id(data, keys: ["userId"]) }
+    var name: String { data.string("nickname").isEmpty ? "Vava member" : data.string("nickname") }
     var replies: [MomentComment] {
         var seen = Set<Int64>()
         return (data["subComments"] as? [KakaMemberFields] ?? []).compactMap(MomentComment.init)
@@ -779,6 +1001,8 @@ private struct MomentThread: View {
     let original: Moment
     @ObservedObject var timeline: MomentTimeline
     @State private var detail: Moment?
+    @State private var profile: MomentAuthor?
+    @State private var album: KakaPhotoAlbum?
     @State private var comments: [MomentComment] = []
     @State private var page = 0
     @State private var more = false
@@ -786,26 +1010,35 @@ private struct MomentThread: View {
     @State private var replyingTo: MomentComment?
     @FocusState private var focused: Bool
     @State private var error = ""
-    @State private var busy = false
+    @State private var loading = false
+    @State private var writing = false
     @State private var confirming = false
     @State private var sharing = false
     private let size = 20
 
+    private var busy: Bool { loading || writing }
     private var post: Moment { detail ?? original }
     private var allowsComments: Bool { !original.isOfficial && !post.isOfficial }
     private var content: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSend: Bool { !content.isEmpty && content.utf16.count <= 900 && !busy && allowsComments }
 
     var body: some View {
-        KakaRoomSheet(title: "Post", locked: busy, art: .studio) {
-            MomentHeader(post: post, onBlock: { author in
-                timeline.hide(author)
-                dismiss()
-            })
-            MomentText(post: post, expanded: true).textSelection(.enabled)
-            if !post.photos.isEmpty { MomentPhotos(urls: post.photos) }
+        VavaSheetFrame {
+            VavaSheetHeader(title: "Post", art: .studio, locked: writing,
+                            compact: true, showsBackButton: true) { EmptyView() }
+        } content: {
+            MomentHeader(post: post, onAuthor: openProfile)
+            if post.hasText { MomentText(post: post, expanded: true).textSelection(.enabled) }
+            let photos = post.photos
+            if !photos.isEmpty {
+                MomentPhotoGrid(urls: photos) { index in
+                    focused = false
+                    album = KakaPhotoAlbum(images: photos, start: index, author: post.author,
+                                           name: post.name, postID: post.id)
+                }
+            }
             if let detail, let author = detail.author, author == store.session?.userID {
-                ownerTools
+                ownerTools.disabled(busy)
             }
             if busy { KakaRhythmProgress(title: "Updating post") }
             if !error.isEmpty {
@@ -820,10 +1053,29 @@ private struct MomentThread: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if allowsComments && detail != nil && !confirming { commentField }
         }
-        .disabled(busy)
-        .interactiveDismissDisabled(busy)
-        .task { await reload() }
+        .disabled(writing)
+        .interactiveDismissDisabled(writing)
+        .task {
+            if detail == nil || (allowsComments && page == 0) { await reload() }
+        }
+        .onChange(of: store.blockedMemberIDs) { _ in
+            if profile == nil, album == nil { checkAuthors() }
+        }
+        .fullScreenCover(item: $profile, onDismiss: checkAuthors) { author in
+            VavaMemberDetail(member: author.member)
+        }
+        .fullScreenCover(item: $album, onDismiss: checkAuthors) { KakaPhotoViewer(album: $0) }
         .sheet(isPresented: $sharing) { KakaRoomSharing(text: post.caption) }
+    }
+
+    private func openProfile(_ author: MomentAuthor) {
+        focused = false
+        profile = author
+    }
+
+    private func checkAuthors() {
+        if let author = replyingTo?.author, store.blockedMemberIDs.contains(author) { replyingTo = nil }
+        if let author = post.author, store.blockedMemberIDs.contains(author) { dismiss() }
     }
 
     @ViewBuilder private var ownerTools: some View {
@@ -841,9 +1093,11 @@ private struct MomentThread: View {
                         sharing = true
                     }
                 }
-                KakaStudioButton(title: "Delete", icon: "line-trash.png") {
-                    focused = false
-                    confirming = true
+                if KakaServiceBridge.supports(.momentsDelete) {
+                    KakaStudioButton(title: "Delete", icon: "line-trash.png") {
+                        focused = false
+                        confirming = true
+                    }
                 }
             }
         }
@@ -852,16 +1106,16 @@ private struct MomentThread: View {
     @ViewBuilder private var discussion: some View {
         KakaTheme.line.frame(height: 0.5)
         Text("Comments").font(.headline)
-        if comments.isEmpty && !busy && error.isEmpty {
+        if !comments.contains(where: { !store.blockedMemberIDs.contains($0.author ?? 0) }) && !busy && error.isEmpty {
             Text("Be the first to reply.").font(.subheadline).foregroundStyle(KakaTheme.muted)
         }
         LazyVStack(alignment: .leading, spacing: 16) {
             ForEach(comments) { comment in
-                if !timeline.blocked.contains(comment.author ?? 0) {
+                if !store.blockedMemberIDs.contains(comment.author ?? 0) {
                     VStack(alignment: .leading, spacing: 6) {
                         commentRow(comment, topLevel: true)
                         ForEach(comment.replies) { reply in
-                            if !timeline.blocked.contains(reply.author ?? 0) {
+                            if !store.blockedMemberIDs.contains(reply.author ?? 0) {
                                 commentRow(reply, topLevel: false).padding(.leading, 30)
                             }
                         }
@@ -869,16 +1123,33 @@ private struct MomentThread: View {
                 }
             }
         }
-        if more { KakaStudioButton(title: "More comments") { Task { await reload(next: true) } } }
+        if more {
+            KakaStudioButton(title: "More comments") { Task { await reload(next: true) } }.disabled(busy)
+        }
     }
 
     private func commentRow(_ comment: MomentComment, topLevel: Bool) -> some View {
-        HStack(alignment: .top, spacing: 9) {
-            KakaPortrait(url: comment.data.picture("icon"), size: topLevel ? 34 : 28)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(comment.name).font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
+        let portrait = comment.data.picture("icon")
+        let side: CGFloat = topLevel ? 34 : 28
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 9) {
+                MomentAuthorLink(fields: comment.data, open: openProfile) {
+                    HStack(spacing: 9) {
+                        KakaPortrait(url: portrait, size: side)
+                        Text(comment.name).font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VavaSafetyButton(userID: comment.author, name: comment.name,
+                                 context: "Post #\(post.id), comment #\(comment.id)",
+                                 subject: topLevel ? "comment" : "reply", portrait: portrait,
+                                 preview: comment.data.string("commentContent"), placement: .inline)
+            }
+            .frame(minHeight: 44)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(comment.data.string("commentContent")).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     Text(comment.data.dateLabel("createTime")).font(.caption)
                     if topLevel {
                         Button {
@@ -888,16 +1159,10 @@ private struct MomentThread: View {
                             Text("Reply").font(.subheadline.bold()).frame(minWidth: 44, minHeight: 44)
                         }.buttonStyle(KakaPressStyle())
                     }
-                }.foregroundStyle(KakaTheme.muted)
-            }
-            Spacer(minLength: 0)
-            if let author = comment.author {
-                VavaSafetyButton(userID: author, name: comment.name, context: "Post #\(post.id), comment #\(comment.id)") {
-                    timeline.hide(author)
-                    if author == post.author { dismiss() }
-                    if author == replyingTo?.author { replyingTo = nil }
                 }
+                .foregroundStyle(KakaTheme.muted)
             }
+            .padding(.leading, side + 9)
         }
     }
 
@@ -935,17 +1200,27 @@ private struct MomentThread: View {
 
     private func reload(next: Bool = false) async {
         guard !busy, !next || more else { return }
-        busy = true
+        loading = true
         error = ""
-        defer { busy = false }
+        defer { loading = false }
         do {
             if !next {
-                let result = try await store.withAPI { try await $0.momentsDetail(id: original.id) }
-                guard let fields = result.raw as? KakaMemberFields, var updated = Moment(fields),
-                      updated.id == original.id else { throw KakaAccountStore.Failure.rejected }
+                var updated = timeline.posts.first { $0.id == original.id } ?? original
+                if KakaServiceBridge.supports(.momentsDetail) {
+                    let result = try await store.withAPI { try await $0.momentsDetail(id: original.id) }
+                    guard let fields = result.raw as? KakaMemberFields, let fresh = Moment(fields),
+                          fresh.id == original.id else { throw KakaAccountStore.Failure.rejected }
+                    updated = fresh
+                }
+                if let author = original.author {
+                    guard updated.author == nil || updated.author == author else {
+                        throw KakaAccountStore.Failure.rejected
+                    }
+                    updated.data["userId"] = author
+                }
                 if original.isOfficial { updated.data["appId"] = "0" }
-                if let author = updated.author, timeline.blocked.contains(author) {
-                    timeline.hide(author)
+                if let author = updated.author, store.blockedMemberIDs.contains(author) {
+                    timeline.changed(original, to: nil)
                     dismiss()
                     return
                 }
@@ -972,7 +1247,7 @@ private struct MomentThread: View {
 
     private func send() async {
         guard canSend, detail != nil else { return }
-        busy = true
+        writing = true
         error = ""
         do {
             let response = try await store.withAPI {
@@ -980,21 +1255,28 @@ private struct MomentThread: View {
                                             parentCommentId: replyingTo?.id)
             }
             guard response.success == true else { throw KakaAccountStore.Failure.rejected }
+            if !KakaServiceBridge.supports(.momentsDetail),
+               var updated = timeline.posts.first(where: { $0.id == original.id }) ?? detail {
+                let count = max(0, updated.data.number("commentNum") ?? 0)
+                updated.data["commentNum"] = min(count, Int64.max - 1) + 1
+                detail = updated
+                timeline.changed(original, to: updated)
+            }
             text = ""
             replyingTo = nil
             focused = false
-            busy = false
+            writing = false
             await reload()
         } catch {
             self.error = store.message(error)
-            busy = false
+            writing = false
         }
     }
 
     private func delete() async {
         guard confirming, !busy, let owner = detail?.author, owner == store.session?.userID else { return }
-        busy = true
-        defer { busy = false }
+        writing = true
+        defer { writing = false }
         do {
             let response = try await store.withAPI { try await $0.momentsDelete(id: original.id) }
             guard response.success == true else { throw KakaAccountStore.Failure.rejected }

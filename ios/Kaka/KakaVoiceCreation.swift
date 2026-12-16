@@ -34,8 +34,7 @@ struct KakaVoiceCreation: View {
     @State private var ownedRoom: KakaNativeRoom?
     @State private var editingRoom = false
     @State private var selectedLayout: Int64?
-    @State private var suggestedLayoutLevel: Int64?
-    @State private var suggestedPacks = ""
+    @State private var recharge: KakaRoomLevelTarget?
     @State private var selectedLanguage = ""
     @State private var selectedBackground: Int64?
     @State private var name = ""
@@ -147,6 +146,11 @@ struct KakaVoiceCreation: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
                         .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                    if eligibility.minimumLevel > eligibility.level {
+                        KakaRoomButton(title: "View diamond pack") {
+                            recharge = KakaRoomLevelTarget(level: eligibility.minimumLevel)
+                        }
+                    }
                 } else {
                     form(eligibility)
                 }
@@ -180,6 +184,9 @@ struct KakaVoiceCreation: View {
         }
         .background(KakaStudioPresenterAnchor(presenter: presenter).allowsHitTesting(false).accessibilityHidden(true))
         .interactiveDismissDisabled(creating || verifying)
+        .sheet(item: $recharge) { target in
+            KakaRoomLevelCheckout(target: target) { await load() }
+        }
         .task { await load() }
         .onChange(of: name) { if $0.count > 20 { name = String($0.prefix(20)) } }
         .onChange(of: greeting) { if $0.count > 60 { greeting = String($0.prefix(60)) } }
@@ -318,26 +325,6 @@ struct KakaVoiceCreation: View {
     private func layoutChoices(_ eligibility: Eligibility) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             heading("Seat layout")
-            if let level = layouts.filter({ !eligibility.unlocks($0) }).map(\.minimumLevel).min(), level > 0 {
-                KakaRoomButton(title: "View packs for level \(level)") {
-                    suggestedLayoutLevel = level
-                }
-                .task(id: suggestedLayoutLevel) {
-                    guard suggestedLayoutLevel == level else { return }
-                    do {
-                        let options = try await store.withAPI { try await $0.payPartyRoomRecharge(roomTempLevel: String(level)) }
-                        let packs = (options.rows ?? []).compactMap { row -> Int64? in
-                            let channels = (row.raw as? KakaMemberFields)?["channels"] as? [KakaMemberFields] ?? []
-                            guard KakaCommerce.appleChannel(channels) != nil, let count = row.diamondNum, count > 0 else { return nil }
-                            return count
-                        }
-                        suggestedPacks = packs.isEmpty ? "No packs available." : packs.map { "\($0) diamonds" }.joined(separator: " · ")
-                    } catch {
-                        if !Task.isCancelled { suggestedPacks = store.message(error); suggestedLayoutLevel = nil }
-                    }
-                }
-                if !suggestedPacks.isEmpty { Text(suggestedPacks).font(.footnote).foregroundStyle(KakaTheme.muted) }
-            }
             if layouts.isEmpty {
                 Text("No voice layouts are available.").font(.subheadline).foregroundStyle(KakaTheme.muted)
             } else {
@@ -351,9 +338,10 @@ struct KakaVoiceCreation: View {
                                 : "Unlocks at level \(layout.minimumLevel)"
                             option(name: layout.name, detail: detail, image: layout.image,
                                    showsPreview: showsPreview, selected: selectedLayout == layout.id) {
-                                selectedLayout = layout.id
+                                if available { selectedLayout = layout.id }
+                                else { recharge = KakaRoomLevelTarget(level: layout.minimumLevel) }
                             }
-                            .disabled(!available)
+                            .accessibilityHint(available ? "Select layout" : "View the recommended diamond pack")
                         }
                     }
                 }
@@ -491,7 +479,9 @@ struct KakaVoiceCreation: View {
             if let selectedType, !roomTypes.contains(selectedType) { self.selectedType = nil }
             backgrounds = Self.backgrounds(backgroundRows)
             ownedRoom = previous
-            selectedLayout = allowedLayouts.first(where: entry.unlocks)?.id
+            if !allowedLayouts.contains(where: { $0.id == selectedLayout && entry.unlocks($0) }) {
+                selectedLayout = allowedLayouts.first(where: entry.unlocks)?.id
+            }
             profileCover = KakaRoomFields.url(KakaRoomFields.text(person, "icon", "avatar"))
             profileName = KakaRoomFields.text(person, "nickname", "nickName")
             if name.isEmpty, !profileName.isEmpty { name = String("\(profileName)’s Room".prefix(20)) }
@@ -650,5 +640,104 @@ struct KakaVoiceCreation: View {
             let name = KakaRoomFields.text(fields, "bgImgName")
             return Background(id: id, name: name.isEmpty ? "Background \(id)" : name, image: image)
         }
+    }
+}
+
+struct KakaRoomLevelTarget: Identifiable {
+    let level: Int64
+    var id: Int64 { level }
+}
+
+@MainActor
+struct KakaRoomLevelCheckout: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    let target: KakaRoomLevelTarget
+    let refresh: () async -> Void
+    @State private var offer: KakaCommerce.RoomOffer?
+    @State private var working = false
+    @State private var order: String?
+    @State private var message = ""
+    @State private var credited = false
+
+    var body: some View {
+        KakaRoomSheet(title: "Level \(target.level)", locked: working, art: .gift) {
+            if let offer {
+                Text("\(offer.diamonds) diamonds").font(.title2.bold())
+                Text("Your room options depend on your level after the purchase.")
+                    .font(.subheadline).foregroundStyle(KakaTheme.muted)
+                KakaStudioButton(title: "Buy for \(offer.price)", emphasis: true) {
+                    Task { await buy(offer) }
+                }
+                .disabled(working || order != nil)
+            } else if !working && order == nil && !credited {
+                KakaStudioButton(title: "Refresh offer") { Task { await load() } }
+            }
+            if working { KakaRhythmProgress(title: "Checking offer…") }
+            if !message.isEmpty {
+                Text(message).font(.subheadline).accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .interactiveDismissDisabled(working)
+        .task(id: store.session?.token) { await load() }
+        .task(id: order) { await track() }
+    }
+
+    private func load() async {
+        guard !working, order == nil, let session = store.session?.token else { return }
+        working = true
+        defer { working = false }
+        offer = nil
+        message = ""
+        do {
+            let result = try await KakaCommerce.shared.roomOffer(level: target.level, session: session)
+            guard !Task.isCancelled, store.session?.token == session else { return }
+            offer = result
+        } catch {
+            store.expireIfNeeded(error)
+            message = "No App Store offer is available right now."
+        }
+    }
+
+    private func buy(_ selected: KakaCommerce.RoomOffer) async {
+        guard !working, order == nil, !credited, let session = store.session?.token else { return }
+        working = true
+        defer { working = false }
+        do {
+            let number = try await KakaCommerce.shared.purchase(selected, session: session)
+            guard store.session?.token == session else { return }
+            offer = nil
+            message = "Waiting for the App Store…"
+            order = number
+        } catch {
+            store.expireIfNeeded(error)
+            offer = nil
+            message = store.message(error)
+        }
+    }
+
+    private func track() async {
+        guard let number = order, let session = store.session?.token else { return }
+        do {
+            while !Task.isCancelled, order == number, store.session?.token == session {
+                try await Task.sleep(nanoseconds: 1_500_000_000)
+                guard store.session?.token == session else { return }
+                switch try KakaCommerce.shared.checkout(number, session: session) {
+                case .waiting: continue
+                case .pending:
+                    message = "Waiting for approval or verification. You can close this screen."
+                    continue
+                case .cancelled: message = "Purchase cancelled."
+                case .failed: message = "Purchase failed."
+                case .approved:
+                    credited = true
+                    message = "Diamonds credited. Checking your room options…"
+                    await refresh()
+                    message = "Diamonds credited. Return to your room options to check your level."
+                }
+                order = nil
+                return
+            }
+        } catch is CancellationError { return }
+        catch { message = "Check your wallet for the latest purchase status." }
     }
 }

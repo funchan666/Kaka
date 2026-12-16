@@ -1,4 +1,4 @@
-"""Generate the native V2 client from the exported template HTML, without executing it."""
+"""Generate the iOS client from the template and original-name opiV2 HTML exports."""
 import html
 from pathlib import Path
 import re
@@ -49,6 +49,39 @@ def read(source):
         yield name, path, method, title, fields, parameters(tables.get("Response", ""))
     if not seen or len(seen) != source.count('<article '):
         raise ValueError("Unrecognized document layout")
+
+
+def production(source):
+    """Read the portal's original-name export. Never generate Swift from wire aliases."""
+    if '尚未发布别名' not in source:
+        raise ValueError("Use the original-name opiV2 snapshot, not the published wire document")
+
+    def fields(table):
+        result = []
+        for row in re.findall(r'<tr>(.*?)</tr>', table, re.S):
+            cells = [clean(c) for c in re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)]
+            if not cells:
+                continue
+            label, path, kind, required, _, _ = cells
+            path = path.removeprefix('$.')
+            key = path.rsplit('.', 1)[-1].split('[')[0]
+            if not re.fullmatch('[A-Za-z][A-Za-z0-9]*', key) or not label.startswith(key) or required not in ('是', '否'):
+                raise ValueError("Unrecognized opiV2 field")
+            result.append((key, path, kind, required == '是'))
+        return result
+
+    operations = {}
+    for article in re.findall(r'<article [^>]*>(.*?)</article>', source, re.S):
+        method = re.search(r'<span class="opi-method">(POST|GET)</span>', article)[1]
+        path = re.search(r'<code class="opi-path">(/_v2/[-a-zA-Z0-9/]+)</code>', article)[1]
+        tables = dict(re.findall(r'<h3 class="opi-subtitle">([^<]+)</h3>.*?<table[^>]*>(.*?)</table>', article, re.S))
+        if path in operations or (method == 'GET') != ('Query 参数' in tables) or '请求头' not in tables:
+            raise ValueError(path)
+        arguments = fields(tables.get('Query 参数' if method == 'GET' else '请求体', ''))
+        operations[path] = (method, arguments, fields(tables.get('响应 result', '')))
+    if not operations or len(operations) != source.count('<article '):
+        raise ValueError("Incomplete opiV2 document")
+    return operations
 
 
 def swift_type(name, kind):
@@ -259,7 +292,21 @@ def references(sources, name, path):
 
 
 def main():
+    if len(sys.argv) != 3:
+        raise SystemExit('Usage: import_kaka_api.py TEMPLATE.html ORIGINAL_OPI_V2.html')
     inventory = list(read(Path(sys.argv[1]).read_text(encoding='utf-8')))
+    current = production(Path(sys.argv[2]).read_text(encoding='utf-8'))
+    additions = set(current).difference(op[1] for op in inventory)
+    if additions:
+        raise ValueError(f'New routes require product scope review: {sorted(additions)}')
+    # Keep declarations for conditionally available features. Only paths in the
+    # published tenant configuration can actually reach the network.
+    for index, (name, path, method, title, _, _) in enumerate(inventory):
+        if path in current:
+            verb, args, response = current[path]
+            if verb != method:
+                raise ValueError(path)
+            inventory[index] = name, path, method, title, args, response
     # Only Apple and email can open a new Vava session.
     excluded = {'/_v2/auth/device/login', '/_v2/auth/login/quick',
                 '/_v2/party/room/getPartyCallGiftList', '/_v2/user/disturb',
@@ -267,25 +314,28 @@ def main():
     ops = [op for op in inventory if op[1] not in excluded and not op[1].startswith('/_v2/call/')]
     code = generate(ops)
     api = service(ops)
-    (ROOT/"ios/Kaka/KakaV2API.swift").write_text(api, encoding="utf-8")
+    available = [op for op in ops if op[1] in current]
     index = ['# Vava V2 请求索引', '',
-             f'源文档 {len(inventory)} 条。排除设备登录、快速登录、视频通话、拨号匹配和 Android 专用接口后，iOS 保留 {len(ops)} 条。', '',
-             '由 `tools/import_kaka_api.py` 读取 HTML 导出生成。星号表示必填。每行对应一个 Swift 请求构造方法，页面接入进度另见 [后端能力核对](BACKEND_COVERAGE.md)。四条测试路径和审核专用目录仅编入 Debug。',
+             f'正式文档 {len(current)} 条。排除设备登录、快速登录、视频通话、拨号匹配和 Android 专用接口后，iOS 保留 {len(available)} 条。另有 {len(ops)-len(available)} 条旧版声明，当前环境不调用。', '',
+             '由 `tools/import_kaka_api.py` 读取原模板与正式原名 HTML 快照生成。表中使用业务原名，正式映射由 Supabase 中转从 Secrets 读取。星号表示必填。每行对应一个 Swift 请求构造方法，页面接入进度另见 [后端能力核对](BACKEND_COVERAGE.md)。四条测试路径和审核专用目录仅编入 Debug。',
              '', '最后一列链接到各 Swift 文件中首个请求方法、路径或 Party 分发命令的引用，包含后台流程。排除生成的客户端、注释行和单独的枚举比较。仅客户端表示未找到业务引用。源码索引不代表已完成线上联调。',
              '', '| 接口 | 方法 | 原始路径 | Swift | 请求字段 | 引用位置 |', '| --- | --- | --- | --- | --- | --- |']
     sources = {p.stem: re.sub(r'(?m)^[ \t]*//.*$', '', p.read_text(encoding='utf-8'))
                for p in sorted((ROOT/'ios/Kaka').glob('*.swift'))
                if p.stem not in ('KakaV2API', 'KakaV2Request')}
     missing = []
-    for name, path, method, title, fields, _ in ops:
+    for name, path, method, title, fields, _ in available:
         args = '、'.join(f"`{f}{'*' if required else ''}`" for _, f, _, required in fields)
         status = references(sources, name, path)
         if status.endswith('仅客户端'):
             missing.append(path)
         index.append(f'| {title} | {method} | `{path}` | `{name}` | {args or "无"} | {status} |')
+    index.extend(['', '## 正式文档未提供的旧版声明', ''])
+    index.extend(f'- `{path}` {title}' for _, path, _, title, *_ in ops if path not in current)
+    (ROOT/'ios/Kaka/KakaV2API.swift').write_text(api, encoding='utf-8')
     (ROOT/'ios/Kaka/KakaV2Request.swift').write_text(code, encoding='utf-8')
     (ROOT/'docs/V2_REQUESTS.md').write_text('\n'.join(index) + '\n', encoding='utf-8')
-    print(f"Imported {len(ops)} methods, {len(missing)} without source references")
+    print(f"Imported {len(available)} current methods, {len(missing)} without source references")
     if missing:
         print(*missing, sep="\n")
 

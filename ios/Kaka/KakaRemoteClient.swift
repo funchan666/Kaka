@@ -3,7 +3,7 @@ import CoreFoundation
 import CryptoKit
 import Foundation
 
-/// Implements the two service wire formats. Session and token ownership stay in the account actor.
+/// Sends the original V2 contract to the gateway. The account actor owns all session state.
 struct KakaRemoteClient: Sendable {
     enum Fault: Error {
         case configuration
@@ -19,15 +19,12 @@ struct KakaRemoteClient: Sendable {
     }
 
     struct Configuration: Decodable, Sendable {
-        let appId: String
-        let origin: URL
-        let aesKey: String
-        let aesIv: String
-        let socketAesKey: String?
+        let relayURL: URL
+        let publishableKey: String
+        // Stable tenant identity keeps existing sessions, drafts and unfinished purchases isolated.
+        let scope: String
 
-        var scope: String {
-            Self.digest("\(origin.absoluteString)\u{0}\(appId)").map { String(format: "%02x", $0) }.joined()
-        }
+        static let current: Configuration? = try? load()
 
         func workspaceID(for userID: Int64) -> UUID {
             var bytes = Array(Self.digest("\(scope)\u{0}\(userID)").prefix(16))
@@ -37,66 +34,87 @@ struct KakaRemoteClient: Sendable {
                                bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
         }
 
-        private static func digest(_ value: String) -> SHA256.Digest {
+        fileprivate static func digest(_ value: String) -> SHA256.Digest {
             SHA256.hash(data: Data(value.utf8))
         }
 
-        static func load() throws -> Self {
+        private static func load() throws -> Self {
             guard let file = Bundle.main.url(forResource: "KakaService.private", withExtension: "json"),
                   let data = try? Data(contentsOf: file),
                   let value = try? JSONDecoder().decode(Self.self, from: data),
-                  value.appId.range(of: #"^[-_A-Za-z0-9]+$"#, options: .regularExpression) != nil,
-                  KakaRemoteClient.isHTTPS(value.origin), value.origin.query == nil else {
+                  KakaRemoteClient.isHTTPS(value.relayURL), value.relayURL.port == nil,
+                  value.relayURL.host?.hasSuffix(".supabase.co") == true,
+                  value.relayURL.path == "/functions/v1/vava-gateway", value.relayURL.query == nil,
+                  value.publishableKey.range(of: #"^sb_publishable_[A-Za-z0-9_-]{25,}$"#, options: .regularExpression) != nil,
+                  value.scope.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
                 throw Fault.configuration
             }
             return value
         }
     }
 
+    struct Service: Sendable {
+        let origin: URL
+        let appId: String
+        let available: Set<String>
+
+        init(_ raw: Any?, scope: String) throws {
+            guard let fields = raw as? [String: Any],
+                  let address = fields["origin"] as? String, let origin = URL(string: address),
+                  KakaRemoteClient.isHTTPS(origin), origin.query == nil, origin.path.isEmpty || origin.path == "/",
+                  let appId = fields["appId"] as? String, !appId.isEmpty,
+                  let paths = fields["available"] as? [String], paths.contains(KakaV2Path.configOpen.rawValue)
+            else { throw Fault.response }
+            let digest = Configuration.digest("\(address)\u{0}\(appId)").map { String(format: "%02x", $0) }.joined()
+            guard digest == scope else { throw Fault.configuration }
+            self.origin = origin
+            self.appId = appId
+            self.available = Set(paths)
+        }
+    }
+
+    // An address and its key must come from the same validated configuration response.
+    struct Heartbeat: Sendable {
+        fileprivate let socket: URL
+        fileprivate let key: String
+    }
+
     struct Runtime: Sendable {
+        let service: Service
         #if DEBUG
         let reviewCatalog: Bool
         #endif
         let rtcAppID: String
         let messagingAppKey: String?
         let messagingNoticeAccount: String?
-        fileprivate let socket: URL?
-        fileprivate let socketKey: String?
+        var heartbeat: Heartbeat?
         fileprivate let media: MediaDirectory?
 
-        init(startup: [String: Any], fallbackSocketKey: String?) throws {
+        init(startup: [String: Any], scope: String) throws {
+            service = try Service(startup["_service"], scope: scope)
             #if DEBUG
             reviewCatalog = KakaRemoteClient.userID(startup["targetFlag"]) == 0
             #endif
-            if let plan = startup["runtimeConfig"] as? [String: Any] {
-                guard let rtc = plan["rtcAppId"] as? String, !rtc.isEmpty,
-                      let im = plan["imAppKey"] as? String, !im.isEmpty,
-                      let notice = plan["noticeAccount"] as? String, (1...128).contains(notice.utf8.count),
-                      let address = plan["socketUrl"] as? String, let url = URL(string: address),
-                      url.scheme?.lowercased() == "wss", url.host != nil, url.user == nil, url.password == nil,
-                      let base = plan["sapiBaseUrl"] as? String, let sapi = URL(string: base),
-                      KakaRemoteClient.isHTTPS(sapi),
-                      (plan["sapiAesKey"] as? String)?.utf8.count == 16,
-                      (plan["sapiAesIv"] as? String)?.utf8.count == 16 else { throw Fault.response }
-                rtcAppID = rtc
-                messagingAppKey = im
-                messagingNoticeAccount = notice
-                socket = url
-                socketKey = fallbackSocketKey
-                media = MediaDirectory(startup["cdnDomainConfig"])
-                return
+            guard let plan = startup["runtimeConfig"] as? [String: Any],
+                  let rtc = plan["rtcAppId"] as? String, !rtc.isEmpty,
+                  let im = plan["imAppKey"] as? String, !im.isEmpty,
+                  let notice = plan["noticeAccount"] as? String, (1...128).contains(notice.utf8.count),
+                  let address = plan["socketUrl"] as? String, let url = URL(string: address),
+                  url.scheme?.lowercased() == "wss", url.host != nil, url.user == nil, url.password == nil,
+                  let base = plan["sapiBaseUrl"] as? String, let sapi = URL(string: base),
+                  KakaRemoteClient.isHTTPS(sapi),
+                  (plan["sapiAesKey"] as? String)?.utf8.count == 16,
+                  (plan["sapiAesIv"] as? String)?.utf8.count == 16 else { throw Fault.response }
+            rtcAppID = rtc
+            messagingAppKey = im
+            messagingNoticeAccount = notice
+            // Only an explicit socket key can authorize the Party heartbeat.
+            if url.host?.isEmpty == false, url.fragment == nil,
+               let key = plan["socketAesKey"] as? String, key.utf8.count == 16,
+               !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                heartbeat = Heartbeat(socket: url, key: key)
             }
-            guard let plan = startup["liveConsolePlan"] as? [String: Any],
-                  let rtcAppID = plan["relayAppTag"] as? String, !rtcAppID.isEmpty else {
-                throw Fault.response
-            }
-            self.rtcAppID = rtcAppID
-            messagingAppKey = plan["consoleCipher"] as? String
-            let notice = (plan["bulletinLedger"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            messagingNoticeAccount = notice.flatMap { (1...128).contains($0.utf8.count) ? $0 : nil }
-            socket = (plan["relayAddress"] as? String).flatMap(URL.init(string:))
-            socketKey = plan["socketAesKey"] as? String ?? fallbackSocketKey
-            media = MediaDirectory(startup["studioDomain"])
+            media = MediaDirectory(startup["cdnDomainConfig"])
         }
     }
 
@@ -112,7 +130,7 @@ struct KakaRemoteClient: Sendable {
             "nebulaGallery", "mediaList", "photoList", "icon", "avatar", "url", "picUrl", "backgroundImgUrl",
             "giftImg", "giftSmallImg", "giftIcon", "giftSvga", "playUrl", "privateUrl", "headFrame", "cardFrame",
             "chatBubble", "medalImageUrl", "imgUrls", "picList", "avatarUrl", "itemImg", "iconUrl",
-            "levelIcon", "clubAvatar", "roomCoverUrl", "leftAvatar", "rightAvatar", "coverImg"
+            "levelIcon", "clubAvatar", "roomCoverUrl", "leftAvatar", "rightAvatar", "coverImg", "coverVideoUrl"
         ]
 
         init?(_ raw: Any?) {
@@ -151,78 +169,39 @@ struct KakaRemoteClient: Sendable {
         }
     }
 
-    fileprivate struct AES: Sendable {
-        let key: Data
-        let iv: Data?
-
-        init(key: String, iv: String?) throws {
-            self.key = Data(key.utf8)
-            self.iv = iv.map { Data($0.utf8) }
-            guard self.key.count == kCCKeySizeAES128,
-                  self.iv.map({ $0.count == kCCBlockSizeAES128 }) != false else {
-                throw Fault.configuration
-            }
-        }
-
-        func encrypt(_ input: Data) throws -> Data {
-            try transform(input, operation: CCOperation(kCCEncrypt))
-        }
-
-        func decryptHex(_ string: String) throws -> Data {
-            let hex = Array(string.utf8)
-            guard !hex.isEmpty, hex.count % (2 * kCCBlockSizeAES128) == 0 else { throw Fault.response }
-            let bytes = try stride(from: 0, to: hex.count, by: 2).map { index -> UInt8 in
-                guard let high = Self.hexDigit(hex[index]), let low = Self.hexDigit(hex[index + 1]) else {
-                    throw Fault.response
-                }
-                return high << 4 | low
-            }
-            return try transform(Data(bytes), operation: CCOperation(kCCDecrypt))
-        }
-
-        private static func hexDigit(_ value: UInt8) -> UInt8? {
-            switch value {
-            case 48...57: return value - 48
-            case 65...70: return value - 55
-            case 97...102: return value - 87
-            default: return nil
-            }
-        }
-
-        private func transform(_ input: Data, operation: CCOperation) throws -> Data {
-            var written = 0
-            let size = input.count + kCCBlockSizeAES128
-            let vector = iv ?? Data()
-            let options = CCOptions(kCCOptionPKCS7Padding | (iv == nil ? kCCOptionECBMode : 0))
-            var output = Data(count: size)
-            let status = output.withUnsafeMutableBytes { outputBytes in
-                input.withUnsafeBytes { inputBytes in
-                    key.withUnsafeBytes { keyBytes in
-                        vector.withUnsafeBytes { ivBytes in
-                            CCCrypt(operation, CCAlgorithm(kCCAlgorithmAES), options,
-                                    keyBytes.baseAddress, key.count, iv == nil ? nil : ivBytes.baseAddress,
-                                    inputBytes.baseAddress, input.count, outputBytes.baseAddress, size, &written)
-                        }
-                    }
+    // Party uses its own WebSocket authentication format, independent of the HTTP gateway.
+    private static func heartbeatCiphertext(_ input: Data, secret: String) throws -> Data {
+        let key = Data(secret.utf8)
+        guard key.count == kCCKeySizeAES128 else { throw Fault.configuration }
+        var written = 0
+        let size = input.count + kCCBlockSizeAES128
+        let options = CCOptions(kCCOptionPKCS7Padding | kCCOptionECBMode)
+        var output = Data(count: size)
+        let status = output.withUnsafeMutableBytes { outputBytes in
+            input.withUnsafeBytes { inputBytes in
+                key.withUnsafeBytes { keyBytes in
+                    CCCrypt(CCOperation(kCCEncrypt), CCAlgorithm(kCCAlgorithmAES), options,
+                            keyBytes.baseAddress, key.count, nil,
+                            inputBytes.baseAddress, input.count, outputBytes.baseAddress, size, &written)
                 }
             }
-            guard status == kCCSuccess else { throw Fault.response }
-            output.count = written
-            return output
         }
+        guard status == kCCSuccess else { throw Fault.response }
+        output.count = written
+        return output
     }
 
     let configuration: Configuration
     private let device: String
-    private let cipher: AES
     private let network: URLSession
 
     init(device: UUID) throws {
-        let settings = try Configuration.load()
+        guard let settings = Configuration.current else { throw Fault.configuration }
         configuration = settings
         self.device = device.uuidString.lowercased()
-        cipher = try AES(key: settings.aesKey, iv: settings.aesIv)
         let ephemeral = URLSessionConfiguration.ephemeral
+        ephemeral.urlCache = nil
+        ephemeral.requestCachePolicy = .reloadIgnoringLocalCacheData
         ephemeral.httpShouldSetCookies = false
         ephemeral.httpCookieStorage = nil
         ephemeral.urlCredentialStorage = nil
@@ -256,44 +235,35 @@ struct KakaRemoteClient: Sendable {
 
     func gateway(_ path: String, body: Data, bearer: String? = nil, renewalHint: String? = nil,
                  pushToken: String? = nil) async throws -> Data {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        let url = try Self.endpoint(base: configuration.origin, path: path)
-        if path.hasPrefix("/_v2/") {
-            guard let route = KakaV2Path(rawValue: path),
-                  let payload = try? Self.object(body), route.accepts(payload) else { throw Fault.invalidBody }
-            var fields = [
-                "Content-Type": "application/json;charset=UTF-8",
-                "appId": configuration.appId, "deviceNo": device, "appVersion": version,
-                "language": "en", "timeZone": TimeZone.current.identifier
-            ]
-            switch route {
-            case .authAppleLogin, .authEmailLogin, .authTokenRefresh,
-                 .configOpen, .configEntry:
-                break
-            case .imPublicChatroomId:
-                // The signed-in gateway returns 40101 if this request drops the session bearer.
-                if let bearer, !bearer.isEmpty { fields["Authorization"] = "Bearer " + bearer }
-            default:
-                guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
-                fields["Authorization"] = "Bearer " + bearer
-            }
-            if route == .configOpen { fields["refreshToken"] = renewalHint }
-            fields["pushToken"] = pushToken
-            return try await send(url, body: body, headers: fields, route: route)
-        }
-        var headers = [
-            "Content-Type": "application/json;charset=UTF-8",
-            "appId": configuration.appId,
-            "X-Voyager-Tag": configuration.appId,
-            "X-Console-Mark": device,
-            "X-Nebula-Release": version,
-            "X-Cosmic-Tongue": "en"
+        guard let route = KakaV2Path(rawValue: path),
+              let payload = try? Self.object(body), route.accepts(payload),
+              let bundleID = Bundle.main.bundleIdentifier else { throw Fault.invalidBody }
+        // Preserve Int64 query values across the JavaScript relay. POST bodies stay byte-for-byte JSON.
+        let wire = route.method == "GET" ? try Self.json(payload.mapValues { String(describing: $0) }) : body
+        var input: [String: Any] = [
+            "path": path, "body": String(decoding: wire, as: UTF8.self), "deviceNo": device,
+            "bundleID": bundleID, "scope": configuration.scope,
+            "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0",
+            "timeZone": TimeZone.current.identifier
         ]
-        if let bearer { headers["Authorization"] = "Bearer " + bearer }
-        if let renewalHint { headers["X-Orbit-Renewal"] = renewalHint }
-        if let pushToken { headers["X-Signal-Pulse"] = pushToken }
-        let encrypted = try cipher.encrypt(body).map { String(format: "%02x", $0) }.joined()
-        return try await send(url, body: Data(encrypted.utf8), headers: headers)
+        switch route {
+        case .configOpen: input["renewal"] = renewalHint
+        case .authAppleLogin, .authEmailLogin, .authTokenRefresh, .configEntry: break
+        default:
+            // publicChatroomId also belongs to the current authenticated session.
+            guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
+            input["bearer"] = bearer
+        }
+        input["pushToken"] = pushToken
+        var request = URLRequest(url: configuration.relayURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 30)
+        request.httpMethod = "POST"
+        request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(configuration.publishableKey, forHTTPHeaderField: "apikey")
+        request.httpBody = try Self.json(input)
+        return try await send(request, route: route)
     }
 
     func normalizedMedia(_ data: Data, runtime: Runtime?) throws -> Data {
@@ -302,13 +272,12 @@ struct KakaRemoteClient: Sendable {
         return try Self.json(directory.rewrite(object))
     }
 
-    func heartbeatURL(token: String, runtime: Runtime) throws -> URL {
-        guard let socket = runtime.socket, let key = runtime.socketKey,
-              var parts = URLComponents(url: socket, resolvingAgainstBaseURL: false),
-              parts.scheme?.lowercased() == "wss", !(parts.host?.isEmpty ?? true),
-              parts.user == nil, parts.password == nil, parts.fragment == nil else { throw Fault.configuration }
+    func heartbeatURL(token: String, heartbeat: Heartbeat) throws -> URL {
+        guard var parts = URLComponents(url: heartbeat.socket, resolvingAgainstBaseURL: false) else {
+            throw Fault.configuration
+        }
         let body = try Self.json(["appToken": token])
-        let encrypted = try AES(key: key, iv: nil).encrypt(body)
+        let encrypted = try Self.heartbeatCiphertext(body, secret: heartbeat.key)
         let query = (parts.queryItems ?? []).filter { $0.name != "ciphertext" }
         parts.queryItems = query + [URLQueryItem(name: "ciphertext",
                                                value: encrypted.map { String(format: "%02x", $0) }.joined())]
@@ -339,30 +308,7 @@ struct KakaRemoteClient: Sendable {
             url.user == nil && url.password == nil && url.fragment == nil
     }
 
-    private static func endpoint(base: URL, path: String) throws -> URL {
-        guard path.range(of: #"^/[-_A-Za-z0-9]+(?:/[-_A-Za-z0-9]+)*$"#, options: .regularExpression) != nil,
-              var uri = URLComponents(url: base, resolvingAgainstBaseURL: false) else { throw Fault.invalidBody }
-        let basePath = uri.percentEncodedPath
-        let prefix = basePath.hasSuffix("/") ? String(basePath.dropLast()) : basePath
-        uri.percentEncodedPath = prefix + path
-        guard let url = uri.url else { throw Fault.configuration }
-        return url
-    }
-
-    private func send(_ url: URL, body: Data, headers: [String: String], route: KakaV2Path? = nil) async throws -> Data {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
-        request.httpMethod = route?.method ?? "POST"
-        if request.httpMethod == "GET" {
-            guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw Fault.invalidBody }
-            parts.queryItems = try Self.object(body).map { URLQueryItem(name: $0.key, value: String(describing: $0.value)) }
-            guard let destination = parts.url else { throw Fault.invalidBody }
-            request.url = destination
-        } else {
-            request.httpBody = body
-        }
-        request.setValue("en", forHTTPHeaderField: "Accept-Language")
-        request.setValue("application/json, text/plain", forHTTPHeaderField: "Accept")
-        headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+    private func send(_ request: URLRequest, route: KakaV2Path) async throws -> Data {
         let response: (Data, URLResponse)
         do {
             response = try await network.data(for: request)
@@ -374,28 +320,19 @@ struct KakaRemoteClient: Sendable {
         let envelope = try Self.object(response.0)
         guard let status = Self.userID(envelope["code"]), let code = Int(exactly: status) else { throw Fault.response }
         guard code == 0 else { throw Fault.rejected(code) }
-        let result = envelope["result"] ?? NSNull()
-        if let encrypted = result as? String, !encrypted.isEmpty {
-            if route != nil && (encrypted.utf8.count % 32 != 0 || !encrypted.allSatisfy(\.isHexDigit)) {
-                // Some v2 responses wrap an object or array in a JSON string.
-                // Unwrap one container only, preserving ordinary text and scalar IDs.
-                let payload = Data(encrypted.utf8)
-                if (try? JSONSerialization.jsonObject(with: payload, options: [])) != nil {
-                    return payload
-                }
-                return try Self.json(encrypted)
-            }
-            let plaintext = try cipher.decryptHex(encrypted)
-            guard (try? JSONSerialization.jsonObject(with: plaintext, options: [.fragmentsAllowed])) != nil else {
+        guard let result = envelope["result"] else { throw Fault.response }
+        if route == .configOpen {
+            guard var startup = result as? [String: Any], let service = envelope["service"] as? [String: Any] else {
                 throw Fault.response
             }
-            return plaintext
+            startup["_service"] = service
+            return try Self.json(startup)
         }
         return try Self.json(result)
     }
 }
 
-/// Never follow server redirects with encrypted bodies or private identity headers.
+/// Never follow server redirects with credentials or user content.
 private final class DirectConnection: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {

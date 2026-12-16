@@ -255,9 +255,7 @@ struct KakaVoiceControlSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) {
-                KakaTheme.line.frame(height: 0.5).allowsHitTesting(false)
-            }
+            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
     }
 }
 
@@ -303,8 +301,10 @@ private struct KakaVoiceControlDestination: View {
             HStack(spacing: 12) {
                 KakaNativeImage(asset: asset)
                     .scaledToFit()
-                    .frame(width: 25, height: 25)
-                    .foregroundStyle(KakaTheme.accent)
+                    .frame(width: 20, height: 20)
+                    .foregroundStyle(KakaTheme.voiceAccent)
+                    .frame(width: 36, height: 36)
+                    .background(KakaTheme.voiceAccent.opacity(0.08), in: Circle())
                     .accessibilityHidden(true)
                 Text(title).font(.subheadline.weight(.semibold))
                 Spacer(minLength: 0)
@@ -317,7 +317,7 @@ private struct KakaVoiceControlDestination: View {
             .padding(.horizontal, 12)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KakaPressStyle())
     }
 }
 
@@ -392,7 +392,8 @@ struct KakaVoiceRoomManagementSheet: View {
             TextEditor(text: $announcement)
                 .frame(minHeight: textSize.isAccessibilitySize ? 110 : 75)
                 .padding(8)
-                .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                .background(KakaTheme.base, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(KakaTheme.line).allowsHitTesting(false))
                 .accessibilityLabel("Room announcement")
                 .disabled(writing)
             KakaRoomButton(title: "Save announcement", asset: "line-check.png") {
@@ -413,7 +414,7 @@ struct KakaVoiceRoomManagementSheet: View {
                 .textContentType(.password)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
-                .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                .background(KakaTheme.base, in: RoundedRectangle(cornerRadius: 12))
                 .disabled(writing)
             KakaRoomButton(title: locked ? "Change password" : "Lock room") {
                 Task { await apply(.lock(true, password: password), success: locked ? "Password updated." : "Room locked.") }
@@ -462,6 +463,10 @@ struct KakaVoiceRoomManagementSheet: View {
                                     Text("Seat \(request.seat)").font(.caption).foregroundStyle(KakaTheme.muted)
                                 }
                             }
+                            Spacer(minLength: 4)
+                            VavaSafetyButton(userID: request.id, name: request.name,
+                                             context: "Party seat request", roomID: context.roomID, portrait: request.portrait)
+                                .disabled(writing)
                         }
                         KakaRoomActionGroup { seatQueueActions(request) }
                     }
@@ -695,10 +700,11 @@ struct KakaVoiceRoomInviteSheet: View {
             } else if loading {
                 KakaRhythmProgress(title: "Finding people to invite")
             } else {
-                if loaded, candidates.isEmpty {
+                let available = candidates.filter { !store.blockedMemberIDs.contains($0.id) }
+                if loaded, available.isEmpty {
                     KakaVoiceControlNotice(message: "No suggested people right now.")
                 }
-                ForEach(candidates) { candidate in
+                ForEach(available) { candidate in
                     let invited = sent.contains(candidate.id)
                     HStack(spacing: 8) {
                         KakaVoiceControlIdentity(name: candidate.name, portrait: candidate.portrait, subtitle: invited ? "Invited" : nil)
@@ -709,6 +715,8 @@ struct KakaVoiceRoomInviteSheet: View {
                             pending = candidate
                         }
                         .disabled(invited)
+                        VavaSafetyButton(userID: candidate.id, name: candidate.name,
+                                         context: "Party invitation", roomID: context.roomID, portrait: candidate.portrait)
                     }
                     .padding(10)
                     .modifier(KakaVoiceControlSurface())
@@ -720,6 +728,7 @@ struct KakaVoiceRoomInviteSheet: View {
             }
         }
         .interactiveDismissDisabled(sending)
+        .modifier(VavaSheetPresentation(fraction: 0.68))
         .task { await load() }
     }
 
@@ -743,6 +752,7 @@ struct KakaVoiceRoomInviteSheet: View {
 
     private func send(_ candidate: Candidate) async {
         guard !sending, !sent.contains(candidate.id) else { return }
+        guard !store.blockedMemberIDs.contains(candidate.id) else { pending = nil; return }
         sending = true
         defer { sending = false }
         do {
@@ -819,6 +829,7 @@ private struct KakaVoiceRoomLayoutSheet: View {
 
     @State private var options: KakaVoiceManagementContext.LayoutOptions?
     @State private var pending: KakaVoiceCreation.Layout?
+    @State private var recharge: KakaRoomLevelTarget?
     @State private var changing = false
     @State private var loading = true
     @State private var feedback = ""
@@ -851,6 +862,9 @@ private struct KakaVoiceRoomLayoutSheet: View {
                 KakaRoomButton(title: "Refresh layouts") { Task { await load() } }
             }
         }
+        .sheet(item: $recharge) { target in
+            KakaRoomLevelCheckout(target: target) { await load() }
+        }
         .interactiveDismissDisabled(changing)
         .task { await load() }
     }
@@ -878,12 +892,14 @@ private struct KakaVoiceRoomLayoutSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            KakaStageIconButton(title: isCurrent ? "\(template.name), current layout" : "Select \(template.name)",
+            KakaStageIconButton(title: isCurrent ? "\(template.name), current layout" :
+                                (isLocked ? "View level \(template.minimumLevel) diamond pack" : "Select \(template.name)"),
                                 artwork: isCurrent ? "line-check.png" : "line-next.png", accent: KakaTheme.voiceAccent) {
                 feedback = ""
-                pending = template
+                if isLocked { recharge = KakaRoomLevelTarget(level: template.minimumLevel) }
+                else { pending = template }
             }
-            .disabled(isCurrent || isLocked || options.currentID <= 0)
+            .disabled(isCurrent || options.currentID <= 0)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

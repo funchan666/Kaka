@@ -284,7 +284,7 @@ private struct KakaWorkspaceView: View {
         guard let session = store.session?.token else { return }
         defer { if !Task.isCancelled { notifications.consume(tap) } }
         guard Date().timeIntervalSince(tap.receivedAt) <= 300,
-              tap.appID == nil || tap.appID == KakaServiceBridge.configuration["appId"] else { return }
+              tap.appID == nil || tap.appID == store.session?.service.appId else { return }
         do {
             let user = try await KakaAccountStore.shared.remoteUserID(session: session)
             guard tap.recipient == nil || tap.recipient == user, pushRouteIsCurrent(tap, session: session) else { return }
@@ -376,17 +376,7 @@ private struct KakaWorkspaceView: View {
         case .room(let room): KakaNativeRoomView(room: room).id(room.id)
         case .host(let host):
             KakaNativeHostView(host: host).id(host.id)
-                .safeAreaInset(edge: .top, spacing: 4) { backBar }
         }
-    }
-
-    private var backBar: some View {
-        HStack {
-            KakaBackButton { store.back() }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
     }
 
     private func dock(_ layout: DockLayout) -> some View {
@@ -445,7 +435,7 @@ private struct KakaWorkspaceView: View {
     }
 }
 
-private struct KakaBackButton: View {
+struct KakaBackButton: View {
     let action: () -> Void
 
     var body: some View {

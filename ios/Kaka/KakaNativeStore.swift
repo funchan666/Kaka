@@ -10,6 +10,35 @@ enum KakaNativeRoute: Equatable {
     case host(KakaNativeHost)
 }
 
+// Both the V2 user list and the NIM account list can lag a successful edit.
+// Keep their identifiers separate and apply only completed reads in request order.
+struct KakaBlockUpdates<ID: Hashable> {
+    private var started: UInt64 = 0
+    private var applied: UInt64 = 0
+    private var pending: [ID: Bool] = [:]
+
+    mutating func beginRead() -> UInt64 {
+        started += 1
+        return started
+    }
+
+    mutating func confirm(_ id: ID, blocked: Bool) {
+        applied = started
+        pending[id] = blocked
+    }
+
+    mutating func merge(_ snapshot: Set<ID>, read: UInt64) -> Set<ID>? {
+        guard read > applied else { return nil }
+        applied = read
+        pending = pending.filter { snapshot.contains($0.key) != $0.value }
+        var result = snapshot
+        for (id, blocked) in pending {
+            if blocked { result.insert(id) } else { result.remove(id) }
+        }
+        return result
+    }
+}
+
 @MainActor
 final class KakaNativeStore: ObservableObject {
     @Published private(set) var session: KakaAccountStore.Session?
@@ -35,6 +64,8 @@ final class KakaNativeStore: ObservableObject {
     private var recordTail: Task<Void, Never>?
     private var followingLoad: Task<[KakaNativeHost], Error>?
     private(set) var followingLoaded = false
+    @Published private(set) var blockedMemberIDs = Set<Int64>()
+    private var blockUpdates = KakaBlockUpdates<Int64>()
     private var followChanges: Set<Int64> = []
     private var noticeTimer: Task<Void, Never>?
     private var history: [KakaNativeRoute] = []
@@ -43,7 +74,6 @@ final class KakaNativeStore: ObservableObject {
     private var restoreAttempt = false
 
     var followedIDs: Set<Int64> { Set(following.map(\.id)) }
-    var recentVoiceRoomIDs: [String] { record["recentVoiceRoomIDs"] as? [String] ?? [] }
     var hasOpenSheet: Bool { studioOpen || !openSheets.isEmpty }
 
     func setSheet(_ id: UUID, presented: Bool) {
@@ -106,22 +136,26 @@ final class KakaNativeStore: ObservableObject {
         let result = try await KakaAccountStore.shared.perform(.read(account.token))
         guard case .record(let snapshot) = result else { throw KakaAccountStore.Failure.storage }
         if let serialized = snapshot.recordJSON {
-            guard var saved = try JSONSerialization.jsonObject(with: Data(serialized.utf8)) as? [String: Any] else {
+            guard let saved = try JSONSerialization.jsonObject(with: Data(serialized.utf8)) as? [String: Any] else {
                 throw KakaAccountStore.Failure.storage
             }
-            if saved["following"] == nil { saved["following"] = [String]() }
             record = saved
         } else {
             record = [
                 "schema": 1,
-                "profile": ["name": String(account.name.prefix(24)), "bio": "", "style": ""],
-                "favorites": [String](), "following": [String](),
+                "profile": ["style": ""],
+                "favorites": [String](),
                 "notes": [[String: Any]](), "scores": [[String: Any]](), "reports": [[String: Any]](),
             ]
         }
         recordRevision = snapshot.revision
         tab = .live
+        KakaServiceBridge.service = account.service
         session = account
+        Task { [weak self] in
+            guard self?.session?.token == account.token else { return }
+            await self?.refreshBlockedMembers()
+        }
         Task { await KakaCommerce.shared.resume(session: account.token) }
     }
 
@@ -135,6 +169,11 @@ final class KakaNativeStore: ObservableObject {
 
     func open(_ route: KakaNativeRoute) {
         if route == self.route { return }
+        if case .room(let room) = route, let host = room.host ?? knownRooms[room.id]?.host,
+           blockedMemberIDs.contains(host.id) {
+            notify("You blocked this host. Manage blocked accounts in Safety & reports.")
+            return
+        }
         if let current = self.route { history.append(current) }
         if case .room(let room) = route, practiceScore?["roomID"] as? String != room.id {
             practiceScore = nil
@@ -202,6 +241,10 @@ final class KakaNativeStore: ObservableObject {
     }
 
     func back() {
+        while case .room(let room)? = history.last,
+              let host = room.host ?? knownRooms[room.id]?.host, blockedMemberIDs.contains(host.id) {
+            history.removeLast()
+        }
         route = history.popLast()
         if route == nil { practiceScore = nil }
     }
@@ -238,19 +281,9 @@ final class KakaNativeStore: ObservableObject {
         for room in rooms { knownRooms[room.id] = room }
     }
 
-    func recordVoiceRoomVisit(_ room: KakaNativeRoom) {
-        guard room.kind == .voice, let token = session?.token else { return }
-        let id = room.id
-        enqueueRecordUpdate(session: token) { record in
-            var recent = record["recentVoiceRoomIDs"] as? [String] ?? []
-            recent.removeAll { $0 == id }
-            recent.insert(id, at: 0)
-            record["recentVoiceRoomIDs"] = Array(recent.prefix(KakaRecordStore.recentVoiceRoomLimit))
-        }
-    }
-
     func isHidden(_ roomID: String) -> Bool {
-        (record["reports"] as? [[String: Any]] ?? []).contains { $0["roomID"] as? String == roomID }
+        if let host = knownRooms[roomID]?.host, blockedMemberIDs.contains(host.id) { return true }
+        return (record["reports"] as? [[String: Any]] ?? []).contains { $0["roomID"] as? String == roomID }
     }
 
     func updateRecord(_ change: @escaping (inout [String: Any]) throws -> Void) async throws {
@@ -308,17 +341,41 @@ final class KakaNativeStore: ObservableObject {
         }
     }
 
-    func reportMember(_ id: Int64?, reason: String, roomID: Int64? = nil, note: String = "") async throws {
-        guard let session, id != session.userID, !reason.isEmpty, note.utf16.count <= 480,
-              id.map({ $0 > 0 }) ?? ((roomID ?? 0) > 0 && !note.isEmpty) else {
+    func refreshBlockedMembers() async {
+        guard session != nil else { return }
+        let read = blockUpdates.beginRead()
+        guard let response = try? await withAPI({ try await $0.userBlockIds() }),
+              let rows = response.rows else { return }
+        var snapshot = Set<Int64>()
+        for row in rows {
+            guard let id = KakaRemoteClient.userID((row as? [String: Any])?["userId"] ?? row),
+                  id > 0, id != session?.userID else { return }
+            snapshot.insert(id)
+        }
+        guard let ids = blockUpdates.merge(snapshot, read: read) else { return }
+        if blockedMemberIDs != ids { blockedMemberIDs = ids }
+        if following.contains(where: { ids.contains($0.id) }) {
+            following.removeAll { ids.contains($0.id) }
+        }
+    }
+
+    func reportContent(_ id: Int64?, reason: String, roomID: Int64?, context: String?, note: String) async throws {
+        // Some lists expose an entry but no user ID. Submit its reference as feedback
+        // without turning a display name, rank or message account into a targetUserId.
+        let reference = context?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let trimmed = [reference, note.trimmingCharacters(in: .whitespacesAndNewlines)]
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+        guard let session, id != session.userID, !reason.isEmpty, trimmed.utf16.count <= 480,
+              id.map({ $0 > 0 }) ?? !reference.isEmpty else {
             throw KakaAccountStore.Failure.invalidInput
         }
-        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let result = try await withAPI {
-            try await $0.feedbackSave(feedbackType: reason, targetUserId: id, roomId: roomID,
+            try await $0.feedbackSave(feedbackType: reason, targetUserId: id, roomId: roomID.flatMap { $0 > 0 ? $0 : nil },
                                       suggestion: trimmed.isEmpty ? nil : trimmed)
         }
-        if result.raw as? Bool == false { throw KakaAccountStore.Failure.rejected }
+        if result.raw as? Bool == false || (result.raw as? [String: Any])?["success"] as? Bool == false {
+            throw KakaAccountStore.Failure.rejected
+        }
     }
 
     func setMemberBlocked(_ id: Int64, blocked: Bool, expectedAccount: String? = nil) async throws {
@@ -327,11 +384,15 @@ final class KakaNativeStore: ObservableObject {
             try await KakaRoomChat.setBlocked(userID: id, blocked: blocked, session: session.token,
                                                expectedAccount: expectedAccount)
             guard self.session?.token == session.token else { throw CancellationError() }
+            blockUpdates.confirm(id, blocked: blocked)
             if blocked {
+                blockedMemberIDs.insert(id)
                 followingLoad?.cancel()
                 following.removeAll { $0.id == id }
-                followingLoaded = false
+            } else {
+                blockedMemberIDs.remove(id)
             }
+            followingLoaded = false
         } catch {
             if self.session?.token == session.token { expireIfNeeded(error) }
             throw error
@@ -404,7 +465,7 @@ final class KakaNativeStore: ObservableObject {
                 page += 1
             }
             try Task.checkCancellation()
-            self.following = hosts
+            self.following = hosts.filter { !self.blockedMemberIDs.contains($0.id) }
             self.followingLoaded = true
             return hosts
         }
@@ -419,10 +480,11 @@ final class KakaNativeStore: ObservableObject {
         guard followChanges.insert(host.id).inserted else { return }
         defer { if session?.token == token { followChanges.remove(host.id) } }
         try await loadFollowing()
+        guard !blockedMemberIDs.contains(host.id) else { throw KakaAccountStore.Failure.unavailable }
         let follow = !followedIDs.contains(host.id)
         _ = try await request("setRelationship", ["followUserId": host.id, "followType": follow ? 1 : 2])
         guard session?.token == token else { throw CancellationError() }
-        if follow { following.append(host) }
+        if follow && !blockedMemberIDs.contains(host.id) { following.append(host) }
         else { following.removeAll { $0.id == host.id } }
     }
 
@@ -458,7 +520,10 @@ final class KakaNativeStore: ObservableObject {
 
     private func clearSession() {
         if let token = session?.token { KakaPushNotifications.shared.end(token) }
+        KakaServiceBridge.service = nil
         session = nil
+        blockUpdates = KakaBlockUpdates()
+        blockedMemberIDs.removeAll()
         error = nil
         noticeTimer?.cancel()
         notice = nil

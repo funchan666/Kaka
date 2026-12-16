@@ -1,0 +1,6 @@
+project_id = "fl-vava"
+
+[functions.vava-gateway]
+# Vava uses OPI access tokens. The function checks the project's publishable API key
+# and requires the upstream bearer on every signed-in operation.
+verify_jwt = false

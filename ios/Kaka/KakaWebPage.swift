@@ -37,54 +37,34 @@ enum KakaWebPage: String, Identifiable, CaseIterable {
 
 struct KakaWebReader: View {
     let initial: KakaWebPage
-    @Environment(\.dismiss) private var dismiss
     @State private var history: [KakaWebPage] = []
 
     private var current: KakaWebPage { history.last ?? initial }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if !history.isEmpty {
-                    Button {
-                        _ = history.popLast()
-                    } label: {
-                        control("line-next.png").scaleEffect(x: -1, y: 1)
+        KakaNativePane {
+            VStack(spacing: 0) {
+                VavaSheetHeader(title: current.title, art: .account, locked: false,
+                                subtitle: current.published?.host, compact: true) {
+                    if !history.isEmpty {
+                        Button { _ = history.popLast() } label: {
+                            KakaGlyph("next", size: 18).scaleEffect(x: -1, y: 1)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(KakaPressStyle())
+                        .kakaGlass(Circle(), interactive: true)
+                        .accessibilityLabel("Back")
                     }
-                    .accessibilityLabel("Back")
                 }
-                Text(current.published?.host ?? current.title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(KakaTheme.muted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(-1)
-                Spacer(minLength: 0)
-                Button { dismiss() } label: { control("line-close.png") }
-                    .accessibilityLabel("Close")
+                // Only the route is retained. Reopening always requests the published document.
+                KakaWebDocument(page: current) { next in history.append(next) }
+                    .id(current)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-
-            // Keep only the route in history. Reopening a document always makes a network request.
-            KakaWebDocument(page: current) { next in
-                history.append(next)
-            }
-            .id(current)
         }
         .foregroundStyle(KakaTheme.ink)
-        .background(KakaTheme.base.ignoresSafeArea())
+        .background(KakaTheme.base.ignoresSafeArea(.container))
         .preferredColorScheme(.light)
-    }
-
-    private func control(_ name: String) -> some View {
-        KakaNativeImage(asset: name)
-            .scaledToFit()
-            .frame(width: 18, height: 18)
-            .frame(width: 44, height: 44)
-            .kakaGlass(Circle(), interactive: true)
-            .contentShape(Circle())
     }
 }
 

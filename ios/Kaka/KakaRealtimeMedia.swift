@@ -31,6 +31,8 @@ final class KakaRealtimeMedia: ObservableObject {
     ) ?? .high
     @Published private var voiceBackdrop: URL?
     @Published private(set) var voiceAudioEnabled = true
+    @Published private(set) var presenceReady = false
+    @Published private(set) var presenceUnavailable = false
 
     enum LiveQuality: String, CaseIterable, Identifiable {
         case high, dataSaver
@@ -194,6 +196,7 @@ final class KakaRealtimeMedia: ObservableObject {
     private var releasing = false
     private var pendingExit: VoiceExit?
     private var admission: Admission?
+    private var blockedMembers = Set<Int64>()
     private var engine: AgoraRtcEngineKit?
     private var callbacks: EventReceiver?
     private var joinReply: CheckedContinuation<Void, Error>?
@@ -202,7 +205,6 @@ final class KakaRealtimeMedia: ObservableObject {
     private var presence: Task<Void, Never>?
     private var seatWatch: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
-    private var presenceReady = false
     private var seatAction: UUID?
     private var seatWrite: (id: UUID, task: Task<Void, Error>)?
     private var ownedSeat: Seat?
@@ -349,6 +351,28 @@ final class KakaRealtimeMedia: ObservableObject {
             return
         }
         loadVoiceBackdrop(in: admission, attempt: lease)
+        #endif
+    }
+
+    func applyMemberBlocks(_ ids: Set<Int64>, roomID: Int64, session: UUID) throws {
+        #if canImport(AgoraRtcKit)
+        guard let admission, admission.session == session, admission.roomID == roomID,
+              connected, let engine else { throw Failure.invalidRoom }
+        guard blockedMembers != ids else { return }
+        if admission.mode == .voice {
+            // Party credentials use the member's userId as the RTC uid. Keep the
+            // exclusion list independent of the listener's global mute switch.
+            let excluded = ids.compactMap { id -> NSNumber? in
+                guard let uid = UInt32(exactly: id), uid > 0, UInt(uid) != admission.listener else { return nil }
+                return NSNumber(value: uid)
+            }
+            guard engine.setSubscribeAudioBlocklist(excluded) == 0 else { throw Failure.connection }
+        } else if let match = duel, ids.contains(Int64(match.opponent)) {
+            removeDuel()
+        }
+        blockedMembers = ids
+        #else
+        throw Failure.unavailable
         #endif
     }
 
@@ -521,6 +545,7 @@ final class KakaRealtimeMedia: ObservableObject {
         if hasRenderedLiveHostFrame { hasRenderedLiveHostFrame = false }
         connected = false
         admission = nil
+        blockedMembers.removeAll()
         ownedSeat = nil
         voiceStageSeats = []
         voiceExpressionSeats = []
@@ -997,10 +1022,28 @@ final class KakaRealtimeMedia: ObservableObject {
 
     private func beginVoicePresence(_ room: Admission, attempt: UUID) {
         presence = Task { [weak self] in
+            var retrySeconds: UInt64 = 5
             while !Task.isCancelled {
                 guard let self, self.lease == attempt else { return }
+                let url: URL
                 do {
-                    try await runHeartbeat(room, attempt: attempt)
+                    url = try await KakaAccountStore.shared.voiceHeartbeatURL(session: room.session)
+                } catch KakaAccountStore.Failure.sessionChanged {
+                    return
+                } catch {
+                    // The room's single presence task owns both the request and the cancellable wait.
+                    guard !Task.isCancelled, lease == attempt else { return }
+                    if !presenceUnavailable { presenceUnavailable = true }
+                    do { try await Task.sleep(nanoseconds: retrySeconds * 1_000_000_000) }
+                    catch { return }
+                    retrySeconds = min(retrySeconds * 2, 60)
+                    continue
+                }
+                guard !Task.isCancelled, lease == attempt else { return }
+                retrySeconds = 5
+                if presenceUnavailable { presenceUnavailable = false }
+                do {
+                    try await runHeartbeat(url, room: room, attempt: attempt)
                 } catch {
                     if lease == attempt { closeHeartbeat() }
                 }
@@ -1010,8 +1053,7 @@ final class KakaRealtimeMedia: ObservableObject {
         }
     }
 
-    private func runHeartbeat(_ room: Admission, attempt: UUID) async throws {
-        let url = try await KakaAccountStore.shared.voiceHeartbeatURL(session: room.session)
+    private func runHeartbeat(_ url: URL, room: Admission, attempt: UUID) async throws {
         try verify(attempt)
         let connection = URLSession.shared.webSocketTask(with: url)
         socket = connection
@@ -1065,6 +1107,7 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func stopVoicePresence() {
+        presenceUnavailable = false
         presence?.cancel()
         presence = nil
         seatWatch?.cancel()
@@ -1150,7 +1193,7 @@ final class KakaRealtimeMedia: ObservableObject {
                                                            channel: room.channel, session: room.session)
                     try verify(attempt)
                     failures = 0
-                    if let match, match.opponent != room.listener {
+                    if let match, match.opponent != room.listener, !blockedMembers.contains(Int64(match.opponent)) {
                         await showDuel(match, room: room, attempt: attempt)
                     } else if duel != nil {
                         removeDuel()

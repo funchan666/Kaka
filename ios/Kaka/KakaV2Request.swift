@@ -576,7 +576,7 @@ enum KakaV2Path: String, Sendable {
         case .discoverLivePkDetail:
             return keys.isSubset(of: ["roomId", "pkId"]) && ["roomId"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .discoverLiveGiftSend:
-            return keys.isSubset(of: ["roomId", "anchorYxAccid", "giftId", "num", "pkState", "tempId"]) && ["roomId", "anchorYxAccid", "giftId", "num"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
+            return keys.isSubset(of: ["roomId", "anchorYxAccid", "giftId", "num", "pkState"]) && ["roomId", "anchorYxAccid", "giftId", "num"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .discoverImGiftSend:
             return keys.isSubset(of: ["yxAccid", "giftId", "num", "channelId", "tempId", "pkState", "isFirst", "isPay"]) && ["yxAccid", "giftId", "num"].allSatisfy { fields[$0] != nil && !(fields[$0] is NSNull) }
         case .discoverLiveRank:
@@ -1256,14 +1256,12 @@ struct KakaV2Request: Sendable {
         anchorYxAccid: String,
         giftId: Int,
         num: Int,
-        pkState: Int? = nil,
-        tempId: Int64? = nil) throws -> Self {
+        pkState: Int? = nil) throws -> Self {
         try Self(.discoverLiveGiftSend, ["roomId": roomId,
             "anchorYxAccid": anchorYxAccid,
             "giftId": giftId,
             "num": num,
-            "pkState": pkState,
-            "tempId": tempId])
+            "pkState": pkState])
     }
 
     static func discoverImGiftSend(yxAccid: String,

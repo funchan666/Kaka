@@ -12,9 +12,8 @@ enum KakaRecordStore {
     }
 
     private static let limit = 512 * 1024
-    static let recentVoiceRoomLimit = 20
 
-    static func read(accountID: UUID?) throws -> Snapshot {
+    static func read(accountID: UUID) throws -> Snapshot {
         let file = try recordURL(accountID)
         do {
             guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
@@ -24,24 +23,44 @@ enum KakaRecordStore {
             guard snapshot.revision > 0, let recordJSON = snapshot.recordJSON else {
                 throw Failure.invalidRecord
             }
-            try validate(recordJSON)
-            return snapshot
+            var record = try parse(recordJSON)
+            // Retire legacy account mirrors in place. Only the writing style is device-owned.
+            let profile = record["profile"] as? [String: String]
+            guard record["following"] != nil || record["recentVoiceRoomIDs"] != nil ||
+                    profile?["name"] != nil || profile?["bio"] != nil else {
+                try validate(record)
+                return snapshot
+            }
+            record.removeValue(forKey: "following")
+            record.removeValue(forKey: "recentVoiceRoomIDs")
+            guard let style = profile?["style"] else { throw Failure.invalidRecord }
+            record["profile"] = ["style": style]
+            try validate(record)
+            let cleaned = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+            guard cleaned.count <= limit else { throw Failure.invalidRecord }
+            let migrated = Snapshot(revision: snapshot.revision, recordJSON: String(decoding: cleaned, as: UTF8.self))
+            try persist(migrated, to: file)
+            return migrated
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return Snapshot(revision: 0, recordJSON: nil)
         }
     }
 
-    static func write(_ recordJSON: String, ifRevision revision: Int, accountID: UUID?) throws -> Snapshot {
-        try validate(recordJSON)
+    static func write(_ recordJSON: String, ifRevision revision: Int, accountID: UUID) throws -> Snapshot {
+        try validate(parse(recordJSON))
         let previous = try read(accountID: accountID)
         guard previous.revision == revision, revision < Int.max else {
             throw Failure.writeConflict
         }
         let updated = Snapshot(revision: revision + 1, recordJSON: recordJSON)
-        let data = try JSONEncoder().encode(updated)
-        guard data.count <= 2 * limit else { throw Failure.invalidRecord }
-        try data.write(to: recordURL(accountID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try persist(updated, to: recordURL(accountID))
         return updated
+    }
+
+    private static func persist(_ snapshot: Snapshot, to url: URL) throws {
+        let data = try JSONEncoder().encode(snapshot)
+        guard data.count <= 2 * limit else { throw Failure.invalidRecord }
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     static func remove(accountID: UUID) throws {
@@ -52,19 +71,7 @@ enum KakaRecordStore {
         }
     }
 
-    static func importPreviousWork(accountID: UUID, name: String) throws -> Bool {
-        guard let previous = try? read(accountID: nil).recordJSON else { return false }
-        let source = Data(previous.utf8)
-        guard var work = try JSONSerialization.jsonObject(with: source) as? [String: Any],
-              var profile = work["profile"] as? [String: String] else { throw Failure.invalidRecord }
-        profile["name"] = name
-        work["profile"] = profile
-        let imported = try JSONSerialization.data(withJSONObject: work, options: [.withoutEscapingSlashes])
-        _ = try write(String(decoding: imported, as: UTF8.self), ifRevision: 0, accountID: accountID)
-        return true
-    }
-
-    private static func recordURL(_ accountID: UUID?) throws -> URL {
+    private static func recordURL(_ accountID: UUID) throws -> URL {
         let fm = FileManager.default
         var root = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
                               appropriateFor: nil, create: true)
@@ -73,40 +80,28 @@ enum KakaRecordStore {
         var attributes = URLResourceValues()
         attributes.isExcludedFromBackup = true
         try root.setResourceValues(attributes)
-        let file = accountID.map { "studio-v1-\($0.uuidString.lowercased()).json" } ?? "studio-v1.json"
+        let file = "studio-v1-\(accountID.uuidString.lowercased()).json"
         return root.appendingPathComponent(file)
     }
 
-    private static func validate(_ recordJSON: String) throws {
-        guard recordJSON.utf8.count <= limit,
-              let object = try JSONSerialization.jsonObject(with: Data(recordJSON.utf8)) as? [String: Any],
-              Self.validKeys(Set(object.keys)),
+    private static func parse(_ json: String) throws -> [String: Any] {
+        guard json.utf8.count <= limit,
+              let record = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+            throw Failure.invalidRecord
+        }
+        return record
+    }
+
+    private static func validate(_ object: [String: Any]) throws {
+        guard Set(object.keys) == Set(["schema", "profile", "favorites", "notes", "scores", "reports"]),
               object["schema"] as? Int == 1,
-              let profile = object["profile"] as? [String: String],
-              Set(profile.keys) == Set(["name", "bio", "style"]),
-              (1...24).contains(profile["name"]?.count ?? 0),
-              (profile["bio"]?.count ?? 121) <= 120,
-              (profile["style"]?.count ?? 21) <= 20,
+              let profile = object["profile"] as? [String: String], profile.count == 1,
+              let style = profile["style"], style.count <= 20,
               let favorites = object["favorites"] as? [String], favorites.count <= 64,
-              let following = (object["following"] ?? [String]()) as? [String], following.count <= 64,
-              let recentVoiceRooms = (object["recentVoiceRoomIDs"] ?? [String]()) as? [String],
-              recentVoiceRooms.count <= recentVoiceRoomLimit,
-              Set(recentVoiceRooms).count == recentVoiceRooms.count,
-              recentVoiceRooms.allSatisfy(isVoiceRoomID),
               let notes = object["notes"] as? [[String: Any]], notes.count <= 64,
               let scores = object["scores"] as? [[String: Any]], scores.count <= 40,
               let reports = object["reports"] as? [[String: Any]], reports.count <= 64 else {
             throw Failure.invalidRecord
         }
-    }
-
-    private static func validKeys(_ keys: Set<String>) -> Bool {
-        let original = Set(["schema", "profile", "favorites", "notes", "scores", "reports"])
-        return original.isSubset(of: keys) && keys.isSubset(of: original.union(["following", "recentVoiceRoomIDs"]))
-    }
-
-    private static func isVoiceRoomID(_ value: String) -> Bool {
-        guard value.hasPrefix("party-"), let id = Int64(value.dropFirst("party-".count)), id > 0 else { return false }
-        return value == "party-\(id)"
     }
 }

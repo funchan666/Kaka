@@ -664,7 +664,7 @@ struct VavaFreestyleLink: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Freestyle")
                             .font(.system(.title2, design: .rounded).weight(.heavy))
-                        Text("A new word every bar")
+                        Text("One word per bar")
                             .font(.subheadline.weight(.medium))
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -679,10 +679,8 @@ struct VavaFreestyleLink: View {
                 .foregroundStyle(KakaTheme.ink)
                 .multilineTextAlignment(.leading)
                 .background {
-                    KakaEditorialPhoto(asset: "VavaFreestyleMic", alignment: .leading)
-                        .overlay(LinearGradient(colors: [.white.opacity(0.40), .white.opacity(0.55), .clear],
-                                                startPoint: .leading, endPoint: .trailing))
-                        .overlay(.white.opacity(typeSize >= .xxLarge ? 0.62 : 0))
+                    KakaEditorialPhoto(asset: "VavaFreestyleBeat", alignment: .leading)
+                        .overlay(.white.opacity(typeSize >= .xxLarge ? 0.78 : 0))
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
                 .contentShape(Rectangle())

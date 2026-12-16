@@ -213,6 +213,7 @@ struct KakaVoiceRoomMusicSheet: View {
             }
             playlist
         }
+        .interactiveDismissDisabled(busy)
         .task { await update() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
             switch result {
@@ -225,20 +226,30 @@ struct KakaVoiceRoomMusicSheet: View {
     private var nowPlaying: some View {
         let playing = settings?.enabled == true && settings?.playing == true
         let title = settings?.title ?? ""
-        return VStack(alignment: .leading, spacing: 6) {
-            if let settings {
-                Text(playing ? "Now playing" : settings.enabled ? "On standby" : "Music off")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(KakaTheme.voiceAccent)
-                if playing, !title.isEmpty {
-                    Text(title).font(.title2.weight(.semibold))
-                }
-                if settings.enabled, let volume = settings.volume {
-                    Text("Room volume · \(volume)%").font(.caption).foregroundStyle(KakaTheme.muted)
+        return HStack(spacing: 14) {
+            if textSize < .xxLarge {
+                KakaEditorialPhoto(asset: "VavaVinyl", alignment: .trailing)
+                    .frame(width: 74, height: 74)
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                if let settings {
+                    Text(playing ? "Now playing" : settings.enabled ? "On standby" : "Music off")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(KakaTheme.voiceAccent)
+                    if playing, !title.isEmpty {
+                        Text(title).font(.system(.title3, design: .rounded).bold())
+                            .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if settings.enabled, let volume = settings.volume {
+                        Text("Room volume · \(volume)%").font(.caption.monospacedDigit()).foregroundStyle(KakaTheme.muted)
+                    }
                 }
             }
         }
-        .padding(.vertical, 10)
+        .padding(14)
         .modifier(KakaVoiceControlSurface())
         .accessibilityElement(children: .combine)
     }
@@ -282,8 +293,7 @@ struct KakaVoiceRoomMusicSheet: View {
     private var playlist: some View {
         VStack(alignment: .leading, spacing: 10) {
             KakaRoomActionGroup {
-                Text("Playlist")
-                    .font(.headline).accessibilityAddTraits(.isHeader)
+                KakaSectionHeading("Playlist")
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button {
                     Task { await update() }
@@ -298,12 +308,11 @@ struct KakaVoiceRoomMusicSheet: View {
                 .accessibilityLabel("Refresh playlist")
                 .disabled(busy)
             }
-            KakaRoomActionGroup {
-                ForEach(KakaVoiceRoomMusic.Library.allCases, id: \.rawValue) { item in
-                    KakaRoomButton(title: item.title, selected: library == item) {
-                        Task { await update(selecting: item) }
-                    }
-                }
+            let sources = KakaVoiceRoomMusic.Library.allCases
+            KakaSectionPicker(titles: sources.map(\.title), selected: sources.firstIndex(of: library) ?? 0, compact: true) { index in
+                guard sources.indices.contains(index), !busy else { return }
+                removing = nil
+                Task { await update(selecting: sources[index]) }
             }
             .disabled(busy)
             if settings != nil, tracks.isEmpty, !busy {
@@ -371,7 +380,8 @@ struct KakaVoiceRoomMusicSheet: View {
                 }
             }
         }
-        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .modifier(KakaVoiceControlSurface())
     }
 

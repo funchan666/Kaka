@@ -51,6 +51,16 @@ final class KakaCommerce: NSObject {
 
     enum Checkout { case waiting, cancelled, failed, approved, pending }
 
+    struct RoomOffer {
+        let level: Int64
+        let diamonds: Int64
+        let price: String
+        fileprivate let session: UUID
+        fileprivate let product: SKProduct
+        fileprivate let channelID: Int64
+        fileprivate let method: String
+    }
+
     private struct Order: Codable {
         let number: String
         let account: Int64
@@ -190,6 +200,45 @@ final class KakaCommerce: NSObject {
             packs.insert(first, at: 0)
         }
         return ["packs": packs, "missingAppleProducts": ids.subtracting(offers.keys).count]
+    }
+
+    // The Party recommendation is a single, level-specific diamond pack. It must not
+    // replace the wallet catalog or reuse a previously selected membership product.
+    func roomOffer(level: Int64, session: UUID) async throws -> RoomOffer {
+        guard level > 0, SKPaymentQueue.canMakePayments() else { throw Issue.unavailable }
+        let current = try await activate(session: session)
+        let reply = try await KakaV2API(session: session).payPartyRoomRecharge(roomTempLevel: String(level))
+        guard let rows = reply.rows, rows.count == 1, let row = rows.first,
+              let id = row.batchNo, !id.isEmpty, id.utf8.count <= 255,
+              let diamonds = row.diamondNum, diamonds > 0,
+              let channels = (row.raw as? [String: Any])?["channels"] as? [[String: Any]],
+              let channel = Self.appleChannel(channels), let key = Self.integer(channel["id"]), key > 0
+        else { throw Issue.unavailable }
+        try await ensureCurrent(current)
+        let products = try await lookup([id])
+        try await ensureCurrent(current)
+        guard products.count == 1, let product = products.first, product.productIdentifier == id,
+              product.subscriptionPeriod == nil else { throw Issue.unavailable }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .currency
+        formatter.locale = product.priceLocale
+        guard let price = formatter.string(from: product.price) else { throw Issue.unavailable }
+        return RoomOffer(level: level, diamonds: diamonds, price: price, session: session,
+                         product: product, channelID: key, method: Self.text(channel["payMethodType"]))
+    }
+
+    func purchase(_ offer: RoomOffer, session: UUID) async throws -> String {
+        guard session == offer.session else { throw Issue.unavailable }
+        let current = try await activate(session: session)
+        let updated = try await roomOffer(level: offer.level, session: session)
+        try await ensureCurrent(current)
+        guard updated.product.productIdentifier == offer.product.productIdentifier,
+              updated.channelID == offer.channelID, updated.method == offer.method,
+              updated.price == offer.price, updated.product.price == offer.product.price,
+              updated.product.priceLocale.currencyCode == offer.product.priceLocale.currencyCode,
+              updated.diamonds == offer.diamonds else { throw Issue.unavailable }
+        let pack = Pack(product: updated.product, channelID: updated.channelID, channel: updated.method)
+        return try await startOrder(pack, flag: 0, buyer: current)
     }
 
     private static func candidate(_ row: [String: Any], kind: OfferKind) -> (String, Int64, String)? {

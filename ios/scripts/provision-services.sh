@@ -11,14 +11,28 @@ case "$resources" in
     *) echo "error: Expected the Kaka app resources directory." >&2; exit 1 ;;
 esac
 
-# Do not retain credentials from an earlier build if a configuration is removed.
-/bin/rm -f "$resources/KakaVerse.key"
+# Clear stale outputs before validating the online bootstrap.
+/bin/rm -f "$resources/KakaVerse.key" "$resources/KakaService.private.json"
 if [ ! -f "$source_path" ]; then
-    /bin/rm -f "$resources/KakaService.private.json"
     exit 0
 fi
+# Never copy the source file wholesale. Older configurations contained gateway secrets.
+relay="$(/usr/bin/plutil -extract relayURL raw -expect string -o - "$source_path")"
+public_key="$(/usr/bin/plutil -extract publishableKey raw -expect string -o - "$source_path")"
+scope="$(/usr/bin/plutil -extract scope raw -expect string -o - "$source_path")"
+export LC_ALL=C
+case "$relay$public_key$scope" in
+    *[!a-zA-Z0-9_:/.-]*) echo "error: Invalid Vava bootstrap characters." >&2; exit 1 ;;
+esac
+if ! printf '%s\n' "$relay" | /usr/bin/grep -Eq '^https://[a-z0-9]+[.]supabase[.]co/functions/v1/vava-gateway$' ||
+   ! printf '%s\n' "$public_key" | /usr/bin/grep -Eq '^sb_publishable_[A-Za-z0-9_-]{25,}$' ||
+   ! printf '%s\n' "$scope" | /usr/bin/grep -Eq '^[a-f0-9]{64}$'; then
+    echo "error: Invalid Vava gateway configuration." >&2
+    exit 1
+fi
 /bin/mkdir -p "$resources"
-/usr/bin/install -m 600 "$source_path" "$resources/KakaService.private.json"
+printf '{"relayURL":"%s","publishableKey":"%s","scope":"%s"}\n' \
+    "$relay" "$public_key" "$scope" > "$resources/KakaService.private.json"
 
 # Only the Kaka-specific entry is eligible. Never print it or pass it as a process argument.
 if key="$(/usr/bin/security find-generic-password -s 'Kaka Verse - Groq' -a GROQ_API_KEY -w 2>/dev/null)"; then

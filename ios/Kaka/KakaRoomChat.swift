@@ -83,6 +83,15 @@ final class KakaRoomChat {
         #endif
     }
 
+    static func visibleInboxRows(_ rows: [InboxRow], session: UUID) -> [InboxRow] {
+        #if canImport(NIMSDK)
+        let hidden = ChatSignIn.shared.blockedAccounts(session: session)
+        return rows.filter { !hidden.contains($0.account) }
+        #else
+        return []
+        #endif
+    }
+
     static func inboxPage(offset: Int64, session: UUID) async throws -> InboxPage {
         #if canImport(NIMSDK)
         let identity = try await KakaAccountStore.shared.roomMessagingIdentity(session: session)
@@ -123,8 +132,7 @@ final class KakaRoomChat {
         guard signIn.isSignedIn(session: session, account: identity.account) else {
             throw KakaAccountStore.Failure.unavailable
         }
-        let newlyBlocked = signIn.blockedAccounts(session: session)
-        return InboxPage(rows: page.rows.filter { !newlyBlocked.contains($0.account) }, nextOffset: page.nextOffset)
+        return InboxPage(rows: visibleInboxRows(page.rows, session: session), nextOffset: page.nextOffset)
         #else
         throw KakaAccountStore.Failure.unavailable
         #endif
@@ -626,6 +634,40 @@ final class KakaRoomChat {
         #endif
     }
 
+    static func blockConversation(_ row: InboxRow, session: UUID) async throws {
+        #if canImport(NIMSDK)
+        let identity = try await KakaAccountStore.shared.roomMessagingIdentity(session: session)
+        guard isMessageAccount(row.account), row.account != identity.account,
+              ChatSignIn.shared.isSignedIn(session: session, account: identity.account),
+              V2NIMConversationIdUtil.p2pConversationId(row.account) == row.id else {
+            throw KakaAccountStore.Failure.unavailable
+        }
+        try await ChatSignIn.shared.setBlocked(row.account, blocked: true, session: session)
+        #else
+        throw KakaAccountStore.Failure.unavailable
+        #endif
+    }
+
+    func canModerateParticipant(_ participant: String, roomID: Int64) -> Bool {
+        #if canImport(NIMSDK)
+        return visit?.kind == "voice" && visit?.serverID == roomID && account != nil && account != participant
+            && connected && Self.isMessageAccount(participant)
+        #else
+        return false
+        #endif
+    }
+
+    func blockParticipant(_ participant: String, roomID: Int64, session: UUID) async throws {
+        #if canImport(NIMSDK)
+        guard visit?.session == session, canModerateParticipant(participant, roomID: roomID) else {
+            throw KakaAccountStore.Failure.unavailable
+        }
+        try await ChatSignIn.shared.setBlocked(participant, blocked: true, session: session)
+        #else
+        throw KakaAccountStore.Failure.unavailable
+        #endif
+    }
+
     func blockRoomSender(_ source: VavaRoomSender, session: UUID) async throws {
         #if canImport(NIMSDK)
         // Use the server's sender account from this visit, never a display name or user-entered ID.
@@ -642,11 +684,21 @@ final class KakaRoomChat {
 
     static func setBlocked(userID: Int64, blocked: Bool, session: UUID, expectedAccount: String? = nil) async throws {
         #if canImport(NIMSDK)
-        let person = try await resolvePeer(userID, session: session)
-        guard expectedAccount == nil || expectedAccount == person.account else {
-            throw KakaAccountStore.Failure.unavailable
+        if !blocked, let expectedAccount {
+            // Only the authenticated block list supplies a paired account for removal.
+            // A blocked user's public card may already be inaccessible.
+            let identity = try await KakaAccountStore.shared.roomMessagingIdentity(session: session)
+            guard userID > 0, userID != identity.userID, isMessageAccount(expectedAccount),
+                  expectedAccount != identity.account else { throw KakaAccountStore.Failure.invalidInput }
+            try await ChatSignIn.shared.prepare(session: session, identity: identity)
+            try await ChatSignIn.shared.setBlocked(expectedAccount, blocked: false, session: session)
+        } else {
+            let person = try await resolvePeer(userID, session: session)
+            guard expectedAccount == nil || expectedAccount == person.account else {
+                throw KakaAccountStore.Failure.unavailable
+            }
+            try await ChatSignIn.shared.setBlocked(person.account, blocked: blocked, session: session)
         }
-        try await ChatSignIn.shared.setBlocked(person.account, blocked: blocked, session: session)
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         #else
         throw KakaAccountStore.Failure.unavailable
@@ -993,7 +1045,7 @@ final class KakaRoomChat {
         durability.lastMessageUpdateEnabled = true
         parameters.messageConfig = durability
         if case .host(let recipient) = channel.visit.recipient,
-           let appID = KakaServiceBridge.configuration["appId"], !appID.isEmpty {
+           let appID = KakaServiceBridge.service?.appId, !appID.isEmpty {
             let push = V2NIMMessagePushConfig()
             push.pushEnabled = true
             push.pushContent = "New message from Vava"
@@ -1667,6 +1719,8 @@ private final class ChatSignIn {
     private var owner: UUID?
     private var pending: (session: UUID, attempt: UUID, task: Task<Bool, Error>)?
     private var blocked: Set<String> = []
+    private var blockUpdates = KakaBlockUpdates<String>()
+    private var changingBlocks = Set<String>()
     private(set) var blockRevision = 0
     private var roomNotificationListener: RoomNotificationListener?
     private var roomNoticeObserver: RoomNoticeObserver?
@@ -1728,6 +1782,8 @@ private final class ChatSignIn {
         guard owner == session else { return }
         owner = nil
         if roomNoticeObserver?.session == session { roomNoticeObserver = nil }
+        blockUpdates = KakaBlockUpdates()
+        changingBlocks.removeAll()
         replaceBlocks([])
         pending?.task.cancel()
         pending = nil
@@ -1860,23 +1916,32 @@ private final class ChatSignIn {
 
     func refreshBlocks(session: UUID) async throws {
         guard owner == session else { throw KakaAccountStore.Failure.unavailable }
-        let observed = blockRevision
+        let read = blockUpdates.beginRead()
         let accounts: [String] = try await SDKCallback.perform { completion in
             NIMSDK.shared().v2UserService.getBlockList({ completion(.success($0)) },
                                                        failure: { _ in completion(.failure(.rejected)) })
         }
         guard owner == session else { throw KakaAccountStore.Failure.unavailable }
-        if observed == blockRevision { replaceBlocks(Set(accounts)) }
+        guard let snapshot = blockUpdates.merge(Set(accounts), read: read) else { return }
+        replaceBlocks(snapshot)
     }
 
     func setBlocked(_ account: String, blocked value: Bool, session: UUID) async throws {
         guard owner == session else { throw KakaAccountStore.Failure.unavailable }
+        guard KakaRoomChat.isMessageAccount(account), changingBlocks.insert(account).inserted else {
+            throw KakaAccountStore.Failure.unavailable
+        }
+        defer { if owner == session { changingBlocks.remove(account) } }
         // The V2 service updates both the app blacklist and NIM. Only mirror a confirmed change here.
         let operation = try value ? KakaV2Request.userBlockAdd(yxAccid: account, type: 1)
                                   : KakaV2Request.userBlockRemove(yxAccid: account, type: 1)
         let result = try await KakaAccountStore.shared.call(operation, session: session)
-        guard result != Data("false".utf8) else { throw KakaAccountStore.Failure.rejected }
+        let response = try JSONSerialization.jsonObject(with: result, options: [.fragmentsAllowed])
+        guard response as? Bool != false, (response as? [String: Any])?["success"] as? Bool != false else {
+            throw KakaAccountStore.Failure.rejected
+        }
         guard owner == session else { throw KakaAccountStore.Failure.unavailable }
+        blockUpdates.confirm(account, blocked: value)
         replaceBlocks(value ? blocked.union([account]) : blocked.subtracting([account]))
     }
 

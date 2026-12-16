@@ -1,12 +1,16 @@
 # Vava 后端能力核对
 
-按 2026-12-14 的 openapi-12211335 导出核对。Vava 使用自己的 appId 及原始字段。原文档 414 条，按产品范围去掉 31 条，保留 383 条。每条路径、必填字段和业务引用位置见[逐项索引](V2_REQUESTS.md)。引用来自静态源码检索，不能证明请求已在真实环境成功。
+按 2026-12-16 的 FL-Vava opiV2 正式导出核对。384 条中有 357 条属于当前 iOS 范围。请求字段与业务调用位置见[逐项索引](V2_REQUESTS.md)。计数来自静态源码引用，无法证明入口可达或服务端已执行成功。
+
+正式别名 v1 已于 2026-12-16 13:01:23（北京时间）发布。已按原名核对映射并迁移到 Supabase Secrets，包含 384 条路径、1,580 个字段和 8 个请求头。平台的 v1 接口文档也已逐页比对。旧客户端仍按原名请求时可能无法访问新版本。
 
 | 范围 | 接口数 | 说明 |
 | --- | ---: | --- |
-| iOS 业务 | 378 | 有业务代码引用，包含会话、后台刷新、权限及条件分支 |
-| 仅 Debug | 5 | 四条测试路径，以及仅在 targetFlag 为 0 时允许查询的审核专用目录 |
-| 已排除 | 31 | 设备登录、快速登录、24 条 call 路径、2 条拨号匹配路径、Party 私聊通话礼物、来电勿扰、Google Play 验单 |
+| iOS 业务 | 352 | 含会话、后台刷新、权限及条件分支 |
+| 仅 Debug | 5 | 四条测试路径和审核专用目录 |
+| 已排除 | 27 | 设备登录、快速登录、20 条 call 路径、2 条拨号匹配路径、Party 通话礼物、来电勿扰、Google Play 验单 |
+
+旧清单另有 26 条 iOS 声明未出现在正式导出。入口按已发布路径判断，网关也拒绝请求未配置的路径。缺失范围包括动态查询、详情和删除，节目管理、房间游戏控制，客服工单和评分，首充礼包、服务商、话题及评价截图提交。保留客服会话、活动、普通充值、奖励、评价状态和仍有接口的游戏。
 
 ## 登录和账号
 
@@ -16,7 +20,7 @@
 | Email | `/_v2/auth/email/login` | 邮箱密码，未注册时自动开户 |
 | 账号设置 | 发送验证码、邮箱或手机绑定、注销 | 手机区号和号码分开传。验证码用于绑定，没有短信登录接口 |
 
-未登录时，欢迎页的 Step inside 打开登录选择页。两个入口共用协议勾选和重复提交保护。Apple 登录需在对应 App ID 与描述文件启用 [Sign in with Apple](https://developer.apple.com/documentation/xcode/configuring-sign-in-with-apple)。已有旧会话保留恢复及退出兼容逻辑，不合并不同账号。云信掉线和旧请求被拒不会单独触发退出，清空本次登录前由账号服务确认会话状态。
+未登录时，欢迎页的 Step inside 打开登录选择页。两个入口共用协议勾选和重复提交保护。Apple 登录需在对应 App ID 与描述文件启用 [Sign in with Apple](https://developer.apple.com/documentation/xcode/configuring-sign-in-with-apple)。同租户的 opiV2 会话在联网验证后恢复。旧协议或其他租户的凭证不发往正式服务，用户需要重新登录。云信掉线和旧请求被拒不会单独触发退出，清空本次登录前由账号服务确认会话状态。
 
 ## 业务入口
 
@@ -24,33 +28,38 @@
 - 个人页 Community & collections 提供动态、好友、活动、收藏、任务、权益和钱包等入口。与支付相关的正式联调需使用沙盒和测试账户。
 - 私聊按系统配置显示费用上限，经用户确认后才使用聊天卡、免费额度或钻石。只有确定发送失败且原扣减来自旧免费次数时才补偿。私密媒体依赖云信自定义消息携带 privateId 和 recordId。Party 撤回依赖 serverExtension 中的 msgIdServer，SDK 客户端消息 ID 不可替代。
 - 游戏目录支持 Vvvapis 签名地址。Yomi 仅填写游戏链接明确提供的两种参数对之一。其他厂商没有足够的启动协议。游戏时长仅在前台页面加载成功后计入。
-- 充值活动、勋章、节目和权益受服务端配置和角色控制。评价任务只在用户主动进入时查询，普通评价凭证由用户选图、确认再提交。强制评价不自动跳转。
+- 充值活动、勋章和权益受服务端配置和角色控制。私密媒体状态接口未声明价格，缺少可复核的价格时不发起扣钻。已解锁媒体按状态和签名链接读取。
 
 ## 动态
 
-底栏第 3 项 Moments 和社区里的动态入口共用 [VavaMoments.swift](../ios/Kaka/VavaMoments.swift)。十条请求均使用 `/_v2/moments/` 前缀。
+底栏第 3 项 Moments 和社区里的动态入口共用 [VavaMoments.swift](../ios/Kaka/VavaMoments.swift)。七条请求均使用 `/_v2/moments/` 前缀。
 
-- `feed` 按 `nextCursor` 翻页。`queryList` 用原始字段 `officalType` 查询照片、官方或指定用户。`detail` 获取单帖。
+- `feed` 按 `nextCursor` 翻页。点标题、正文或图片进入单帖。正式导出未提供 `moments/detail`，单帖沿用当前 `list.rows` 中的图文，以动态 `id` 作为 `friendsCircleId` 分页请求 `getComments`。只有运行时明确提供单帖接口时才按 `id` 请求更新。
+- 点动态、评论或回复的头像和昵称时，向 `/_v2/user/profile` 传该行的 `userId`，核对返回的 `uid` 后展示资料。缺少有效 `userId` 时保留内容举报，不使用帖子或评论的 `id` 代替用户编号。
+- 从动态列表打开个人详情后，View posts 可切换作者筛选。照片、官方、本人及普通作者筛选范围限于可见信息流。主播动态从 `anchor/detail` 返回的动态集合读取并核对作者。
+- 发帖等级不足时，按返回的批次号和钻石数匹配钱包里的可购买档位。仅标记匹配的推荐项，价格来自 StoreKit。保留草稿，购买后由用户决定是否重新发布。
 - `publishConfig` 控制发布和上传入口。按文档，后台开启发布且账号注册满 24 小时后才可发布。正文必填，最多 500 个 UTF-16 码元。最多 9 张照片通过 OSS 上传后逐张调用 `imgCheck`。审核排队成功不代表通过，是否发布以 `create` 的 `published` 为准。
-- `like` 支持点赞和取消。`getComments` 返回一级评论及子回复，`comment` 可传一级评论 ID。`delete` 仅用于本人删帖。官方帖不提供点赞与评论。
+- `like` 支持点赞和取消。`getComments` 返回一级评论及子回复，`comment` 可传一级评论 ID。当前不展示删除入口。官方帖不提供点赞与评论。
 - 导出文档未提供转发或公开链接接口。本人可通过系统分享面板分享自己的正文，不附带图片地址或访问凭证。
 
 ## 订单及调试入口
 
-- `/_v2/pay/createOrder` 使用 `vipFlag` 区分钻石充值（0）、VIP（1）、返利计划（2）、聊天卡签到加成（3）和首充礼包（4）。新增的活动购买要求当前用户的配置与 Apple 商品唯一匹配，暂不处理自动续期订阅。实际商品、价格、订单及发放结果需在 StoreKit 沙盒核验。
+- `/_v2/pay/createOrder` 使用 `vipFlag` 区分钻石充值（0）、VIP（1）、返利计划（2）、聊天卡签到加成（3）。旧版首充礼包（4）未开放。新增的活动购买要求当前用户的配置与 Apple 商品唯一匹配，暂不处理自动续期订阅。实际商品、价格、订单及发放结果需在 StoreKit 沙盒核验。
 - Debug 下进入 Community & collections → Account → Developer checks 可手动请求四条测试接口。测试下单会写入服务器，需先填写收货地址 ID、商品和数量，再核对并确认。审核专用目录另受 `targetFlag == 0` 限制。这五条接口均不进入发布版。
 
 ## 接口更新
 
-运行 `python3 tools/import_kaka_api.py <文档路径>` 同步 KakaV2Request.swift、KakaV2API.swift 和索引。生成文件按文档保留原字段，网关检查已登记的请求参数。手工业务变更仍需复核调用处及回包语义。
+运行 `python3 tools/import_kaka_api.py <旧版模板HTML> <发布前原名opiV2导出HTML>` 同步 KakaV2Request.swift、KakaV2API.swift 和索引。生成文件按文档保留原字段，App 检查已登记的请求参数。发布别名后还需同步[中转配置](../supabase/README.md)。手工业务变更仍需复核调用处及回包语义。
 
 ## 配置与依赖
 
-- 登录、启动配置和刷新凭证按各自鉴权规则访问主网关。业务请求使用当前会话，登录后读取 RTC、消息与 socket 配置。
+- [中转函数](../supabase/functions/vava-gateway/index.ts) 从 Supabase Secrets 读取正式别名。上游保留明文 `appId`、标准 Authorization 和原名 GET 查询参数。POST 递归替换字段后执行 AES-CBC 加密，解密后仅还原 result 内的字段。外部媒体、云信、Groq、H5 和 WebSocket 沿用各自协议。
+- 业务请求使用当前会话，包括 `im/publicChatroomId`。登录与恢复时在线读取 `config/open`，其中有 RTC、云信、系统通知账号、SAPI 和 WebSocket 地址。缺失 CDN 配置时再请求 `config/entry`。不缓存启动响应，不使用历史数据代替网络响应。
+- 此前通过正式中转核对的一次未登录 `config/open` 返回了 `runtimeConfig.socketUrl`，未返回 `socketAesKey`。`config/queryByKeys` 未注明专用配置名。Party 已支持[入房时补拉和房内重试](PARTY_V2.md)，仍需在服务端实际下发有效密钥后验证心跳与上麦。
 - Groq 使用构建 Mac 钥匙串中的专用密钥，见[写词配置与风险](../README.md#登录与写词)。共享密钥随安装包分发，可被提取。对象存储服务端密钥和支付验证密钥仍由服务器负责。私有生产值不写进仓库或日志。
 - StoreKit 原生回调关联账户、服务租户、SKU、订单和 Apple transaction ID。退到后台或退出登录时回执待处理记录仍保留，归属正确的账户恢复后继续结算。
 - SDK 的现有安装记录不能证明服务 entitlement 生效。RTC、IM、推送、对象存储和 App Store Connect 分别需要有效的应用配置。
-- APNs 需要 Kaka App ID 的 Push Notifications capability、匹配环境的签名配置和推送服务。NIM 投递使用与 Kaka bundle 匹配的 `KAKA_NIM_APNS_CERTIFICATE` 构建设置，客户端源码不包含证书密钥。
+- APNs 需要 Vava App ID 的 Push Notifications capability、匹配环境的签名配置和推送服务。NIM 投递使用与 Vava bundle 匹配的 `KAKA_NIM_APNS_CERTIFICATE` 构建设置，客户端源码不包含证书密钥。
 
 ## 联调验收
 

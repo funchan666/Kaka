@@ -13,6 +13,7 @@ struct KakaRoomActivity: View {
     @State private var review: Review?
     @State private var ticketBox: Int64?
     @State private var detail = ""
+    @State private var dropWinners: [MemberRow] = []
     @State private var fees: [Int] = []
     @State private var wager = ""
     @State private var basket: [Int] = []
@@ -71,10 +72,16 @@ struct KakaRoomActivity: View {
 
     private var groups: [Grouping] {
         if room.kind == .voice {
+            var party: [Tab] = [.battle, .roomTasks, .broadcast, .profile]
+            var games: [Tab] = [.lucky, .wheel, .jackpot]
+            if KakaServiceBridge.supports(.partyProgramList) { party.insert(.programs, at: 0) }
+            if KakaServiceBridge.supports(.partyRoomGameList) && KakaServiceBridge.supports(.partyRoomGameStatus) {
+                games.insert(.games, at: 0)
+            }
             return [
-                Grouping("Party", [.programs, .battle, .roomTasks, .broadcast, .profile]),
+                Grouping("Party", party),
                 Grouping("Gifts", [.partyGifts, .bag, .surprise, .rocket]),
-                Grouping("Games", [.games, .lucky, .wheel, .jackpot])
+                Grouping("Games", games)
             ]
         }
         return [
@@ -86,7 +93,7 @@ struct KakaRoomActivity: View {
         ]
     }
 
-    private var tab: Tab { selection ?? (room.kind == .voice ? .programs : .contributions) }
+    private var tab: Tab { selection ?? groups[0].tabs[0] }
     private var groupIndex: Int { groups.firstIndex(where: { $0.tabs.contains(tab) }) ?? 0 }
     private var id: Int64 { room.serverID }
     @State private var game: GameSession?
@@ -134,8 +141,20 @@ struct KakaRoomActivity: View {
         }
     }
 
+    private func participantID(_ row: Fields) -> Int64? {
+        switch tab {
+        case .programs: return row.number("performerId")
+        case .battle: return row.number("uid")
+        case .packets: return row.number("senderId")
+        case .contributions, .gifts, .received, .duel, .guardians, .wishes, .wheel, .lucky, .leaderboard:
+            return row.number("userId")
+        default: return nil
+        }
+    }
+
     private var panel: some View {
-        KakaRoomSheet(title: room.title, locked: busy || currentOrder != nil,
+        let visible = list.filter { !store.blockedMemberIDs.contains(participantID($0.data) ?? 0) }
+        return KakaRoomSheet(title: room.title, locked: busy || currentOrder != nil,
                       art: room.kind == .voice ? .voice : .live, portrait: room.cover) {
             navigation
             if busy { KakaRhythmProgress(title: "Updating…") }
@@ -144,7 +163,7 @@ struct KakaRoomActivity: View {
             if let review {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(review.title).font(.headline)
-                    HStack {
+                    KakaRoomActionGroup {
                         KakaStudioButton(title: "Cancel") { self.review = nil }
                         submit("Confirm", emphasis: true) { review.request }
                     }.disabled(busy)
@@ -152,7 +171,10 @@ struct KakaRoomActivity: View {
                 .padding(14).background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
                 .id(review.id)
             }
-            if !detail.isEmpty { Text(detail).font(.subheadline) }
+            if !detail.isEmpty {
+                Text(detail).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                if tab == .packets { dropWinnerList }
+            }
             VStack(alignment: .leading, spacing: 12) {
                 controls
                 batchControl
@@ -170,7 +192,7 @@ struct KakaRoomActivity: View {
                     }
                 }
                 LazyVStack(spacing: 12) {
-                    ForEach(list) { item in
+                    ForEach(visible) { item in
                         VStack(alignment: .leading, spacing: 10) {
                             display(item.data)
                             rewardAction(item.data)
@@ -182,7 +204,7 @@ struct KakaRoomActivity: View {
                         .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 14))
                     }
                 }
-                if !busy && list.isEmpty && options.isEmpty && note.isEmpty && feedback.isEmpty && detail.isEmpty && fees.isEmpty &&
+                if !busy && visible.isEmpty && options.isEmpty && note.isEmpty && feedback.isEmpty && detail.isEmpty && fees.isEmpty &&
                     (state.isEmpty || state["rows"] != nil || tab == .packets || tab == .museum) {
                     VStack(spacing: 12) {
                         KakaNativeImage(asset: emptyIcon).scaledToFit().frame(width: 34, height: 34)
@@ -197,6 +219,27 @@ struct KakaRoomActivity: View {
         .onDisappear { leaveBox() }
         .interactiveDismissDisabled(busy || review != nil || currentOrder != nil)
         .task(id: tab) { await load() }
+    }
+
+    private var dropWinnerList: some View {
+        LazyVStack(spacing: 6) {
+            ForEach(dropWinners) { winner in
+                let row = winner.data
+                if let user = row.number("userId"), !store.blockedMemberIDs.contains(user) {
+                    HStack(spacing: 10) {
+                        KakaPortrait(url: row.picture("userAvatar"), size: 40)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(row.string("userName")).font(.subheadline.bold())
+                            Text("\(row.string("diamonds")) diamonds").font(.caption.monospacedDigit())
+                                .foregroundStyle(KakaTheme.accent)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        VavaSafetyButton(userID: user, name: row.string("userName"),
+                                         context: "Diamond drop", roomID: id, portrait: row.picture("userAvatar"))
+                    }
+                    .padding(10).background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                }
+            }
+        }
     }
 
     private var emptyIcon: String {
@@ -272,6 +315,14 @@ struct KakaRoomActivity: View {
                 Text(title).font(.headline)
                 if !subtitle.isEmpty { Text(subtitle).font(.subheadline).foregroundStyle(KakaTheme.muted) }
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let user = participantID(row) {
+                let name = KakaRoomFields.text(row, "performerName", "nickname", "senderName")
+                let reference = tab == .programs ? "Party program #\(row.string("programId"))" : tab.rawValue
+                VavaSafetyButton(userID: user, name: name.isEmpty ? "Member \(user)" : name,
+                                 context: reference, roomID: id, subject: tab == .programs ? "program" : "account")
+            }
         }
     }
 
@@ -282,6 +333,7 @@ struct KakaRoomActivity: View {
         if !next { state = [:]; list = []; more = false; note = ""; performers = [] }
         feedback = ""
         detail = ""
+        dropWinners = []
         options = []
         manager = false
         fees = []
@@ -520,7 +572,7 @@ struct KakaRoomActivity: View {
                 .onChange(of: programName) { _ in requestID = UUID() }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    ForEach(performers) { person in
+                    ForEach(performers.filter { !store.blockedMemberIDs.contains($0.data.number("userId") ?? 0) }) { person in
                         KakaStudioButton(title: person.data.string("nickname"), emphasis: performer == person.data.number("userId")) {
                             performer = person.data.number("userId")
                             requestID = UUID()
@@ -529,7 +581,7 @@ struct KakaRoomActivity: View {
                 }
             }
             let name = programName.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let performer, (1...30).contains(name.unicodeScalars.count) {
+            if let performer, !store.blockedMemberIDs.contains(performer), (1...30).contains(name.unicodeScalars.count) {
                 if let editor, let program = editor.data.number("programId"), let version = editor.data.number("editVersion") {
                     submit("Save changes") {
                         try .partyProgramUpdate(roomId: id, programId: program, programName: name, performerId: performer,
@@ -573,13 +625,14 @@ struct KakaRoomActivity: View {
 }
 
 private extension KakaRoomActivity {
-    func propose(_ title: String, _ build: @escaping () throws -> KakaV2Request) -> some View {
-        KakaStudioButton(title: title) {
+    func propose(_ title: String, buttonTitle: String? = nil, _ build: @escaping () throws -> KakaV2Request) -> some View {
+        KakaStudioButton(title: buttonTitle ?? title) {
             do {
                 feedback = ""
                 review = Review(title: title, request: try build())
             } catch { feedback = store.message(error) }
         }
+        .accessibilityLabel(title)
     }
 
     @ViewBuilder var controls: some View {
@@ -649,9 +702,22 @@ private extension KakaRoomActivity {
             ForEach(options) { row in
                 if let application = row.data.number("applyId") {
                     let name = row.data.string("nickname")
-                    HStack {
-                        propose("Accept \(name)") { try .partyBattleApproveApply(pkId: match, applyId: application, approve: true) }
-                        propose("Decline \(name)") { try .partyBattleApproveApply(pkId: match, applyId: application, approve: false) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Text(name.isEmpty ? "Battle request" : name).font(.headline)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let user = row.data.number("uid") {
+                                VavaSafetyButton(userID: user, name: name, context: "Party battle request", roomID: id)
+                            }
+                        }
+                        KakaRoomActionGroup {
+                            propose("Accept \(name)", buttonTitle: "Accept") {
+                                try .partyBattleApproveApply(pkId: match, applyId: application, approve: true)
+                            }
+                            propose("Decline \(name)", buttonTitle: "Decline") {
+                                try .partyBattleApproveApply(pkId: match, applyId: application, approve: false)
+                            }
+                        }
                     }
                 }
             }
@@ -979,6 +1045,7 @@ private extension KakaRoomActivity {
         busy = true
         defer { busy = false }
         do {
+            dropWinners = []
             detail = try await store.withAPI { api in
                 if tab == .plans {
                     let benefits = try await api.guardianLevelPrivilege(levelCode: Int(item))
@@ -987,8 +1054,8 @@ private extension KakaRoomActivity {
                 }
                 let drop = try await api.diamondGiftDetail(giftId: item)
                 let winners = try await api.diamondGiftWinners(giftId: item)
-                let names = KakaRoomFields.rows(winners.raw, keys: ["rows"]).map { "\($0.string("userName")) · \($0.string("diamonds"))" }
-                return (["\(drop.claimedCount ?? 0) claimed"] + names).joined(separator: "\n")
+                dropWinners = KakaRoomFields.rows(winners.raw, keys: ["rows"]).map { MemberRow(data: $0) }
+                return "\(drop.claimedCount ?? 0) claimed"
             }
         } catch { feedback = store.message(error) }
     }

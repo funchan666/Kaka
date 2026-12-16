@@ -717,13 +717,6 @@ struct KakaV2API {
             var userClaimed: Bool? { field("userClaimed") as? Bool }
             var userDiamonds: Int64? { KakaRemoteClient.userID(field("userDiamonds")) }
             var serverTime: Int64? { KakaRemoteClient.userID(field("serverTime")) }
-            var sourceType: Int64? { KakaRemoteClient.userID(field("sourceType")) }
-            var emitDiamonds: Int64? { KakaRemoteClient.userID(field("emitDiamonds")) }
-            var condType: Int64? { KakaRemoteClient.userID(field("condType")) }
-            var condParam: Int64? { KakaRemoteClient.userID(field("condParam")) }
-            var condGiftId: Int64? { KakaRemoteClient.userID(field("condGiftId")) }
-            var condGiftIcon: String? { field("condGiftIcon") as? String }
-            var condGiftDiamonds: Int64? { KakaRemoteClient.userID(field("condGiftDiamonds")) }
         }
         var activeList: [ActiveListValue]? { (field("activeList") as? [Any])?.map { ActiveListValue(raw: $0) } }
         var activeCount: Int64? { KakaRemoteClient.userID(field("activeCount")) }
@@ -778,13 +771,6 @@ struct KakaV2API {
         var userClaimed: Bool? { field("userClaimed") as? Bool }
         var userDiamonds: Int64? { KakaRemoteClient.userID(field("userDiamonds")) }
         var serverTime: Int64? { KakaRemoteClient.userID(field("serverTime")) }
-        var sourceType: Int64? { KakaRemoteClient.userID(field("sourceType")) }
-        var emitDiamonds: Int64? { KakaRemoteClient.userID(field("emitDiamonds")) }
-        var condType: Int64? { KakaRemoteClient.userID(field("condType")) }
-        var condParam: Int64? { KakaRemoteClient.userID(field("condParam")) }
-        var condGiftId: Int64? { KakaRemoteClient.userID(field("condGiftId")) }
-        var condGiftIcon: String? { field("condGiftIcon") as? String }
-        var condGiftDiamonds: Int64? { KakaRemoteClient.userID(field("condGiftDiamonds")) }
     }
     func diamondGiftDetail(giftId: Int64) async throws -> DiamondGiftDetailResult {
         try await execute(.diamondGiftDetail(giftId: giftId))
@@ -973,20 +959,9 @@ struct KakaV2API {
         var success: Bool? { field("success") as? Bool }
         var newBalance: Decimal? { decimalField("newBalance") }
         var message: String? { field("message") as? String }
-        var totalReward: Decimal? { decimalField("totalReward") }
-        struct MaxRatePoolValue: KakaV2Payload {
-            let raw: Any
-            var id: Int64? { KakaRemoteClient.userID(field("id")) }
-            var tempId: Int64? { KakaRemoteClient.userID(field("tempId")) }
-            var winningStyle: String? { field("winningStyle") as? String }
-        }
-        var maxRatePool: MaxRatePoolValue? { field("maxRatePool").map { MaxRatePoolValue(raw: $0) } }
-        var luckGiftComboTime: Int64? { KakaRemoteClient.userID(field("luckGiftComboTime")) }
-        var userTier: String? { field("userTier") as? String }
-        var templateId: String? { field("templateId") as? String }
     }
-    func discoverLiveGiftSend(roomId: Int64, anchorYxAccid: String, giftId: Int, num: Int, pkState: Int? = nil, tempId: Int64? = nil) async throws -> DiscoverLiveGiftSendResult {
-        try await execute(.discoverLiveGiftSend(roomId: roomId, anchorYxAccid: anchorYxAccid, giftId: giftId, num: num, pkState: pkState, tempId: tempId))
+    func discoverLiveGiftSend(roomId: Int64, anchorYxAccid: String, giftId: Int, num: Int, pkState: Int? = nil) async throws -> DiscoverLiveGiftSendResult {
+        try await execute(.discoverLiveGiftSend(roomId: roomId, anchorYxAccid: anchorYxAccid, giftId: giftId, num: num, pkState: pkState))
     }
 
     struct DiscoverImGiftSendResult: KakaV2Payload {
@@ -1027,7 +1002,6 @@ struct KakaV2API {
             var costNum: Int64? { KakaRemoteClient.userID(field("costNum")) }
             var userLevel: String? { field("userLevel") as? String }
             var vipFlag: Bool? { field("vipFlag") as? Bool }
-            var headFrame: String? { field("headFrame") as? String }
         }
         var rows: [RowsValue]? { (field("rows") as? [Any])?.map { RowsValue(raw: $0) } }
     }
@@ -1069,7 +1043,6 @@ struct KakaV2API {
             var userLevelName: String? { field("userLevelName") as? String }
             var vipFlag: Bool? { field("vipFlag") as? Bool }
             var countryId: String? { field("countryId") as? String }
-            var headFrame: String? { field("headFrame") as? String }
         }
         var rows: [RowsValue]? { (field("rows") as? [Any])?.map { RowsValue(raw: $0) } }
     }
@@ -1539,6 +1512,8 @@ struct KakaV2API {
             var labelId: [String]? { field("labelId") as? [String] }
             var pkStatus: Int64? { KakaRemoteClient.userID(field("pkStatus")) }
             var partyRoomId: Int64? { KakaRemoteClient.userID(field("partyRoomId")) }
+            var coverVideoUrl: String? { field("coverVideoUrl") as? String }
+            var hasCoverVideo: Bool? { field("hasCoverVideo") as? Bool }
         }
         var rows: [RowsValue]? { (field("rows") as? [Any])?.map { RowsValue(raw: $0) } }
     }
@@ -2601,7 +2576,6 @@ struct KakaV2API {
         var total: Int64? { KakaRemoteClient.userID(field("total")) }
         struct RowsValue: KakaV2Payload {
             let raw: Any
-            var giftPrice: Int64? { KakaRemoteClient.userID(field("giftPrice")) }
             var privateId: Int64? { KakaRemoteClient.userID(field("privateId")) }
             var del: Int64? { KakaRemoteClient.userID(field("del")) }
             var lockStatus: Int64? { KakaRemoteClient.userID(field("lockStatus")) }
@@ -4583,7 +4557,6 @@ struct KakaV2API {
             }
             var skuList: [SkuListValue]? { (field("skuList") as? [Any])?.map { SkuListValue(raw: $0) } }
             var remainSeconds: Int64? { KakaRemoteClient.userID(field("remainSeconds")) }
-            var effectDurationTier: Int64? { KakaRemoteClient.userID(field("effectDurationTier")) }
         }
         var rows: [RowsValue]? { (field("rows") as? [Any])?.map { RowsValue(raw: $0) } }
     }
@@ -7877,13 +7850,6 @@ struct KakaV2API {
         var diamondNum: Int64? { KakaRemoteClient.userID(field("diamondNum")) }
         var countryId: String? { field("countryId") as? String }
         var isNewUser: Bool? { field("isNewUser") as? Bool }
-        var headFrame: String? { field("headFrame") as? String }
-        var headSmallFrame: String? { field("headSmallFrame") as? String }
-        var itemSmallImg: String? { field("itemSmallImg") as? String }
-        var vehicleGuardianLevel: Int64? { KakaRemoteClient.userID(field("vehicleGuardianLevel")) }
-        var chatBubble: String? { field("chatBubble") as? String }
-        var chatBubbleGuardianLevel: Int64? { KakaRemoteClient.userID(field("chatBubbleGuardianLevel")) }
-        var chatBubbleMirror: String? { field("chatBubbleMirror") as? String }
     }
     func userInfo() async throws -> UserInfoResult {
         try await execute(.userInfo())
@@ -8019,6 +7985,7 @@ struct KakaV2API {
     struct UserPersonalCardResult: KakaV2Payload {
         let raw: Any
         var userId: Int64? { KakaRemoteClient.userID(field("userId")) }
+        var birthday: String? { field("birthday") as? String }
         var nickName: String? { field("nickName") as? String }
         var icon: String? { field("icon") as? String }
         var sex: Int64? { KakaRemoteClient.userID(field("sex")) }

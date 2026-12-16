@@ -1,0 +1,26 @@
+{
+  "mode": "Host-native ImageGen",
+  "common": "Full-bleed standalone landscape illustration, a bespoke contemporary indie record-sleeve series for Vava, a bright rap and social app. Beautiful confident flat hand-cut color shapes, lightly imperfect ink edges, sparse delicate paper grain, sharp silhouettes, small offset spot-color shadows, restrained hand drawn gestures. The polish of a collectible Japanese screen printed music festival poster. Punchy saturated indigo and iris violet inks, icy mint, pale periwinkle and a tiny tangerine or pink accent. Clean, airy, adult and stylish. No words, numbers, letters, watermarks, app UI, frames, bordered cards, logos or symbols from apps. Avoid glossy 3D, stock photo, clutter or gradients.",
+  "assets": [
+    {
+      "name": "VavaDaybreak",
+      "path": "ios/Kaka/Images.xcassets/VavaDaybreak.imageset/VavaDaybreak.jpg",
+      "prompt": "Ultra-wide 2:1 cinematic panoramic cover landscape. Daytime, a giant beautiful dark iris-violet vinyl record with just a few thin pale grooves and a luminous peach circular center label rises like a sun from behind sculpted cream clouds over a dreamy periwinkle city skyline. The record is the clear single focal point at 64% across and 57% down with diameter 50% of height. A thin looping tangerine sound trail flows through the cloud layers like a long musical staff, only two tiny dark distant birds, a few tiny four point mint highlights. Playful contrasting architectural silhouettes in lavender and indigo, one rooftop antenna, city only in the bottom quarter. Top 30 percent entirely open calm light sky blue for status area. Bottom left quiet for overlapping avatar. Landscape fills the frame, gentle summer breeze, optimism. No people, no equipment, no beach, no text."
+    },
+    {
+      "name": "VavaFriends",
+      "path": "ios/Kaka/Images.xcassets/VavaFriends.imageset/VavaFriends.jpg",
+      "prompt": "A very wide 2:1 illustration for a tiny community shortcut. A pair of playful stylized chunky speech bubbles with short pointed tails leaning in towards each other like friends laughing. One bigger in solid punchy iris violet ink with a wide cheerful closed-eye laughing face in ivory, the smaller one pale mint with an indigo wink, offset ink shadows, two or three hand-cut tangerine laugh strokes. Balanced horizontally and vertically in the center, bold simple forms occupy middle 60% width and middle 67% height, ample margins for edge crop. Background is a FULL BLEED uniform light lilac paper field with just a faint print texture. High legibility at thumbnail size, no humans, no sticker outlines, no writing, no other items."
+    },
+    {
+      "name": "VavaCrystal",
+      "path": "ios/Kaka/Images.xcassets/VavaCrystal.imageset/VavaCrystal.jpg",
+      "prompt": "A very wide 2:1 illustration for a tiny wallet shortcut. One very graphic, charming folded deep violet wallet with a simple lilac clasp and a round cream snap. A big golden apricot coin with a single purple four-point glint stamped into the coin, peeks halfway out of the top opening, the wallet is tilted very slightly. A pale mint card sliver inside the wallet. Minimal punchy angular ink shadows, two or three little hand-cut glint strokes. Balanced horizontally and vertically in the center, bold simple forms occupy middle 52% width and middle 67% height, ample margins for edge crop. Background FULL BLEED uniform pale warm butter-peach paper field. High legibility at thumbnail size. No money signs, logos, little icons, writing, faces, or diamonds."
+    },
+    {
+      "name": "VavaFreestyleBeat",
+      "path": "ios/Kaka/Images.xcassets/VavaFreestyleBeat.imageset/VavaFreestyleBeat.jpg",
+      "prompt": "A panoramic ultra-wide 3:1 horizontal banner art about freestyle rhythm. The LEFT 55% of this image must be completely empty, quiet flat pale mint paper, for overlaying copy later. Around 69% along the width, a dynamic hand cut cluster of chunky purple, iris and tangerine ink graphic sound bars in syncopated rhythm, like a bold wiggly rising equalizer, leaning 15 degrees, a single 4-point cream and deep violet starburst among them and two thin sweeping indigo ink loops threading through. Music in motion! Stays within middle 68% of image height. Far right 15% settles back into open pale mint. Background is a FULL BLEED uniform very pale mint paper field. Very legible in a short narrow horizontal strip. No actual equipment, no microphone, no lettering or people."
+    }
+  ]
+}

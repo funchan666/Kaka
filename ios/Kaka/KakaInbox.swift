@@ -11,6 +11,7 @@ struct KakaInbox: View {
     @State private var visitedOffsets = Set<Int64>()
     @State private var nextOffset: Int64?
     @State private var opening: KakaRoomChat.InboxRow?
+    @State private var safetyConversation: KakaRoomChat.InboxRow?
     @State private var selected: KakaRoomChat.InboxRecipient?
     @State private var requestID: UUID?
     @State private var failedOffset: Int64?
@@ -25,7 +26,7 @@ struct KakaInbox: View {
     // The workspace keeps visited tabs mounted, including while a room covers the dock.
     private var visible: Bool {
         store.tab == .messages && store.route == nil && !store.hasOpenSheet
-            && selected == nil && scenePhase == .active
+            && selected == nil && safetyConversation == nil && scenePhase == .active
     }
 
     private var filtered: [KakaRoomChat.InboxRow] {
@@ -105,7 +106,16 @@ struct KakaInbox: View {
             }
         }
         .sheet(isPresented: $showingPeople) { KakaMemberCenter() }
-        .sheet(item: $selected) { recipient in
+        .sheet(item: $safetyConversation) { row in
+            VavaConversationSafety(row: row) {
+                rows.removeAll { $0.account == row.account }
+            }
+        }
+        .sheet(item: $selected, onDismiss: {
+            if let session = store.session?.token {
+                rows = KakaRoomChat.visibleInboxRows(rows, session: session)
+            }
+        }) { recipient in
             KakaDirectChatSheet(recipient: recipient, portrait: rows.first { $0.account == recipient.id }?.portrait)
         }
     }
@@ -171,7 +181,19 @@ struct KakaInbox: View {
         let matches = filtered
         if !matches.isEmpty {
             LazyVStack(alignment: .leading, spacing: 8) {
-                ForEach(matches) { row in conversation(row) }
+                ForEach(matches) { row in
+                    HStack(spacing: 0) {
+                        conversation(row)
+                        VavaSafetyTrigger(label: "Report conversation or block \(row.name)") {
+                            searchFocused = false
+                            safetyConversation = row
+                        }
+                        .disabled(opening != nil)
+                    }
+                    .padding(.trailing, 4)
+                    .background(row.unread > 0 ? KakaTheme.voiceAccent.opacity(0.07) : KakaTheme.surface,
+                                in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                }
             }
         } else if rows.isEmpty && !searching && !unreadOnly && nextOffset == nil && feedback.isEmpty {
             // Offer discovery while the first page arrives, without claiming the inbox is empty.
@@ -302,8 +324,6 @@ struct KakaInbox: View {
             }
             .frame(maxWidth: .infinity, minHeight: 51, alignment: .leading)
             .padding(12)
-            .background(row.unread > 0 ? KakaTheme.voiceAccent.opacity(0.07) : KakaTheme.surface,
-                        in: RoundedRectangle(cornerRadius: 19, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(KakaPressStyle())
@@ -334,7 +354,7 @@ struct KakaInbox: View {
                 cursor = page.nextOffset.flatMap { seen.contains($0) ? nil : $0 }
             }
             visitedOffsets = seen
-            rows = result
+            rows = KakaRoomChat.visibleInboxRows(result, session: session)
             nextOffset = cursor
             ready = true
         } catch {
@@ -362,6 +382,29 @@ struct KakaInbox: View {
 }
 
 @MainActor
+struct KakaProfileConversation: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    @Environment(\.dismiss) private var dismiss
+    let host: KakaNativeHost
+
+    var body: some View {
+        VavaSheetFrame(scrolls: false) {
+            VavaSheetHeader(title: host.name, art: .voice, locked: false, portrait: host.portrait,
+                            compact: true, showsBackButton: true) {
+                VavaSafetyButton(userID: host.id, name: host.name, context: "Direct conversation",
+                                 subject: "conversation", portrait: host.portrait, placement: .toolbar)
+            }
+        } content: {
+            KakaNativeChatView(hostID: host.id, hostName: host.name, fillsConversation: true)
+        }
+        .accessibilityAction(.escape) { dismiss() }
+        .onChange(of: store.blockedMemberIDs) { ids in
+            if ids.contains(host.id) { dismiss() }
+        }
+    }
+}
+
+@MainActor
 struct KakaDirectChatSheet: View {
     let recipient: KakaRoomChat.InboxRecipient
     var portrait: URL? = nil
@@ -374,6 +417,46 @@ struct KakaDirectChatSheet: View {
 }
 
 
+@MainActor
+private struct VavaConversationSafety: View {
+    @EnvironmentObject private var store: KakaNativeStore
+    let row: KakaRoomChat.InboxRow
+    let onBlock: () -> Void
+    @State private var resolving = true
+    @State private var recipient: KakaRoomChat.InboxRecipient?
+
+    var body: some View {
+        Group {
+            if resolving {
+                KakaRoomSheet(title: "Safety & reports", locked: false, art: .account,
+                              subtitle: row.name, portrait: row.portrait) {
+                    KakaRhythmProgress(title: "Checking conversation")
+                }
+                .modifier(VavaSheetPresentation(height: 276))
+            } else {
+                // An unknown correspondent may have no public creator profile. Keep
+                // the confirmed P2P account usable even if opening that chat failed.
+                let hostID = recipient?.hostID
+                let support = recipient != nil && hostID == nil
+                let blocked = hostID.map { store.blockedMemberIDs.contains($0) } ?? false
+                VavaMemberSafety(userID: hostID, name: recipient?.name ?? row.name, account: row.account,
+                                 context: "Conversation · \(row.account)", allowsBlock: !support && !blocked,
+                                 subject: "conversation", portrait: row.portrait, conversation: row, onBlock: onBlock)
+            }
+        }
+        .task {
+            guard resolving, let session = store.session?.token else { return }
+            do {
+                recipient = try await KakaRoomChat.inboxRecipient(for: row.account, session: session)
+            } catch {
+                if !Task.isCancelled { store.expireIfNeeded(error) }
+            }
+            guard !Task.isCancelled, session == store.session?.token else { return }
+            resolving = false
+        }
+    }
+}
+
 struct VavaRoomSender: Identifiable {
     let id: String
     let author: String
@@ -381,6 +464,7 @@ struct VavaRoomSender: Identifiable {
     let roomID: Int64
     let visit: UUID
     let reference: String
+    let preview: String
 }
 
 struct VavaReportDetails: View {
@@ -403,39 +487,108 @@ struct VavaReportDetails: View {
     }
 }
 
+// Keep a full touch target even where a message only needs a quiet trailing glyph.
+struct VavaSafetyTrigger: View {
+    enum Placement { case row, inline, toolbar, profile }
+
+    let label: String
+    var placement: Placement = .row
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            switch placement {
+            case .row, .inline:
+                KakaGlyph("more", size: placement == .row ? 19 : 17)
+                    .foregroundStyle(placement == .row ? KakaTheme.ink : KakaTheme.muted)
+                    .frame(width: 36, height: 28)
+                    .background(placement == .row ? KakaTheme.control : Color.clear, in: Capsule())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            case .toolbar:
+                KakaGlyph("more", size: 21)
+                    .foregroundStyle(KakaTheme.ink)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .kakaGlass(Circle(), interactive: true)
+            case .profile:
+                HStack(spacing: 8) {
+                    Text("Safety").font(.subheadline.weight(.semibold))
+                    KakaGlyph("more", size: 18)
+                }
+                .foregroundStyle(KakaTheme.ink)
+                .padding(.horizontal, 15)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+                .kakaGlass(Capsule(), interactive: true)
+            }
+        }
+        .buttonStyle(KakaPressStyle())
+        .accessibilityLabel(label)
+    }
+}
+
 struct VavaSafetyButton: View {
     @EnvironmentObject private var store: KakaNativeStore
-    let userID: Int64
+    let userID: Int64?
     let name: String
     var account: String? = nil
     var context: String? = nil
-    var allowsBlock = true
+    var roomID: Int64? = nil
+    var subject = "account"
+    var portrait: URL? = nil
+    var preview: String? = nil
+    var placement: VavaSafetyTrigger.Placement = .row
+    var caption: String? = nil
+    @Environment(\.dynamicTypeSize) private var textSize
     var onBlock: () -> Void = {}
     @State private var presenting = false
     @State private var didBlock = false
 
     var body: some View {
-        if userID > 0, userID != store.session?.userID {
-            Button { presenting = true } label: {
-                KakaGlyph(allowsBlock ? "more" : "info", size: 21)
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(KakaTheme.ink)
-                    .contentShape(Circle())
+        // Content with no author ID is reportable by reference, never blockable.
+        if let viewer = store.session?.userID, userID != viewer,
+           userID.map({ $0 > 0 }) ?? (context?.isEmpty == false) {
+            let canBlock = userID.map { !store.blockedMemberIDs.contains($0) } ?? false
+            let target = name.isEmpty ? "Vava member" : name
+            let label = canBlock ? "Report \(subject) or block \(target)" : "Report \(subject), \(target)"
+            Group {
+                if let caption {
+                    Button { presenting = true } label: {
+                        VStack(spacing: 2) {
+                            Text(target).font(.caption.bold())
+                                .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                                .foregroundStyle(KakaTheme.ink)
+                            HStack(spacing: 4) {
+                                Text(caption).font(.caption2.weight(.medium))
+                                KakaGlyph("more", size: 16)
+                            }
+                            .foregroundStyle(KakaTheme.voiceAccent)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KakaPressStyle())
+                    .accessibilityLabel(label)
+                    .accessibilityValue(caption)
+                } else {
+                    VavaSafetyTrigger(label: label, placement: placement) { presenting = true }
+                }
             }
-            .buttonStyle(KakaPressStyle())
-            .kakaGlass(Circle(), interactive: true)
-            .accessibilityLabel(allowsBlock ? "Report or block \(name)" : "Report \(name)")
             .sheet(isPresented: $presenting, onDismiss: {
                 if didBlock { didBlock = false; onBlock() }
             }) {
-                VavaMemberSafety(userID: userID, name: name, account: account,
-                                 context: context, allowsBlock: allowsBlock) { didBlock = true }
+                VavaMemberSafety(userID: userID, name: target, account: account,
+                                 context: context, allowsBlock: canBlock, roomID: roomID,
+                                 subject: subject, portrait: portrait, preview: preview) { didBlock = true }
             }
         }
     }
 }
 
 struct VavaMemberSafety: View {
+    private enum Step: Equatable { case options, report, block(afterReport: Bool), submitted }
+
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.dismiss) private var dismiss
     let userID: Int64?
@@ -443,58 +596,149 @@ struct VavaMemberSafety: View {
     let account: String?
     let context: String?
     let allowsBlock: Bool
+    var hostProfile = false
     var sender: VavaRoomSender? = nil
+    var roomID: Int64? = nil
+    var subject = "account"
+    var portrait: URL? = nil
+    var preview: String? = nil
+    var conversation: KakaRoomChat.InboxRow? = nil
     let onBlock: () -> Void
-    @State private var confirming = false
+    @State private var step: Step = .options
+    @State private var owner: UUID?
     @State private var sending = false
-    @State private var sent = false
-    @State private var loading = false
+    @State private var categoryRequest: UUID?
     @State private var categories: [(code: String, name: String)] = []
     @State private var selected = ""
     @State private var note = ""
     @State private var feedback = ""
 
+    private var page: Step { step == .options && !allowsBlock ? .report : step }
+    private var reportTitle: String { "Report \(sender == nil ? subject : "message")" }
+    private var blockTitle: String { subject == "room" ? "Block host" : "Block account" }
+    // Only the original reference and the user's note belong in the report payload.
+    private var reportPreview: String? {
+        guard let text = (sender?.preview ?? preview)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        let excerpt = text.prefix(64)
+        return "“\(excerpt)\(excerpt.endIndex == text.endIndex ? "" : "…")”"
+    }
+
+    private var blockDetail: String {
+        if subject == "room" { return "Leave this room and hide their messages" }
+        if hostProfile { return "Hide their messages and rooms" }
+        return userID == nil ? "Hide their messages" : "Hide their posts and messages"
+    }
+
+    private var title: String {
+        switch page {
+        case .options: return "Safety & reports"
+        case .report: return reportTitle
+        case .block: return blockTitle + "?"
+        case .submitted: return "Report submitted"
+        }
+    }
+
+    private var sheetHeight: CGFloat? {
+        switch page {
+        case .options: return reportPreview == nil ? 276 : 304
+        case .report: return nil
+        case .block, .submitted: return 336
+        }
+    }
+
+    private var blockExplanation: String {
+        if subject == "room" {
+            return "You’ll leave this room and hide the host’s messages. You can unblock them in Safety & reports."
+        }
+        if hostProfile {
+            return "Their messages and rooms will be hidden. You can unblock them in Safety & reports."
+        }
+        if userID == nil {
+            return "Their messages will be hidden. You can unblock them in Safety & reports."
+        }
+        return "Their posts, comments and messages will be hidden. You can unblock them in Safety & reports."
+    }
+
     var body: some View {
-        KakaStudioSheet(title: confirming ? "Block account?" : "Safety", art: .account, locked: sending) {
-            Text(name).font(.title3.bold()).fixedSize(horizontal: false, vertical: true)
-            if confirming {
-                Text("You won’t see their chat messages. You can unblock them later in Safety & reports.")
-                KakaStudioButton(title: "Block account", icon: "line-stop.png", emphasis: true, destructive: true) {
+        VavaSheetFrame {
+            VavaSheetHeader(title: title, art: .account, locked: sending, subtitle: name, portrait: portrait,
+                            onBack: page == .report && allowsBlock ? backToOptions : nil) { EmptyView() }
+        } content: {
+            switch page {
+            case .options:
+                VStack(spacing: 0) {
+                    KakaStudioRow(title: reportTitle, detail: reportPreview ?? "Choose a reason for review",
+                                  icon: "line-info.png", grouped: true) {
+                        step = .report
+                    }
+                    KakaTheme.line.frame(height: 0.5).padding(.leading, 35)
+                    blockRow
+                }
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            case .report:
+                reportForm
+            case .block(let afterReport):
+                Text(blockExplanation)
+                    .font(.subheadline).foregroundStyle(KakaTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                KakaStudioButton(title: sending ? "Blocking…" : blockTitle, icon: "line-stop.png",
+                                 emphasis: true, destructive: true) {
                     submit(block: true)
+                }.disabled(sending || !allowsBlock)
+                KakaStudioButton(title: "Cancel") {
+                    feedback = ""
+                    step = afterReport ? .submitted : .options
                 }.disabled(sending)
-                KakaStudioButton(title: "Cancel") { confirming = false }.disabled(sending)
-            } else {
+            case .submitted:
+                Text("You can follow up in My reports.")
+                    .foregroundStyle(KakaTheme.voiceAccent)
+                    .accessibilityAddTraits(.updatesFrequently)
                 if allowsBlock {
-                    KakaStudioButton(title: "Block account", icon: "line-stop.png") {
-                        feedback = ""
-                        confirming = true
-                    }.disabled(sending)
+                    blockRow.padding(.horizontal, 16)
+                        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                if sent {
-                    Text("Report submitted. You can follow up in My reports.")
-                        .foregroundStyle(KakaTheme.voiceAccent)
-                        .accessibilityAddTraits(.updatesFrequently)
-                } else {
-                    reportForm
-                }
+                KakaStudioButton(title: "Done", emphasis: true) { dismiss() }
             }
             if !feedback.isEmpty {
                 Text(feedback).font(.subheadline).foregroundStyle(KakaTheme.liveAccent)
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .task { await loadCategories() }
+        .modifier(VavaSheetPresentation(fraction: 0.76, height: sheetHeight))
+        .task(id: page) {
+            if owner == nil { owner = store.session?.token }
+            if page == .report && categories.isEmpty { await loadCategories() }
+        }
         .interactiveDismissDisabled(sending)
     }
 
+    private var blockRow: some View {
+        KakaStudioRow(title: blockTitle, detail: blockDetail,
+                      icon: "line-stop.png", grouped: true, destructive: true) {
+            feedback = ""
+            step = .block(afterReport: page == .submitted)
+        }
+    }
+
+    private func backToOptions() {
+        categoryRequest = nil
+        feedback = ""
+        step = .options
+    }
+
     @ViewBuilder private var reportForm: some View {
-        Text(sender == nil ? "Report account" : "Report message").font(.headline)
-        if let context { Text(context).font(.caption).foregroundStyle(KakaTheme.muted) }
-        if loading {
+        if let reportPreview {
+            Text(verbatim: reportPreview).font(.subheadline).foregroundStyle(KakaTheme.muted)
+                .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+        }
+        if categoryRequest != nil || (categories.isEmpty && feedback.isEmpty) {
             KakaRhythmProgress(title: "Loading report reasons")
         } else if categories.isEmpty {
             KakaStudioButton(title: "Reload report reasons") { Task { await loadCategories() } }
         } else {
+            KakaSectionHeading("Choose a reason")
             VStack(spacing: 4) {
                 ForEach(categories, id: \.code) { item in
                     Button { selected = item.code } label: {
@@ -528,12 +772,15 @@ struct VavaMemberSafety: View {
     }
 
     private func loadCategories() async {
-        guard !loading else { return }
-        loading = true
+        guard !Task.isCancelled, categoryRequest == nil, page == .report, let owner,
+              owner == store.session?.token else { return }
+        let request = UUID()
+        categoryRequest = request
         feedback = ""
-        defer { loading = false }
+        defer { if categoryRequest == request { categoryRequest = nil } }
         do {
             let result = try await store.withAPI { try await $0.feedbackGetFeedbackType() }
+            guard !Task.isCancelled, categoryRequest == request, owner == store.session?.token else { return }
             var seen = Set<String>()
             categories = (result.rows ?? []).compactMap {
                 guard let code = $0.value, let name = $0.name, !code.isEmpty, !name.isEmpty,
@@ -541,33 +788,53 @@ struct VavaMemberSafety: View {
                 return (code, name)
             }
             if categories.isEmpty { feedback = "Report reasons are unavailable." }
-        } catch { if !Task.isCancelled { feedback = store.message(error) } }
+        } catch {
+            if !Task.isCancelled, categoryRequest == request, owner == store.session?.token {
+                feedback = store.message(error)
+            }
+        }
     }
 
     private func submit(block: Bool) {
-        guard !sending, let token = store.session?.token else { return }
+        guard !sending, let token = store.session?.token, owner == token else { return }
+        if block {
+            guard allowsBlock, case .block = page else { return }
+        } else {
+            guard page == .report else { return }
+        }
         sending = true
         feedback = ""
         Task { @MainActor in
             defer { sending = false }
+            guard store.session?.token == token else { return }
             do {
                 if block {
                     if let sender {
                         try await KakaNativeRoomRuntime.shared.chat.blockRoomSender(sender, session: token)
+                    } else if hostProfile, let userID {
+                        _ = try await store.request("creator.block", ["userID": userID, "blocked": true])
                     } else if let userID {
                         try await store.setMemberBlocked(userID, blocked: true, expectedAccount: account)
+                    } else if let conversation {
+                        try await KakaRoomChat.blockConversation(conversation, session: token)
+                    } else if let account, let roomID {
+                        try await KakaNativeRoomRuntime.shared.chat.blockParticipant(account, roomID: roomID, session: token)
                     } else {
                         throw KakaAccountStore.Failure.invalidInput
                     }
                     guard token == store.session?.token else { return }
+                    if userID == nil {
+                        Task { await store.refreshBlockedMembers() }
+                    }
                     onBlock()
                     dismiss()
                     store.notify("Account blocked.")
                 } else {
                     guard categories.contains(where: { $0.code == selected }) else { return }
-                    try await store.reportMember(userID, reason: selected, roomID: sender?.roomID, note: details)
+                    try await store.reportContent(userID, reason: selected, roomID: sender?.roomID ?? roomID,
+                                                  context: context, note: note)
                     guard token == store.session?.token else { return }
-                    sent = true
+                    step = .submitted
                 }
             } catch {
                 if token == store.session?.token {

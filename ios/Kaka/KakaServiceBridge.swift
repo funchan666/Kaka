@@ -331,10 +331,10 @@ enum KakaServiceBridge {
         }
     }
 
-    static let configuration: [String: String] = {
-        guard let url = Bundle.main.url(forResource: "KakaService.private", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let values = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-        return values
-    }()
+    // Bound to the active account and discarded when that session ends.
+    static var service: KakaRemoteClient.Service?
+
+    static func supports(_ path: KakaV2Path) -> Bool {
+        service?.available.contains(path.rawValue) == true
+    }
 }
