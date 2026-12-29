@@ -640,14 +640,20 @@ enum KakaTheme {
         })
     }
 
-    static let base = adaptive(0xF5F6FC, 0x13121C)
-    static let surface = adaptive(0xFFFFFF, 0x272534)
-    static let control = adaptive(0xEBE9FA, 0x39384C)
-    static let ink = adaptive(0x1D1A32, 0xFAFAFF)
-    static let muted = adaptive(0x5B5D76, 0xC7C7DB)
-    static let accent = adaptive(0x613AD4, 0xC6B9FF)
+    static let paper = Color(.sRGB, red: 242 / 255, green: 248 / 255, blue: 255 / 255)
+    static let base = adaptive(0xF2F7FF, 0x101729)
+    static let surface = adaptive(0xFFFFFF, 0x202C46)
+    static let control = adaptive(0xE4EEFF, 0x324364)
+    static let ink = adaptive(0x122345, 0xF8FBFF)
+    static let muted = adaptive(0x526482, 0xC4D3EB)
+    static let accent = adaptive(0x214ED1, 0xADC9FF)
+    static let voiceAccent = adaptive(0x006786, 0x89E5FF)
+    // Coral is reserved for live activity, reactions, errors and destructive actions.
     static let liveAccent = adaptive(0xB43642, 0xFFAD9E)
-    static let voiceAccent = adaptive(0x076888, 0x8FE2FF)
+    static let gold = Color(.sRGB, red: 1, green: 0.82, blue: 0.31)
+    static let rankInk = adaptive(0xA45A00, 0xFFD76A)
+    static let sky = Color(.sRGB, red: 0.24, green: 0.68, blue: 1)
+    static let cobalt = Color(.sRGB, red: 0.12, green: 0.30, blue: 0.86)
     static let line = ink.opacity(0.12)
 }
 

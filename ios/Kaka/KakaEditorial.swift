@@ -8,7 +8,8 @@ struct VavaWordmark: View {
         VavaWordmark()
             .frame(maxWidth: 90)
             .frame(height: 34)
-            .foregroundStyle(.black)
+            .foregroundStyle(LinearGradient(colors: [KakaTheme.sky, KakaTheme.cobalt, KakaTheme.accent],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
             .accessibilityLabel("Vava")
     }
 
@@ -27,17 +28,58 @@ struct VavaWordmark: View {
     }
 }
 
+struct VavaBubbles: View {
+    let width: CGFloat
+
+    var body: some View {
+        Image("VavaBubbles")
+            .resizable()
+            .scaledToFit()
+            .frame(width: width, height: width / 1.5)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+    }
+}
+
+// Keep the wordmark as the main colour accent. Small actions need a steady contrast.
+struct VavaPrimarySurface<S: InsettableShape>: View {
+    let shape: S
+
+    var body: some View {
+        shape.fill(KakaTheme.cobalt)
+    }
+}
+
 // Keep the brand in the scrolling content so a pinned channel picker stays compact.
 struct KakaMasthead<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
     var body: some View {
         HStack(spacing: 10) {
-            VavaWordmark.header
-                .frame(maxWidth: .infinity, alignment: .leading)
+            GeometryReader { available in
+                HStack(spacing: 5) {
+                    if available.size.width >= 120 {
+                        VavaBubbles(width: min(48, available.size.width * 0.32))
+                    }
+                    VavaWordmark.header
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            }
+            .frame(height: 44)
             actions().fixedSize(horizontal: true, vertical: false)
         }
         .frame(minHeight: 44)
+    }
+}
+
+struct VavaSelectionLine: View {
+    let tint: Color
+
+    var body: some View {
+        Capsule()
+            .fill(tint)
+            .frame(width: 20, height: 3)
+            .accessibilityHidden(true)
     }
 }
 
@@ -46,24 +88,92 @@ struct KakaChannelLabel: View {
     let selected: Bool
     let tint: Color
     let selection: Namespace.ID
+    var count = 0
 
     var body: some View {
-        Text(title)
-            .font(.system(.title3, design: .rounded).weight(.bold))
-            .tracking(-0.5)
-            .foregroundStyle(selected ? KakaTheme.ink : KakaTheme.muted)
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(minWidth: 44, minHeight: 46)
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Capsule()
-                        .fill(tint)
-                        .frame(width: 22, height: 3)
-                        .matchedGeometryEffect(id: "active-channel", in: selection)
-                        .allowsHitTesting(false)
-                }
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.headline.weight(.bold))
+                .tracking(-0.25)
+                .foregroundStyle(selected ? tint : KakaTheme.muted)
+            if count > 0 {
+                Text(count.formatted())
+                    .font(.caption2.bold().monospacedDigit())
+                    .foregroundStyle(KakaTheme.base)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tint, in: Capsule())
+                    .accessibilityHidden(true)
             }
-            .contentShape(Rectangle())
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 44, minHeight: 46)
+        .overlay(alignment: .bottom) {
+            if selected {
+                VavaSelectionLine(tint: tint)
+                    .matchedGeometryEffect(id: "active-channel", in: selection)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+// Fit complete titles first. At larger type sizes the same controls scroll to the selection.
+struct VavaCategoryBar<Item: Hashable>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var height
+    @Namespace private var indicator
+    let items: [Item]
+    let selected: Item
+    var tint: Color = KakaTheme.accent
+    let title: (Item) -> String
+    var label: ((Item) -> String)? = nil
+    let select: (Item) -> Void
+
+    var body: some View {
+        if #available(iOS 16.0, *) {
+            ViewThatFits(in: .horizontal) {
+                choices(items, expand: true)
+                if items.count == 4 && height != .compact {
+                    VStack(spacing: 4) {
+                        choices(Array(items.prefix(2)), expand: true)
+                        choices(Array(items.suffix(2)), expand: true)
+                    }
+                }
+                scrollingChoices
+            }
+        } else {
+            scrollingChoices
+        }
+    }
+
+    private var scrollingChoices: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                choices(items, expand: false)
+            }
+            .onAppear { reader.scrollTo(selected) }
+            .onChange(of: selected) { reader.scrollTo($0) }
+        }
+    }
+
+    private func choices(_ items: [Item], expand: Bool) -> some View {
+        HStack(spacing: expand ? 14 : 20) {
+            ForEach(items, id: \.self) { item in
+                Button { select(item) } label: {
+                    KakaChannelLabel(title: title(item), selected: selected == item,
+                                     tint: tint, selection: indicator)
+                        .frame(maxWidth: expand ? .infinity : nil)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(KakaPressStyle())
+                .accessibilityLabel(label?(item) ?? title(item))
+                .accessibilityAddTraits(selected == item ? .isSelected : [])
+                .id(item)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selected)
     }
 }
 
@@ -74,8 +184,8 @@ struct KakaSectionHeading: View {
 
     var body: some View {
         Text(title)
-            .font(.system(.title2, design: .rounded).weight(.bold))
-            .tracking(-0.55)
+            .font(.system(.title3, design: .rounded).bold())
+            .tracking(-0.3)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
@@ -171,7 +281,7 @@ struct VavaSheetHeader<Tools: View>: View {
         let canWrap = !compact && typeSize >= .xxLarge
         return VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.system(compact ? .headline : .title2, design: .rounded).weight(.bold))
+                .font(.system(compact ? .headline : .title2, design: .rounded).bold())
                 .tracking(-0.5)
                 .lineLimit(canWrap ? nil : 2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -303,8 +413,7 @@ struct KakaProfileIdentity<Accessory: View>: View {
     }
 
     private var identityCover: some View {
-        KakaEditorialPhoto(asset: personal ? "VavaDaybreak" : "SocialCover",
-                           alignment: personal ? .center : .trailing)
+        KakaEditorialPhoto(asset: "VavaDaybreak")
             .overlay {
                 if let cover, KakaNativeImage.canDisplay(cover) {
                     GeometryReader { frame in
@@ -369,7 +478,7 @@ struct KakaProfileIdentity<Accessory: View>: View {
             if narrow { accessory() }
             if !name.isEmpty {
                 Text(verbatim: name)
-                    .font(.system(.title, design: .rounded).weight(.heavy))
+                    .font(.title.bold())
                     .tracking(expandedPortrait ? 0 : -0.6)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -427,13 +536,12 @@ struct KakaActionTile: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    KakaGlyph(icon, size: 24)
+                    KakaGlyph(icon, size: 22)
                         .foregroundStyle(tint)
-                        .frame(width: 40, height: 40)
-                        .background(KakaTheme.surface, in: Circle())
+                        .frame(height: 28)
                     Spacer(minLength: 4)
-                    KakaGlyph("next", size: 15)
-                        .foregroundStyle(tint)
+                    KakaGlyph("next", size: 14)
+                        .foregroundStyle(KakaTheme.muted)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .padding(.bottom, 5)
@@ -444,8 +552,8 @@ struct KakaActionTile: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(14)
-            .background(tint.opacity(expanded ? 0.16 : 0.075),
-                        in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+            .background(expanded ? tint.opacity(0.10) : KakaTheme.surface,
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(KakaPressStyle())

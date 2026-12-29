@@ -20,7 +20,7 @@
 | Email | `/_v2/auth/email/login` | 邮箱密码，未注册时自动开户 |
 | 账号设置 | 发送验证码、邮箱或手机绑定、注销 | 手机区号和号码分开传。验证码用于绑定，没有短信登录接口 |
 
-未登录时，欢迎页的 Step inside 打开登录选择页。两个入口共用协议勾选和重复提交保护。Apple 登录需在对应 App ID 与描述文件启用 [Sign in with Apple](https://developer.apple.com/documentation/xcode/configuring-sign-in-with-apple)。同租户的 opiV2 会话在联网验证后恢复。旧协议或其他租户的凭证不发往正式服务，用户需要重新登录。云信掉线和旧请求被拒不会单独触发退出，清空本次登录前由账号服务确认会话状态。
+未登录时，欢迎页直接提供 Apple 和邮箱密码入口。两个入口共用协议勾选和重复提交保护。Apple 登录需在对应 App ID 与描述文件启用 [Sign in with Apple](https://developer.apple.com/documentation/xcode/configuring-sign-in-with-apple)。同租户的 opiV2 会话在联网验证后恢复。旧协议或其他租户的凭证不发往正式服务，用户需要重新登录。云信掉线和旧请求被拒不会单独触发退出，清空本次登录前由账号服务确认会话状态。
 
 ## 业务入口
 

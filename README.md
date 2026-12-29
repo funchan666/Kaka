@@ -2,7 +2,7 @@
 
 [最新产品说明图（模拟器截图）](docs/Vava-产品说明图.jpg) · [早期设计总览（18 个界面）](docs/Vava-产品设计图.jpg) · [个人页、练习与房间弹窗（手机竖版）](docs/Vava-二级页面与弹窗.jpg)
 
-最近保存的产品说明图收录 15 个模拟器画面。钱包截图拍摄于钻石档位改版前，当时 App Store 未返回可用价格。后两张图为早期静态设计示意，礼物价格与余额为示例。
+产品说明图（3200 × 1800）收录 16 个模拟器画面，包含五个主页面、写词与即兴练习、启动登录、房间菜单、排行榜、动态详情、个人资料、社区和每日奖励。后两张图为早期静态设计示意，礼物价格与余额为示例。
 
 Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、参加语音派对、发动态、私聊和写词。客户端支持 Apple 登录和邮箱密码登录。设备保留当前已验证账号的房间书签、私人笔记和词谱草稿。
 
@@ -10,9 +10,9 @@ Vava 是一款用英语交流的 iPhone 社交应用。用户可以看直播、�
 
 - 双击根目录的 [Open Kaka.command](Open%20Kaka.command)，或用 Xcode 打开 [ios/Kaka.xcworkspace](ios/Kaka.xcworkspace)，选择 Kaka Scheme。建议使用 Xcode 27.1 或兼容版本。物理设备构建使用项目现有的开发签名配置。
 - 如果看到 `Library 'Pods-Kaka' not found`，先关闭单独打开的 `Kaka.xcodeproj` 窗口，再打开上面的工作区。工作区同时加载 Kaka 和 Pods 两个工程，Xcode 才能在链接前构建 `libPods-Kaka.a`。
-- `SceneDelegate.swift` 用 UIKit 建立窗口，SwiftUI 提供直播、语音房、动态、消息和个人页五个主入口。动态支持发布图文，也可从写词草稿中选取四句加入正文。写词面板可收起，返回后保留编辑进度。iOS 26 及以上的底栏和主操作使用系统 Liquid Glass。
+- `SceneDelegate.swift` 用 UIKit 建立窗口，SwiftUI 提供直播、语音房、动态、消息和个人页五个主入口。动态支持发布图文，也可从写词草稿中选取四句加入正文。写词面板可收起，返回后保留编辑进度。底栏单独占位，iOS 26 及以上的工具栏和部分操作使用系统 Liquid Glass。
 - 首次配置依赖时，在仓库根目录运行 `bundle install`，然后执行 `bundle exec pod install --project-directory=ios`。CocoaPods 负责 Agora 和 NIM 依赖。
-- Xcode 从 `ios/Kaka/images/controls` 收录线性控件图标，从 `ios/Kaka/Images.xcassets` 收录 AppIcon 和其他原生图像资源。VavaLaunch.storyboard 和 SwiftUI 启动界面共享独立打包的 VavaMicSky.jpg 背景与 VavaWordmark.png 手写字标。
+- Xcode 从 `ios/Kaka/images/controls` 收录线性控件图标，从 `ios/Kaka/Images.xcassets` 收录 AppIcon 和其他原生图像资源。VavaLaunch.storyboard 和 SwiftUI 启动界面共享冰蓝底色、双气泡和独立打包的 VavaWordmark.png 手写字标。
 
 ## 服务配置
 
@@ -40,7 +40,7 @@ Cloudflare Pages 项目为 `kaka-mic`，生产分支为 `main`。从仓库根目
 
 ### 登录与写词
 
-未登录时从欢迎页点 Step inside 进入登录选择页。勾选协议后可使用 Apple 或邮箱密码登录。新邮箱会注册，手机号验证码用于绑定。不同登录方式可能对应不同账号，不自动合并数据。详见[后端能力核对](docs/BACKEND_COVERAGE.md)和[接口清单](docs/V2_REQUESTS.md)。
+未登录时欢迎页直接提供两种登录方式。勾选协议后可使用 Apple 或邮箱密码登录。新邮箱会注册，手机号验证码用于绑定。不同登录方式可能对应不同账号，不自动合并数据。详见[后端能力核对](docs/BACKEND_COVERAGE.md)和[接口清单](docs/V2_REQUESTS.md)。
 
 Debug 和 Release 共用 [写词中转](supabase/functions/vava-relay/verse.ts)。中转先通过 FL-Vava 验证登录态，再用 `VAVA_GROQ_API_KEY` 调用 Groq 的 `openai/gpt-oss-20b`。只有写词指令、主题、风格、节拍、小节数和韵式传给模型。Vava 账号、房间和其他草稿不会传给 Groq。
 

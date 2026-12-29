@@ -228,10 +228,10 @@ struct KakaVoiceRoomMusicSheet: View {
         let title = settings?.title ?? ""
         return HStack(spacing: 14) {
             if textSize < .xxLarge {
-                KakaEditorialPhoto(asset: "VavaVinyl", alignment: .trailing)
-                    .frame(width: 74, height: 74)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .accessibilityHidden(true)
+                KakaGlyph("signal", size: 24)
+                    .foregroundStyle(playing ? KakaTheme.voiceAccent : KakaTheme.muted)
+                    .frame(width: 44, height: 44)
+                    .background(KakaTheme.voiceAccent.opacity(0.08), in: Circle())
             }
             VStack(alignment: .leading, spacing: 5) {
                 if let settings {

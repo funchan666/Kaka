@@ -23,21 +23,50 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     static func makeWindow(for scene: UIWindowScene) -> UIWindow {
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: KakaHostedScene(scene: scene))
+        let store = KakaNativeStore()
+        let controller = KakaSceneController(rootView: KakaHostedScene(scene: scene, store: store))
+        controller.observeStatusBar(in: store)
+        window.rootViewController = controller
         window.backgroundColor = UIColor(KakaTheme.base)
         window.overrideUserInterfaceStyle = .light
         return window
     }
 }
 
+// The room uses dark SwiftUI colors inside a light window. Follow this scene's
+// full-screen route only, so minimizing a stream restores the underlying tab.
+@MainActor
+private final class KakaSceneController: UIHostingController<KakaHostedScene> {
+    private var statusObservation: AnyCancellable?
+    private var overVideo = false
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        overVideo ? .lightContent : super.preferredStatusBarStyle
+    }
+
+    func observeStatusBar(in store: KakaNativeStore) {
+        statusObservation = store.$route.combineLatest(store.$studioOpen)
+            .map { route, studioOpen in
+                guard !studioOpen, case .room(let room)? = route else { return false }
+                return room.kind == .live
+            }
+            .removeDuplicates()
+            .sink { [weak self] light in
+                self?.overVideo = light
+                self?.setNeedsStatusBarAppearanceUpdate()
+            }
+    }
+}
+
 @MainActor
 private struct KakaHostedScene: View {
     private weak var scene: UIWindowScene?
-    @StateObject private var store = KakaNativeStore()
+    private let store: KakaNativeStore
     @State private var phase: ScenePhase = .inactive
 
-    init(scene: UIWindowScene) {
+    init(scene: UIWindowScene, store: KakaNativeStore) {
         self.scene = scene
+        self.store = store
     }
 
     var body: some View {

@@ -106,9 +106,10 @@ struct KakaSectionPicker: View {
                             if !active { select(index) }
                         } label: {
                             Text(titles[index])
-                                .font(compact ? .subheadline.weight(.medium) : .headline)
+                                .font(.system(compact ? .subheadline : .headline, design: .rounded)
+                                    .weight(compact ? .semibold : .bold))
                                 .fixedSize()
-                                .foregroundStyle(active ? (compact ? KakaTheme.base : KakaTheme.ink) : KakaTheme.muted)
+                                .foregroundStyle(active ? (compact ? KakaTheme.base : KakaTheme.accent) : KakaTheme.muted)
                                 .padding(.horizontal, compact ? 14 : 0)
                                 .padding(.vertical, 7)
                                 .background {
@@ -121,8 +122,7 @@ struct KakaSectionPicker: View {
                                 .frame(minWidth: 44, minHeight: 44)
                                 .overlay(alignment: .bottom) {
                                     if !compact && active {
-                                        Capsule().fill(KakaTheme.accent)
-                                            .frame(width: 20, height: 3)
+                                        VavaSelectionLine(tint: KakaTheme.accent)
                                             .matchedGeometryEffect(id: "section", in: indicator)
                                             .allowsHitTesting(false)
                                     }
@@ -224,30 +224,26 @@ struct KakaMemberCenter: View {
         #endif
     }
 
+    @ViewBuilder
     private func group(_ name: String, _ sections: [MemberSection]) -> some View {
-        let columns = [GridItem(.adaptive(minimum: textSize >= .xxLarge ? 220 : 92), spacing: 8)]
-        return VStack(alignment: .leading, spacing: 10) {
-            Text(name).font(.headline).accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: columns, spacing: 8) {
-                ForEach(sections.filter { $0.isAvailable }) { section in
-                    Button { selected = section } label: {
-                        VStack(spacing: 8) {
-                            KakaNativeImage(asset: section.symbol).scaledToFit()
-                                .frame(width: 25, height: 25)
-                                .foregroundStyle(category == 0 ? KakaTheme.voiceAccent : KakaTheme.accent)
-                                .accessibilityHidden(true)
-                            Text(circleCounts[section].map { "\(section.title) · \($0)" } ?? section.title)
-                                .font(.footnote.weight(.medium))
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
+        let entries = sections.filter { $0.isAvailable }
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(name).font(.headline).accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(entries) { section in
+                        let title = circleCounts[section].map { "\(section.title) · \($0.formatted())" } ?? section.title
+                        KakaStudioRow(title: title, icon: section.symbol, grouped: true) {
+                            selected = section
                         }
-                        .padding(.horizontal, 5).padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, minHeight: 90, maxHeight: .infinity)
-                        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .contentShape(Rectangle())
+                        if section != entries.last {
+                            KakaTheme.line.frame(height: 0.5).padding(.leading, 35)
+                        }
                     }
-                    .buttonStyle(KakaPressStyle())
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+                .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
         }
     }

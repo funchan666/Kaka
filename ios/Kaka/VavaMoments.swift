@@ -12,7 +12,7 @@ private extension KakaV2API.AnchorDetailResult {
 private enum MomentFilter: Hashable {
     case feed, members, photos, official, mine, author(Int64, String, isHost: Bool)
 
-    static let tabs: [MomentFilter] = [.feed, .members, .photos, .official, .mine]
+    static let tabs: [MomentFilter] = [.feed, .members, .photos, .official]
 
     var title: String {
         switch self {
@@ -153,6 +153,8 @@ final class MomentTimeline: ObservableObject {
         guard filter != destination else { return }
         if case .author(let id, _, _) = destination {
             if case .author(let activeID, _, _) = filter, id == activeID { return }
+            if filter != .mine { backFilter = filter }
+        } else if destination == .mine, MomentFilter.tabs.contains(filter) {
             backFilter = filter
         }
         requestID = UUID()
@@ -372,6 +374,7 @@ private struct MomentDestination: Identifiable {
 struct VavaMoments: View {
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @StateObject private var timeline = MomentTimeline()
     @State private var selected: MomentDestination?
     @State private var profile: MomentAuthor?
@@ -387,10 +390,10 @@ struct VavaMoments: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 0) {
             toolbar
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 14) {
                     if configFailed {
                         Button("Retry posting options") { Task { await loadConfig() } }
                             .buttonStyle(KakaPressStyle()).foregroundStyle(KakaTheme.accent)
@@ -399,10 +402,10 @@ struct VavaMoments: View {
                     ForEach(timeline.posts) { post in
                         postCard(post)
                     }
-                    footer
+                    footer.padding(.horizontal, 16).padding(.vertical, 12)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 4)
+                .padding(.vertical, 12)
             }
             .id(timeline.filter)
             .refreshable {
@@ -412,6 +415,7 @@ struct VavaMoments: View {
         }
         .frame(maxWidth: 620)
         .frame(maxWidth: .infinity)
+        .background(KakaTheme.base.ignoresSafeArea(.container))
         .foregroundStyle(KakaTheme.ink)
         .task(id: timeline.filter) {
             timeline.applyBlocks(store.blockedMemberIDs)
@@ -448,20 +452,49 @@ struct VavaMoments: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            if case .author(_, let name, _) = timeline.filter {
-                Button { timeline.back() } label: {
-                    KakaGlyph("next", size: 18).rotationEffect(.degrees(180)).frame(width: 44, height: 44)
+        let browsing = MomentFilter.tabs.contains(timeline.filter)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                if !browsing {
+                    KakaBackButton { timeline.back() }.accessibilityLabel("Back to moments")
                 }
-                .buttonStyle(KakaPressStyle()).accessibilityLabel("Back to moments")
-                Text(name).font(.headline).lineLimit(1)
+                Text(browsing ? "Moments" : timeline.filter.title)
+                    .font(.system(.title2, design: .rounded).bold())
+                    .tracking(-0.5)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-            } else {
-                KakaSectionPicker(titles: MomentFilter.tabs.map(\.title),
-                                  selected: MomentFilter.tabs.firstIndex(of: timeline.filter) ?? 0) {
-                    timeline.select(MomentFilter.tabs[$0])
+                if browsing {
+                    Button { timeline.select(.mine) } label: {
+                        HStack(spacing: 6) {
+                            KakaGlyph("profile", size: 19)
+                            if typeSize <= .xLarge {
+                                Text("My posts").font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        .foregroundStyle(KakaTheme.accent)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KakaPressStyle())
+                    .accessibilityLabel("My posts")
                 }
+                postingOptions
             }
+            if browsing {
+                VavaCategoryBar(items: MomentFilter.tabs, selected: timeline.filter,
+                                title: { $0.title }, select: timeline.select)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .background(KakaTheme.surface.ignoresSafeArea(.container, edges: .top))
+    }
+
+    @ViewBuilder
+    private var postingOptions: some View {
+        Group {
             if #unavailable(iOS 16) {
                 Button("Refresh") {
                     Task {
@@ -478,14 +511,12 @@ struct VavaMoments: View {
                 Button { composing = true } label: {
                     KakaGlyph(draft.isEmpty ? "create" : "pencil", size: 22)
                         .foregroundStyle(.white).frame(width: 44, height: 44)
-                        .background(KakaTheme.accent, in: Circle())
+                        .background { VavaPrimarySurface(shape: Circle()) }
                 }
                 .buttonStyle(KakaPressStyle())
                 .accessibilityLabel(draft.isEmpty ? "New post" : "Continue draft")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
     }
 
     private func postCard(_ post: Moment) -> some View {
@@ -497,7 +528,7 @@ struct VavaMoments: View {
                 Button { selected = MomentDestination(post: post) } label: {
                     VStack(alignment: .leading, spacing: 12) {
                         if !photos.isEmpty {
-                            MomentPreview(urls: photos).padding(.horizontal, 6)
+                            MomentPreview(urls: photos).padding(.horizontal, 10)
                         }
                         if post.hasText {
                             MomentText(post: post, expanded: false)
@@ -529,15 +560,16 @@ struct VavaMoments: View {
                 .padding(.horizontal, 12)
             }
         }
-        .padding(.top, 12).padding(.bottom, post.isOfficial ? 4 : 12)
+        .padding(.top, 12).padding(.bottom, 5)
         .background {
             // Fill the gaps without putting a tap gesture around the other controls.
             Button { selected = MomentDestination(post: post) } label: {
-                RoundedRectangle(cornerRadius: 24, style: .continuous).fill(KakaTheme.surface)
+                KakaTheme.surface.contentShape(Rectangle())
             }
             .buttonStyle(KakaPressStyle())
             .accessibilityHidden(true)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     private func roomButton(id: Int64, voice: Bool) -> some View {
@@ -583,28 +615,66 @@ struct VavaMoments: View {
             KakaStudioButton(title: "Try again") { Task { await timeline.load(store, next: timeline.retryNext) } }
         } else if timeline.more {
             if timeline.posts.isEmpty {
-                Text("No matching posts in this part of the feed.")
-                    .font(.subheadline).foregroundStyle(KakaTheme.muted)
+                VStack(spacing: 12) {
+                    KakaGlyph("photo", size: 34)
+                        .foregroundStyle(KakaTheme.accent)
+                        .accessibilityHidden(true)
+                    Text("No recent matches")
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Look through older posts or return to the feed.")
+                        .font(.subheadline)
+                        .foregroundStyle(KakaTheme.muted)
+                        .frame(maxWidth: 240)
+                    KakaStudioButton(title: "Check older posts", emphasis: true) {
+                        Task { await timeline.load(store, next: true) }
+                    }
+                    Button { timeline.select(.feed) } label: {
+                        Text("Back to feed")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(KakaTheme.accent)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(KakaPressStyle())
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 300)
+                .padding(.vertical, 48)
+                .frame(maxWidth: .infinity)
+            } else {
+                KakaStudioButton(title: "More posts") { Task { await timeline.load(store, next: true) } }
             }
-            KakaStudioButton(title: "More posts") { Task { await timeline.load(store, next: true) } }
         } else if timeline.posts.isEmpty {
             VStack(spacing: 14) {
-                KakaEditorialPhoto(asset: "HostConversation").aspectRatio(2.4, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 22))
                 Text(emptyTitle).font(.title3.bold())
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
                 if [.mine, .feed, .members].contains(timeline.filter) && config?.publishEnabled == true {
                     Text("Share a photo, a thought or a few lines from your latest verse.")
                         .multilineTextAlignment(.center).foregroundStyle(KakaTheme.muted)
                     KakaStudioButton(title: draft.isEmpty ? "New post" : "Continue draft",
                                      icon: "line-pencil.png", emphasis: true) { composing = true }
+                } else if timeline.filter != .feed {
+                    Button { timeline.select(.feed) } label: {
+                        Text("Back to feed")
+                            .font(.headline)
+                            .foregroundStyle(KakaTheme.accent)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(KakaPressStyle())
                 }
             }
+            .padding(.vertical, 44)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
         }
     }
 
     private var emptyTitle: String {
         switch timeline.filter {
-        case .mine: return "Your moments"
+        case .mine: return "You haven’t posted yet"
+        case .photos: return "No photos yet"
         case .members: return "No member posts yet"
         default: return "No posts yet"
         }
@@ -711,9 +781,9 @@ private struct MomentText: View {
             }
             if !post.caption.isEmpty && post.caption != title {
                 Text(verbatim: post.caption)
-                    .font(prominent ? .title2.weight(.semibold) : .body)
-                    .lineSpacing(3)
-                    .lineLimit(expanded ? nil : 4)
+                    .font(prominent ? .title2.weight(.semibold) : (expanded ? .body : .callout))
+                    .lineSpacing(2)
+                    .lineLimit(expanded ? nil : 3)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -729,7 +799,7 @@ private struct MomentReadOnly: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("Read only").font(.footnote).foregroundStyle(KakaTheme.muted)
+            Text("Read only").font(.caption.weight(.medium)).foregroundStyle(KakaTheme.muted)
             Spacer(minLength: 0)
             Button(action: open) {
                 HStack(spacing: 6) {
@@ -759,68 +829,100 @@ private struct MomentActions: View {
             KakaRoomActionGroup {
                 Button { Task { await timeline.like(post, in: store) } } label: {
                     label(post.liked ? "Liked" : "Like", icon: post.liked ? "check" : "follow",
-                          count: post.likeCount)
-                        .foregroundStyle(post.liked ? KakaTheme.liveAccent : KakaTheme.ink)
-                        .background(post.liked ? KakaTheme.liveAccent.opacity(0.1) : KakaTheme.base, in: Capsule())
+                          count: post.likeCount, active: post.liked, pending: pending)
                 }
-                .accessibilityLabel(post.liked ? "Unlike" : "Like")
+                .accessibilityLabel(pending ? "Updating like" : (post.liked ? "Unlike" : "Like"))
                 .accessibilityValue(post.likeCount == 1 ? "1 like" : "\(post.likeCount) likes")
                 .accessibilityAddTraits(post.liked ? .isSelected : [])
                 .disabled(pending)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: post.liked)
                 Button(action: comment) {
                     label("Comment", icon: "chat", count: post.commentCount)
-                        .foregroundStyle(KakaTheme.accent)
-                        .background(KakaTheme.control, in: Capsule())
                 }
                 .accessibilityLabel("Add a comment")
                 .accessibilityValue(post.commentCount == 1 ? "1 comment" : "\(post.commentCount) comments")
             }
             .buttonStyle(KakaPressStyle())
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let message = timeline.likeErrors[post.id] {
                 Text(message).font(.footnote).foregroundStyle(KakaTheme.liveAccent)
             }
         }
     }
 
-    private func label(_ title: String, icon: String, count: Int64) -> some View {
-        HStack(spacing: 6) {
+    private func label(_ title: String, icon: String, count: Int64, active: Bool = false,
+                       pending: Bool = false) -> some View {
+        let tint = active ? KakaTheme.liveAccent : KakaTheme.ink
+        return HStack(spacing: 6) {
             KakaGlyph(icon, size: 19)
+                .foregroundStyle(icon == "chat" && count > 0 ? KakaTheme.accent : tint)
+                .id(icon)
+                .transition(reduceMotion ? .identity : .scale(scale: 0.72).combined(with: .opacity))
             Text(title).font(.subheadline.weight(.semibold))
             if count > 0 {
                 Text(count.formatted(.number.notation(.compactName)))
-                    .font(.footnote.weight(.medium).monospacedDigit())
+                    .font(.footnote.weight(.semibold).monospacedDigit())
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .contentShape(Capsule())
+        .opacity(pending ? 0 : 1)
+        .overlay {
+            if pending {
+                Text("Saving…").font(.footnote.weight(.semibold)).lineLimit(1)
+            }
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(tint.opacity(active ? 0.09 : 0), in: Capsule())
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
-// Keep scrolling stable while the first photo loads. The thread shows the uncropped image.
+// Keep the footprint stable as relay requests finish. Only the thread opens the full album.
 private struct MomentPreview: View {
     let urls: [URL]
 
     var body: some View {
-        KakaTheme.base.aspectRatio(1, contentMode: .fit)
+        KakaTheme.base.aspectRatio(urls.count == 1 ? 1 : 1.45, contentMode: .fit)
             .overlay {
-                KakaNativeImage(asset: "line-photo.png", remote: urls.first).scaledToFill()
-            }
-            .clipped()
-            .overlay(alignment: .topTrailing) {
-                if urls.count > 1 {
-                    HStack(spacing: 5) {
-                        KakaGlyph("photo", size: 15)
-                        Text("\(urls.count)").font(.caption.bold().monospacedDigit())
+                GeometryReader { bounds in
+                    let gap: CGFloat = 3
+                    let width = max(0, bounds.size.width - gap)
+                    HStack(spacing: gap) {
+                        if let first = urls.first { photo(first) }
+                        if urls.count > 1 {
+                            VStack(spacing: gap) {
+                                photo(urls[1])
+                                if urls.count > 2 {
+                                    photo(urls[2])
+                                        .overlay {
+                                            if urls.count > 3 {
+                                                Color.black.opacity(0.48)
+                                                Text("+\(urls.count - 3)")
+                                                    .font(.headline.monospacedDigit())
+                                                    .foregroundStyle(.white)
+                                                    .lineLimit(1)
+                                                    .minimumScaleFactor(0.6)
+                                            }
+                                        }
+                                }
+                            }
+                            .frame(width: width * (urls.count == 2 ? 0.5 : 0.36))
+                        }
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Color.black.opacity(0.62), in: Capsule())
-                    .padding(12)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
+    private func photo(_ url: URL) -> some View {
+        GeometryReader { bounds in
+            KakaNativeImage(asset: "line-photo.png", remote: url)
+                .scaledToFill()
+                .frame(width: bounds.size.width, height: bounds.size.height)
+                .clipped()
+        }
     }
 }
 
@@ -846,7 +948,7 @@ private struct MomentGallery: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .contentShape(Rectangle())
             }
             .buttonStyle(KakaPressStyle())
@@ -1303,8 +1405,8 @@ private struct MomentThread: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 6).padding(.bottom, 12)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(.top, 6).padding(.bottom, 4)
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .padding(.horizontal, -8)
     }
 

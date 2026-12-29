@@ -24,7 +24,6 @@
 		631CAE0788DE43CBA177C271 /* KakaVoiceRoomModeration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631CAE0788DE43CBA177C272 /* KakaVoiceRoomModeration.swift */; };
 		631CAE0788DE43CBA177C273 /* KakaVoiceRoomMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 631CAE0788DE43CBA177C274 /* KakaVoiceRoomMusic.swift */; };
 		6720BB1BABD6CB3BC6336E93 /* KakaNativeStudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21A9000953533296A378A6A8 /* KakaNativeStudio.swift */; };
-		A9E6B219004B4D85A391DFC7 /* KakaWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C73D25C12A4996A0D25416 /* KakaWallet.swift */; };
 		6BC86C120A81DA3522DC90C7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
@@ -33,8 +32,6 @@
 		83388654A34680F100038743 /* KakaMemberCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83388654A34680F100038744 /* KakaMemberCenter.swift */; };
 		83388654A34680F100038745 /* KakaV2API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83388654A34680F100038746 /* KakaV2API.swift */; };
 		83388654A34680F100038747 /* KakaRoomActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83388654A34680F100038748 /* KakaRoomActivity.swift */; };
-		9A3783DE2578067A9C1412A4 /* VavaSky.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 9A3783DE2578067A9C1412A3 /* VavaSky.jpg */; };
-		9A3783DE2578067A9C1412B4 /* VavaMicSky.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 9A3783DE2578067A9C1412B3 /* VavaMicSky.jpg */; };
 		9A3783DE2578067A9C1412C4 /* VavaWordmark.png in Resources */ = {isa = PBXBuildFile; fileRef = 9A3783DE2578067A9C1412C3 /* VavaWordmark.png */; };
 		A2E6C0B583F64B169D837CC1 /* KakaEditorial.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BCFA080D5464629B6A5C949 /* KakaEditorial.swift */; };
 		A3025E460B9A408C812BE1A1 /* KakaRemoteClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1A2 /* KakaRemoteClient.swift */; };
@@ -44,6 +41,7 @@
 		A3025E460B9A408C812BE1B0 /* KakaRoomChat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1B1 /* KakaRoomChat.swift */; };
 		A3025E460B9A408C812BE1B2 /* KakaAvatarUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1B3 /* KakaAvatarUpload.swift */; };
 		A3025E460B9A408C812BE1B4 /* KakaLiveGifts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3025E460B9A408C812BE1B5 /* KakaLiveGifts.swift */; };
+		A9E6B219004B4D85A391DFC7 /* KakaWallet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C73D25C12A4996A0D25416 /* KakaWallet.swift */; };
 		B45BBE4B3157677E728CF862 /* KakaNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37D39C5DCC22484301B863CE /* KakaNativeApp.swift */; };
 		BFFE53738D620DA2F6441C8E /* KakaWebPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1321736F4AA14A19AA355482 /* KakaWebPage.swift */; };
 		C10DFBA4A4CBE425164AA5DE /* App Artwork in Resources */ = {isa = PBXBuildFile; fileRef = A9364B559F6328BFA3E9EDBA /* App Artwork */; };
@@ -61,7 +59,6 @@
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = Kaka/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = Kaka/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		21A9000953533296A378A6A8 /* KakaNativeStudio.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaNativeStudio.swift; path = Kaka/KakaNativeStudio.swift; sourceTree = "<group>"; };
-		D1C73D25C12A4996A0D25416 /* KakaWallet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaWallet.swift; path = Kaka/KakaWallet.swift; sourceTree = "<group>"; };
 		28C8FD81E6D24302BB08D9C2 /* KakaAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaAccountStore.swift; path = Kaka/KakaAccountStore.swift; sourceTree = "<group>"; };
 		37D39C5DCC22484301B863CE /* KakaNativeApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaNativeApp.swift; path = Kaka/KakaNativeApp.swift; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-Kaka.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Kaka.debug.xcconfig"; path = "Target Support Files/Pods-Kaka/Pods-Kaka.debug.xcconfig"; sourceTree = "<group>"; };
@@ -86,8 +83,6 @@
 		83388654A34680F100038746 /* KakaV2API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaV2API.swift; path = Kaka/KakaV2API.swift; sourceTree = "<group>"; };
 		83388654A34680F100038748 /* KakaRoomActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaRoomActivity.swift; path = Kaka/KakaRoomActivity.swift; sourceTree = "<group>"; };
 		95FB9CFF3F613D48563CCE27 /* KakaRecordStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaRecordStore.swift; path = Kaka/KakaRecordStore.swift; sourceTree = "<group>"; };
-		9A3783DE2578067A9C1412A3 /* VavaSky.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = VavaSky.jpg; path = Kaka/VavaSky.jpg; sourceTree = "<group>"; };
-		9A3783DE2578067A9C1412B3 /* VavaMicSky.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = VavaMicSky.jpg; path = Kaka/VavaMicSky.jpg; sourceTree = "<group>"; };
 		9A3783DE2578067A9C1412C3 /* VavaWordmark.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = VavaWordmark.png; path = Kaka/VavaWordmark.png; sourceTree = "<group>"; };
 		A0601D2F13285146F22DD2C4 /* KakaNativeStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaNativeStore.swift; path = Kaka/KakaNativeStore.swift; sourceTree = "<group>"; };
 		A3025E460B9A408C812BE1A2 /* KakaRemoteClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaRemoteClient.swift; path = Kaka/KakaRemoteClient.swift; sourceTree = "<group>"; };
@@ -101,6 +96,7 @@
 		C1B294BB3A294F48ACD60346 /* KakaSVGAGift.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaSVGAGift.swift; path = Kaka/KakaSVGAGift.swift; sourceTree = "<group>"; };
 		C1B294BB3A294F48ACD60356 /* KakaSVGAZip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaSVGAZip.swift; path = Kaka/KakaSVGAZip.swift; sourceTree = "<group>"; };
 		C80D06BA63BFC7592098ADFF /* KakaNativeRooms.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaNativeRooms.swift; path = Kaka/KakaNativeRooms.swift; sourceTree = "<group>"; };
+		D1C73D25C12A4996A0D25416 /* KakaWallet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KakaWallet.swift; path = Kaka/KakaWallet.swift; sourceTree = "<group>"; };
 		D776C3B5E2484C27A840D122 /* KakaGroqVerse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaGroqVerse.swift; path = Kaka/KakaGroqVerse.swift; sourceTree = "<group>"; };
 		E011A3707DD4457A9B9BA109 /* VavaMoments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VavaMoments.swift; path = Kaka/VavaMoments.swift; sourceTree = "<group>"; };
 		F28D931BDC4ADA8FF28F2E72 /* KakaVoiceCreation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = KakaVoiceCreation.swift; path = Kaka/KakaVoiceCreation.swift; sourceTree = "<group>"; };
@@ -147,8 +143,6 @@
 				83388654A34680F100038742 /* KakaV2Request.swift */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* VavaLaunch.storyboard */,
-				9A3783DE2578067A9C1412A3 /* VavaSky.jpg */,
-				9A3783DE2578067A9C1412B3 /* VavaMicSky.jpg */,
 				9A3783DE2578067A9C1412C3 /* VavaWordmark.png */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
 				37D39C5DCC22484301B863CE /* KakaNativeApp.swift */,
@@ -285,8 +279,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				81AB9BB82411601600AC10FF /* VavaLaunch.storyboard in Resources */,
-				9A3783DE2578067A9C1412A4 /* VavaSky.jpg in Resources */,
-				9A3783DE2578067A9C1412B4 /* VavaMicSky.jpg in Resources */,
 				9A3783DE2578067A9C1412C4 /* VavaWordmark.png in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				6BC86C120A81DA3522DC90C7 /* PrivacyInfo.xcprivacy in Resources */,
@@ -438,9 +430,9 @@
 				CLANG_ENABLE_MODULES = YES;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Kaka/Kaka.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = JPTS6M4T5B;
+				DEVELOPMENT_TEAM = "";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Kaka/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
@@ -477,9 +469,9 @@
 				CLANG_ENABLE_MODULES = YES;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Kaka/Kaka.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
-				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = JPTS6M4T5B;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_FILE = Kaka/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;

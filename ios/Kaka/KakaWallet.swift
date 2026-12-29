@@ -56,7 +56,6 @@ struct KakaStudioWalletView: View {
     @State private var previewVIP = false
     @State private var balance: String?
     @State private var walletError = ""
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var chosenID: String?
     @State private var packs: [Pack] = []
@@ -94,7 +93,7 @@ struct KakaStudioWalletView: View {
         VavaSheetFrame(scrolls: false, maxWidth: 570, spacing: 0) {
             HStack(spacing: 12) {
                 KakaBackButton { dismiss() }.disabled(actionInProgress)
-                Text("Wallet").font(.system(.title2, design: .rounded).bold()).accessibilityAddTraits(.isHeader)
+                Text("Wallet").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Button { destination = .balance } label: {
                     Text("History").font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
@@ -253,9 +252,9 @@ struct KakaStudioWalletView: View {
     private var walletBalance: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Diamond balance").font(.subheadline.bold())
+                Text("Diamond balance").font(.subheadline.weight(.medium))
                 if let balance {
-                    Text(balance).font(.system(.largeTitle, design: .rounded).weight(.heavy))
+                    Text(balance).font(.largeTitle.bold())
                         .monospacedDigit().minimumScaleFactor(0.65)
                 } else if walletError.isEmpty {
                     KakaRhythmProgress(title: "Loading wallet")
@@ -267,36 +266,30 @@ struct KakaStudioWalletView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if !typeSize.isAccessibilitySize {
                 Image("VavaGem").resizable().scaledToFit()
-                    .frame(maxWidth: 94, maxHeight: 96)
-                    .rotationEffect(.degrees(chosenID == nil || reduceMotion ? -9 : 5))
-                    .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.68), value: chosenID)
+                    .frame(maxWidth: 54, maxHeight: 56)
                     .accessibilityHidden(true)
             }
         }
         .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 138)
-        .background { KakaEditorialPhoto(asset: "VavaRipple") }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .frame(maxWidth: .infinity, minHeight: 112)
+        .background(KakaTheme.control, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private static let packArt = ["VavaGem", "VavaGemPair", "VavaGemTrio", "VavaGemCluster", "VavaGemPile"]
-
     private func packGrid(width: CGFloat) -> some View {
-        let items = Array(packs.enumerated())
         let columns = width >= 332 && typeSize < .xxLarge ? 2 : 1
-        let usual = items.first { $0.element.common && $0.element.available }
-        let others = items.filter { $0.element.id != usual?.element.id }
+        let usual = packs.first { $0.common && $0.available }
+        let others = packs.filter { $0.id != usual?.id }
         let showPrices = packs.contains { !$0.price.isEmpty }
 
         return VStack(spacing: 10) {
             if let usual {
-                packChoice(usual.element, rank: usual.offset, wide: width >= 320, showPrices: showPrices)
+                packChoice(usual, wide: width >= 320, showPrices: showPrices)
             }
             ForEach(Array(stride(from: 0, to: others.count, by: columns)), id: \.self) { start in
                 let row = others[start...].prefix(columns)
                 HStack(spacing: 10) {
-                    ForEach(row, id: \.element.id) { item in
-                        packChoice(item.element, rank: item.offset, wide: row.count == 1 && width >= 320,
+                    ForEach(row) { item in
+                        packChoice(item, wide: row.count == 1 && width >= 320,
                                    showPrices: showPrices)
                     }
                 }
@@ -305,11 +298,10 @@ struct KakaStudioWalletView: View {
         }
     }
 
-    @ViewBuilder private func packChoice(_ pack: Pack, rank: Int, wide: Bool, showPrices: Bool) -> some View {
+    @ViewBuilder private func packChoice(_ pack: Pack, wide: Bool, showPrices: Bool) -> some View {
         let selected = pack.available && chosenID == pack.id
         let badge = pack.badge(for: recommendation)
-        let artwork = Self.packArt[min(rank, Self.packArt.count - 1)]
-        let tile = PackTile(pack: pack, artwork: artwork, badge: badge, selected: selected,
+        let tile = PackTile(pack: pack, badge: badge, selected: selected,
                             wide: wide, showPrices: showPrices)
         let price = pack.price.isEmpty ? "Price unavailable" : pack.price
         let details = [badge, price].compactMap { $0 }
@@ -327,7 +319,6 @@ struct KakaStudioWalletView: View {
 
     private struct PackTile: View {
         let pack: Pack
-        let artwork: String
         let badge: String?
         let selected: Bool
         let wide: Bool
@@ -378,14 +369,14 @@ struct KakaStudioWalletView: View {
         }
 
         private var gem: some View {
-            Image(artwork).resizable().scaledToFit()
-                .frame(width: wide ? 68 : 46, height: wide ? 52 : 38)
+            Image("VavaGem").resizable().scaledToFit()
+                .frame(width: wide ? 32 : 23, height: wide ? 28 : 21)
                 .accessibilityHidden(true)
         }
 
         private var quantity: some View {
             Text(pack.diamonds.formatted())
-                .font(.system(.title3, design: .rounded).weight(.bold))
+                .font(.title3.bold())
                 .monospacedDigit().foregroundStyle(KakaTheme.ink)
                 .minimumScaleFactor(0.8).layoutPriority(1)
         }

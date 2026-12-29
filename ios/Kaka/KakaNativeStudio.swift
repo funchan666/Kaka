@@ -779,8 +779,8 @@ struct KakaNativeNotebookView: View {
             .padding(.horizontal, 15)
             .padding(.vertical, 8)
             .frame(minHeight: 46)
-            .foregroundStyle(KakaTheme.base)
-            .background(KakaTheme.accent, in: Capsule())
+            .foregroundStyle(.white)
+            .background { VavaPrimarySurface(shape: Capsule()) }
         }
         .buttonStyle(KakaPressStyle())
         .disabled(busy)
@@ -1129,7 +1129,7 @@ struct KakaHostStrip: View {
         let people = hosts
         if !people.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                KakaSectionHeading(suggested != nil ? "People to chat with" : (store.following.isEmpty ? "Meet the hosts" : "Following"))
+                KakaSectionHeading(suggested != nil ? "People to meet" : (store.following.isEmpty ? "Meet the hosts" : "Following"))
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(people) { host in
@@ -1143,8 +1143,6 @@ struct KakaHostStrip: View {
                                             .accessibilityHidden(true)
                                     } else {
                                         KakaPortrait(url: host.portrait, size: 64)
-                                            .padding(3)
-                                            .overlay(Circle().strokeBorder(KakaTheme.voiceAccent.opacity(0.5), lineWidth: 1.5))
                                     }
                                     Text(host.name)
                                         .font(.caption.weight(.semibold))
@@ -1228,11 +1226,11 @@ struct KakaNativeProfileView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 17) {
                     KakaProfileIdentity(portrait: portrait, name: name, style: style, bio: bio,
-                                        narrow: contentWidth < 280, coverBleed: fullCover ? gutter : 0,
+                                        narrow: contentWidth < 320 || textSize >= .xxLarge, coverBleed: fullCover ? gutter : 0,
                                         coverTop: fullCover ? geometry.safeAreaInsets.top : 0, personal: true) {
                         HStack(spacing: 8) {
-                            VavaStudioButton()
-                            KakaStageIconButton(title: "Messages", artwork: "line-chat.png", floating: true) {
+                            if !drafts.isEmpty || !savedRoomIDs.isEmpty { VavaStudioButton() }
+                            KakaStageIconButton(title: "Messages", artwork: "line-chat.png") {
                                 store.select(.messages)
                             }
                             editProfileLink
@@ -1253,8 +1251,7 @@ struct KakaNativeProfileView: View {
                     }
                     shortcuts
                     library
-                    destinations(stacked: contentWidth < 298 || textSize >= .xxLarge)
-                    VavaFreestyleLink()
+                    destinations
                     KakaHostStrip(showCovers: true)
                     accountLinks
                 }
@@ -1299,26 +1296,27 @@ struct KakaNativeProfileView: View {
 
     private var editProfileLink: some View {
         Button { panel = .edit } label: {
-            KakaNativeImage(asset: "line-pencil.png")
-                .scaledToFit()
-                .frame(width: 20, height: 20)
-                .frame(width: 44, height: 44)
-                .foregroundStyle(KakaTheme.accent)
-                .contentShape(Rectangle())
-                .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                KakaGlyph("pencil", size: 16)
+                Text("Edit").font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(KakaTheme.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 36)
+            .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .kakaGlass(Circle(), interactive: true)
+        .buttonStyle(KakaPressStyle())
         .accessibilityLabel("Edit profile")
         .disabled(profileLoading)
-        .opacity(profileLoading ? 0.52 : 1)
     }
 
     private var shortcuts: some View {
         let totalBars = drafts.reduce(0) { $0 + $1.bars.count }
         return KakaRoomActionGroup {
             if drafts.isEmpty && savedRoomIDs.isEmpty {
-                emptyLibraryAction("Write a verse", icon: "write", color: KakaTheme.accent) {
+                emptyLibraryAction("Write a verse", icon: "write", color: KakaTheme.accent, primary: true) {
                     store.openStudio()
                 }
                 emptyLibraryAction("Find rooms", icon: "live", color: KakaTheme.voiceAccent) {
@@ -1335,10 +1333,10 @@ struct KakaNativeProfileView: View {
             }
         }
         .padding(6)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func emptyLibraryAction(_ title: String, icon: String, color: Color,
+    private func emptyLibraryAction(_ title: String, icon: String, color: Color, primary: Bool = false,
                                     action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
@@ -1346,11 +1344,15 @@ struct KakaNativeProfileView: View {
                 Text(title).font(.subheadline.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(color)
+            .foregroundStyle(primary ? Color.white : color)
             .padding(.horizontal, 6)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 46)
-            .background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                if primary { VavaPrimarySurface(shape: shape) }
+                else { shape.fill(color.opacity(0.08)) }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(KakaPressStyle())
@@ -1360,7 +1362,7 @@ struct KakaNativeProfileView: View {
                                action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 2) {
-                Text(String(value)).font(.system(.title2, design: .rounded).weight(.heavy))
+                Text(String(value)).font(.title2.bold())
                     .monospacedDigit().foregroundStyle(active ? KakaTheme.accent : KakaTheme.ink)
                 Text(title).font(.caption.weight(.medium)).foregroundStyle(KakaTheme.muted)
             }
@@ -1374,40 +1376,19 @@ struct KakaNativeProfileView: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func destinations(stacked: Bool) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
-                                 count: stacked ? 1 : 2), spacing: 12) {
-            profileShortcut("Community", artwork: "VavaFriends") { panel = .community }
-            profileShortcut("Wallet", artwork: "VavaCrystal") { panel = .wallet }
+    private var destinations: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            profileLink("Community", icon: "line-people.png", tint: KakaTheme.voiceAccent) { panel = .community }
+                .accessibilityIdentifier("profile.community")
+            rowDivider.padding(.leading, 37)
+            profileLink("Wallet", icon: "line-wallet.png", tint: KakaTheme.accent) { panel = .wallet }
+                .accessibilityIdentifier("profile.wallet")
+            rowDivider.padding(.leading, 37)
+            VavaFreestyleLink()
         }
-    }
-
-    private func profileShortcut(_ title: String, artwork: String, action: @escaping () -> Void) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 21, style: .continuous)
-        return Button(action: action) {
-            VStack(spacing: 0) {
-                KakaEditorialPhoto(asset: artwork)
-                    .aspectRatio(2, contentMode: .fit)
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(.headline, design: .rounded).weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    KakaGlyph("next", size: 14)
-                }
-                .foregroundStyle(KakaTheme.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(minHeight: 44)
-                .background(KakaTheme.surface)
-            }
-            .clipShape(shape)
-            .contentShape(shape)
-            .accessibilityHidden(true)
-        }
-        .buttonStyle(KakaPressStyle())
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("profile." + title.lowercased())
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func toggle(_ kind: CollectionKind) {
@@ -1516,24 +1497,24 @@ struct KakaNativeProfileView: View {
             KakaSectionHeading("Account & support")
                 .padding(.bottom, 8)
             profileLink("Account settings", icon: "line-sliders.png") { panel = .account }
-            rowDivider.padding(.leading, 49)
+            rowDivider.padding(.leading, 37)
             profileLink("Safety & reports", icon: "line-info.png") { panel = .safety }
-            rowDivider.padding(.leading, 49)
+            rowDivider.padding(.leading, 37)
             profileLink("Help center", icon: "line-help.png") { panel = .help }
         }
         .padding(16)
-        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func profileLink(_ title: LocalizedStringKey, icon: String, action: @escaping () -> Void) -> some View {
+    private func profileLink(_ title: LocalizedStringKey, icon: String, tint: Color = KakaTheme.ink,
+                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 13) {
                 KakaNativeImage(asset: icon)
                     .scaledToFit()
                     .frame(width: 20, height: 20)
-                    .foregroundStyle(KakaTheme.accent)
-                    .frame(width: 36, height: 36)
-                    .background(KakaTheme.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .foregroundStyle(tint)
+                    .frame(width: 24, height: 28)
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.callout.weight(.medium))
@@ -2315,9 +2296,6 @@ struct VavaProfileContacts: View {
 }
 
 private struct VavaProfileRoomLink: View {
-    @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
     let kind: KakaNativeRoom.Kind
     let audience: Int64?
     let checking: Bool
@@ -2344,14 +2322,9 @@ private struct VavaProfileRoomLink: View {
                     .background(KakaTheme.surface, in: Circle())
             }
             .multilineTextAlignment(.leading)
-            .padding(.leading, 20).padding(.trailing, 16).padding(.vertical, 16)
-            .frame(minHeight: 96)
-            .background {
-                KakaEditorialPhoto(asset: live ? "VavaVinyl" : "VavaFreestyleMic", alignment: .trailing)
-                    .mask(LinearGradient(colors: [.black.opacity(0.42), .black], startPoint: .leading, endPoint: .trailing))
-                    .opacity(contrast == .increased || reduceTransparency || textSize.isAccessibilitySize ? 0.20 : 1)
-                    .background(KakaTheme.surface)
-            }
+            .foregroundStyle(KakaTheme.ink)
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .background((live ? KakaTheme.liveAccent : KakaTheme.voiceAccent).opacity(0.08))
             .clipShape(shape)
             .contentShape(shape)
         }

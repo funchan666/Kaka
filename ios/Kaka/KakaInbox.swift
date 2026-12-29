@@ -4,6 +4,7 @@ import SwiftUI
 struct KakaInbox: View {
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var channelSelection
@@ -20,6 +21,7 @@ struct KakaInbox: View {
     @State private var feedback = ""
     @State private var unreadOnly = false
     @State private var showingPeople = false
+    @State private var showingFreestyle = false
     @State private var searching = false
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -27,7 +29,7 @@ struct KakaInbox: View {
     // The workspace keeps visited tabs mounted, including while a room covers the dock.
     private var visible: Bool {
         store.tab == .messages && store.route == nil && !store.hasOpenSheet
-            && selected == nil && safetyConversation == nil && scenePhase == .active
+            && !showingPeople && !showingFreestyle && selected == nil && safetyConversation == nil && scenePhase == .active
     }
 
     private var filtered: [KakaRoomChat.InboxRow] {
@@ -51,26 +53,9 @@ struct KakaInbox: View {
                         .accessibilityAddTraits(.updatesFrequently)
                 }
                 conversations
-                if !searching && !unreadOnly && ready && feedback.isEmpty {
-                    KakaHostStrip(suggested: suggestions)
-                }
-                if !searching && !unreadOnly {
-                    HStack(spacing: 10) {
-                        VavaFreestyleLink(compact: true)
-                        Spacer(minLength: 0)
-                        Button { store.openStudio() } label: {
-                            Label {
-                                Text("Write a verse").font(.subheadline.bold())
-                            } icon: {
-                                KakaGlyph("write", size: 19)
-                            }
-                            .foregroundStyle(KakaTheme.accent)
-                            .frame(minHeight: 44)
-                        }
-                        .buttonStyle(KakaPressStyle())
-                    }
-                    .padding(.horizontal, 14)
-                    .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                if !searching && !unreadOnly && (ready || !feedback.isEmpty) {
+                    inboxActions
+                    if ready && feedback.isEmpty { suggestedPeople }
                 }
             }
             .frame(maxWidth: 600, alignment: .leading)
@@ -79,6 +64,7 @@ struct KakaInbox: View {
             .frame(maxWidth: .infinity)
         }
         .foregroundStyle(KakaTheme.ink)
+        .background(KakaTheme.surface.ignoresSafeArea(.container))
         .refreshable {
             await load()
             await loadSuggestions()
@@ -111,6 +97,7 @@ struct KakaInbox: View {
             }
         }
         .fullScreenCover(isPresented: $showingPeople) { KakaMemberCenter() }
+        .fullScreenCover(isPresented: $showingFreestyle) { VavaFreestyle() }
         .fullScreenCover(item: $safetyConversation) { row in
             VavaConversationSafety(row: row) {
                 rows.removeAll { $0.account == row.account }
@@ -128,33 +115,43 @@ struct KakaInbox: View {
     private var filters: some View {
         let unread = rows.filter { $0.unread > 0 }.count
         return HStack(spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 20) {
-                    filterButton("All chats", unread: false)
-                    filterButton(unread > 0 ? "Unread · \(unread.formatted())" : "Unread", unread: true)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 16) {
+                        filterButton("All chats", unread: false).id(false)
+                        filterButton("Unread", unread: true, count: unread).id(true)
+                    }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: unreadOnly)
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: unreadOnly)
+                .onChange(of: unreadOnly) { selected in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        reader.scrollTo(selected)
+                    }
+                }
             }
-            KakaStageIconButton(title: "Community", artwork: "line-people.png",
-                                accent: KakaTheme.voiceAccent, floating: true) {
-                searchFocused = false
-                showingPeople = true
+            if !showInvitation {
+                KakaStageIconButton(title: "Community", artwork: "line-people.png", accent: KakaTheme.accent) {
+                    searchFocused = false
+                    showingPeople = true
+                }
             }
             KakaStageIconButton(title: searching ? "Close search" : "Search chats",
-                                artwork: searching ? "line-close.png" : "line-search.png", floating: true) {
+                                artwork: searching ? "line-close.png" : "line-search.png") {
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { searching.toggle() }
                 if !searching { query = "" }
             }
         }
     }
 
-    private func filterButton(_ title: String, unread: Bool) -> some View {
+    private func filterButton(_ title: String, unread: Bool, count: Int = 0) -> some View {
         let active = unreadOnly == unread
         return Button { unreadOnly = unread } label: {
-            KakaChannelLabel(title: title, selected: active, tint: KakaTheme.voiceAccent,
-                             selection: channelSelection)
+            KakaChannelLabel(title: title, selected: active, tint: KakaTheme.accent,
+                             selection: channelSelection, count: count)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(unread ? "Unread chats" : "All chats")
+        .accessibilityValue(unread ? count.formatted() : "")
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -185,7 +182,7 @@ struct KakaInbox: View {
     private var conversations: some View {
         let matches = filtered
         if !matches.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 8) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(matches) { row in
                     HStack(spacing: 0) {
                         conversation(row)
@@ -195,13 +192,17 @@ struct KakaInbox: View {
                         }
                         .disabled(opening != nil)
                     }
-                    .padding(.trailing, 4)
-                    .background(row.unread > 0 ? KakaTheme.voiceAccent.opacity(0.07) : KakaTheme.surface,
-                                in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                    .overlay(alignment: .bottom) {
+                        if row.id != matches.last?.id {
+                            KakaTheme.line.frame(height: 0.5)
+                                .padding(.leading, textSize.isAccessibilitySize ? 0 : 64)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 }
             }
         } else if ready && feedback.isEmpty {
-            if rows.isEmpty && !searching && !unreadOnly && nextOffset == nil {
+            if showInvitation {
                 invitation
             } else if nextOffset == nil || requestID == nil {
                 emptyState
@@ -221,46 +222,99 @@ struct KakaInbox: View {
         }
     }
 
+    private var showInvitation: Bool {
+        ready && feedback.isEmpty && rows.isEmpty && !searching && !unreadOnly && nextOffset == nil
+    }
+
     private var invitation: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            KakaEditorialPhoto(asset: "VavaFirstMessage")
-                .aspectRatio(2.25, contentMode: .fit)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 9) {
-                KakaSectionHeading("Find your people")
-                Text("Join a room, say hi and keep the conversation going here.")
-                    .font(.subheadline).foregroundStyle(KakaTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                KakaRoomActionGroup {
-                    KakaRoomButton(title: "Join a Party", asset: "line-voice.png", selected: true) {
-                        store.select(.voice)
-                    }
-                    KakaRoomButton(title: "My circle", asset: "line-people.png") {
-                        showingPeople = true
-                    }
-                }
-                .padding(.top, 4)
+        VStack(spacing: 10) {
+            if heightClass != .compact && !textSize.isAccessibilitySize {
+                VavaBubbles(width: 152).padding(.bottom, 6)
             }
-            .padding(18)
+            Text("Start a conversation")
+                .font(.system(.title2, design: .rounded).bold())
+                .accessibilityAddTraits(.isHeader)
+            Text("Meet someone in a room or say hi from their profile.")
+                .font(.subheadline)
+                .foregroundStyle(KakaTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 266)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(KakaTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, heightClass == .compact ? 4 : 20)
+    }
+
+    private var inboxActions: some View {
+        VStack(spacing: 0) {
+            if showInvitation {
+                shortcut("Browse voice rooms", icon: "voice", tint: KakaTheme.voiceAccent) { store.select(.voice) }
+                shortcut("My circle", icon: "people", tint: KakaTheme.accent) { showingPeople = true }
+            }
+            shortcut("Freestyle", icon: "signal", tint: KakaTheme.rankInk) { showingFreestyle = true }
+            shortcut("Write a verse", icon: "write", tint: KakaTheme.accent, last: true) { store.openStudio() }
+        }
+        .frame(maxWidth: 460)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var suggestedPeople: some View {
+        let people = suggestions.filter { $0.id != store.session?.userID && !store.blockedMemberIDs.contains($0.id) }
+        if people.count == 1, let host = people.first {
+            Button { store.open(.host(host)) } label: {
+                HStack(spacing: 12) {
+                    KakaPortrait(url: host.portrait, size: 46)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Suggested profile").font(.caption).foregroundStyle(KakaTheme.muted)
+                        Text(verbatim: host.name).font(.headline).lineLimit(2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.leading)
+                    KakaGlyph("next", size: 14).foregroundStyle(KakaTheme.muted)
+                }
+                .padding(12)
+                .background(KakaTheme.base, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(KakaPressStyle())
+            .frame(maxWidth: 460)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("View \(host.name)’s profile")
+        } else if !people.isEmpty {
+            KakaHostStrip(suggested: people)
+        }
+    }
+
+    private func shortcut(_ title: String, icon: String, tint: Color, last: Bool = false,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                KakaGlyph(icon, size: 21)
+                    .foregroundStyle(tint)
+                    .frame(width: 38, height: 38)
+                    .background(tint.opacity(0.09), in: Circle())
+                Text(title)
+                    .font(.body.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                KakaGlyph("next", size: 14).foregroundStyle(KakaTheme.muted)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if !last { KakaTheme.line.frame(height: 0.5).padding(.leading, 60) }
+            }
+        }
+        .buttonStyle(KakaPressStyle())
     }
 
     private var emptyState: some View {
         VStack(spacing: 12) {
-            if unreadOnly && !searching && query.isEmpty && nextOffset == nil {
-                Image("VavaCaughtUp")
-                    .resizable().scaledToFit()
-                    .frame(maxWidth: 160)
-                    .accessibilityHidden(true)
-            } else {
-                KakaNativeImage(asset: searching ? "line-search.png" : "line-chat.png")
-                    .scaledToFit().frame(width: 38, height: 38)
-                    .foregroundStyle(KakaTheme.voiceAccent)
-                    .accessibilityHidden(true)
-            }
+            KakaGlyph(searching ? "search" : (unreadOnly ? "check" : "chat"), size: 28)
+                .foregroundStyle(KakaTheme.voiceAccent)
             if nextOffset != nil {
                 Text("No matches in these chats").font(.headline)
             } else if !query.isEmpty {
@@ -268,7 +322,12 @@ struct KakaInbox: View {
                 KakaRoomButton(title: "Clear search") { query = "" }
             } else if unreadOnly {
                 Text("You’re all caught up").font(.headline)
-                KakaRoomButton(title: "See all chats") { unreadOnly = false }
+                KakaRoomButton(title: "See all chats") {
+                    unreadOnly = false
+                    searchFocused = false
+                    searching = false
+                    query = ""
+                }
             } else {
                 Text("No messages yet").font(.headline)
                 KakaRoomButton(title: "Close search", asset: "line-close.png") {
@@ -291,11 +350,12 @@ struct KakaInbox: View {
         } label: {
             HStack(alignment: .center, spacing: 12) {
                 if !textSize.isAccessibilitySize {
-                    KakaPortrait(url: row.portrait, size: 56)
+                    KakaPortrait(url: row.portrait, size: 52)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(row.name)
+                    Text(verbatim: row.name)
                         .font(.body.weight(row.unread > 0 ? .bold : .semibold))
+                        .lineLimit(textSize.isAccessibilitySize ? nil : 2)
                         .foregroundStyle(KakaTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     if !row.preview.isEmpty {
@@ -320,8 +380,8 @@ struct KakaInbox: View {
                     VStack(alignment: .trailing, spacing: 6) {
                         if let date = row.updated {
                             Text(date, style: .relative)
-                                .font(.caption2)
-                                .foregroundStyle(KakaTheme.muted)
+                                .font(.caption2.weight(row.unread > 0 ? .semibold : .regular))
+                                .foregroundStyle(row.unread > 0 ? KakaTheme.voiceAccent : KakaTheme.muted)
                                 .lineLimit(1)
                         }
                         if row.unread > 0 {
@@ -330,14 +390,16 @@ struct KakaInbox: View {
                                 .foregroundStyle(KakaTheme.base)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
+                                .frame(minWidth: 21, minHeight: 21)
                                 .background(KakaTheme.voiceAccent, in: Capsule())
                                 .accessibilityLabel(row.unread > 999 ? "More than 999 unread" : "\(row.unread) unread")
                         }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: 51, alignment: .leading)
-            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .padding(.vertical, 12)
+            .padding(.trailing, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(KakaPressStyle())
@@ -566,8 +628,6 @@ struct VavaSafetyTrigger: View {
             case .row, .inline:
                 KakaGlyph("more", size: placement == .row ? 19 : 17)
                     .foregroundStyle(placement == .row ? KakaTheme.ink : KakaTheme.muted)
-                    .frame(width: 36, height: 28)
-                    .background(placement == .row ? KakaTheme.control : Color.clear, in: Capsule())
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             case .toolbar:

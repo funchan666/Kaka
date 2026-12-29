@@ -42,35 +42,31 @@ struct KakaPracticeShelf: View {
                 Button {
                     write(prompt)
                 } label: {
-                    VStack(alignment: .leading, spacing: 0) {
-                        KakaEditorialPhoto(asset: "WritingSession")
-                            .aspectRatio(2.45, contentMode: .fit)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(prompt.title)
-                                .font(.system(.title, design: .rounded).weight(.heavy))
-                                .tracking(-0.7)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(prompt.title)
+                            .font(.title.bold())
+                            .tracking(-0.7)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(prompt.words.joined(separator: "  ·  "))
+                            .font(.headline.weight(.bold))
+                            .foregroundStyle(KakaTheme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 12) {
+                            Text("Use all three words in four bars.")
+                                .font(.subheadline)
+                                .foregroundStyle(KakaTheme.muted)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(prompt.words.joined(separator: "  ·  "))
-                                .font(.headline.weight(.bold))
-                                .foregroundStyle(KakaTheme.accent)
-                                .fixedSize(horizontal: false, vertical: true)
-                            HStack(spacing: 12) {
-                                Text("Use all three words in four bars.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(KakaTheme.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                                KakaNativeImage(asset: "line-pencil.png").scaledToFit()
-                                    .frame(width: 21, height: 21)
-                                    .foregroundStyle(KakaTheme.base)
-                                    .frame(width: 44, height: 44)
-                                    .kakaGlass(Circle(), tint: KakaTheme.accent)
-                                    .accessibilityHidden(true)
-                            }
+                            Spacer(minLength: 0)
+                            KakaNativeImage(asset: "line-pencil.png").scaledToFit()
+                                .frame(width: 21, height: 21)
+                                .foregroundStyle(KakaTheme.base)
+                                .frame(width: 44, height: 44)
+                                .kakaGlass(Circle(), tint: KakaTheme.accent)
+                                .accessibilityHidden(true)
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(KakaTheme.ink)
                     .background(KakaTheme.surface)
@@ -191,17 +187,14 @@ private struct PracticeWord: View {
 
     var body: some View {
         Text(word)
-            .font(.system(.largeTitle, design: .rounded).weight(.heavy))
+            .font(.largeTitle.bold())
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             .padding(16)
             .frame(maxWidth: .infinity, minHeight: 116)
             .id(word)
             .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.94)))
-            .background {
-                KakaEditorialPhoto(asset: "VavaRipple")
-                    .overlay(.white.opacity(0.46))
-            }
+            .background(KakaTheme.control)
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: word)
             .accessibilityAddTraits(.isHeader)
@@ -635,7 +628,7 @@ struct VavaStudioButton: View {
             KakaGlyph("write", size: 23)
                 .foregroundStyle(.white)
                 .frame(width: 46, height: 46)
-                .background(KakaTheme.accent, in: Circle())
+                .background { VavaPrimarySurface(shape: Circle()) }
                 .contentShape(Circle())
         }
         .buttonStyle(KakaPressStyle())
@@ -645,47 +638,29 @@ struct VavaStudioButton: View {
 }
 
 struct VavaFreestyleLink: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var presenting = false
-    var compact = false
 
     var body: some View {
         Button { presenting = true } label: {
-            if compact {
-                HStack(spacing: 6) {
-                    KakaGlyph("mic", size: 19)
-                    Text("Freestyle").font(.subheadline.weight(.semibold))
+            HStack(spacing: 13) {
+                KakaGlyph("signal", size: 20)
+                    .foregroundStyle(KakaTheme.rankInk)
+                    .frame(width: 24, height: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Freestyle").font(.callout.weight(.medium))
+                    Text("One word per bar").font(.footnote).foregroundStyle(KakaTheme.muted)
                 }
-                .foregroundStyle(KakaTheme.accent)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            } else {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Freestyle")
-                            .font(.system(.title2, design: .rounded).weight(.heavy))
-                        Text("One word per bar")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    KakaGlyph("play", size: 22)
-                        .foregroundStyle(KakaTheme.accent)
-                        .frame(width: 48, height: 48)
-                        .background(KakaTheme.surface, in: Circle())
-                }
-                .padding(18)
-                .frame(maxWidth: .infinity, minHeight: 112)
-                .foregroundStyle(KakaTheme.ink)
-                .multilineTextAlignment(.leading)
-                .background {
-                    KakaEditorialPhoto(asset: "VavaFreestyleBeat", alignment: .leading)
-                        .overlay(.white.opacity(typeSize >= .xxLarge ? 0.8 : 0))
-                }
-                .environment(\.colorScheme, .light)
-                .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
+                KakaGlyph("play", size: 15)
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background { VavaPrimarySurface(shape: Circle()) }
             }
+            .padding(.vertical, 10)
+            .frame(minHeight: 54)
+            .foregroundStyle(KakaTheme.ink)
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(KakaPressStyle())
         .fullScreenCover(isPresented: $presenting) { VavaFreestyle() }
@@ -738,10 +713,7 @@ struct VavaFreestyle: View {
             }
             .padding(.vertical, 30).padding(.horizontal, 12)
             .frame(maxWidth: .infinity)
-            .background {
-                KakaEditorialPhoto(asset: "VavaRipple")
-                    .overlay(.white.opacity(0.48))
-            }
+            .background(KakaTheme.control)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             if beat > 0 {
                 Text(words.prefix(position + 1).joined(separator: "  ·  "))
@@ -847,9 +819,9 @@ struct VavaCypherInvite: View {
                 KakaStudioButton(title: "Trade lines", emphasis: pair) { pair = true }
             }
             VStack(alignment: .leading, spacing: 14) {
-                KakaEditorialPhoto(asset: "WritingSession").aspectRatio(2.35, contentMode: .fit)
                 Text(invitation)
-                    .font(.system(.title3, design: .rounded).weight(.bold))
+                    .font(.title3.weight(.medium))
+                    .padding(.top, 18)
                     .padding(.horizontal, 16)
                     .fixedSize(horizontal: false, vertical: true)
                     .id(invitation)
