@@ -11,8 +11,8 @@ workflows:
       groups:
         - vava_ios
       ios_signing:
-        distribution_type: app_store
-        bundle_identifier: io.vavastudios.cyhpher
+        certificates:
+          - Vava
 
       vars:
         BUNDLE_ID: "io.vavastudios.cyhpher"
@@ -46,6 +46,14 @@ workflows:
               exit 1
             }
 
+      - name: Resolve Vava App Store profile with production push
+        script: |
+          set -euo pipefail
+          set +x
+          cd "$CM_BUILD_DIR"
+          uuid="$(python3 ios/scripts/app-store-profile.py)"
+          echo "VAVA_PROFILE_UUID=$uuid" >> "$CM_ENV"
+
       - name: Install locked CocoaPods dependencies
         script: |
           set -euo pipefail
@@ -58,6 +66,7 @@ workflows:
           set -euo pipefail
           cd "$CM_BUILD_DIR/ios"
           xcode-project use-profiles --project Kaka.xcodeproj \
+            --profile "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$VAVA_PROFILE_UUID.mobileprovision" \
             --archive-method app-store \
             --custom-export-options '{"manageAppVersionAndBuildNumber":false}'
 
@@ -99,12 +108,17 @@ workflows:
 
           python3 - "$next" <<'PY'
           import glob, json, os, plistlib, sys, zipfile
+          from pathlib import Path
           ipa, = glob.glob("build/ios/ipa/*.ipa")
           with zipfile.ZipFile(ipa) as archive:
               root = "Payload/Kaka.app/"
               info = plistlib.loads(archive.read(root + "Info.plist"))
               if info["CFBundleIdentifier"] != os.environ["BUNDLE_ID"] or info["CFBundleVersion"] != sys.argv[1]:
                   sys.exit("Unexpected IPA bundle ID or build number.")
+              profiles = Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+              selected = profiles / (os.environ["VAVA_PROFILE_UUID"] + ".mobileprovision")
+              if archive.read(root + "embedded.mobileprovision") != selected.read_bytes():
+                  sys.exit("The IPA does not contain the verified Vava provisioning profile.")
               with open("ios/Kaka/KakaService.private.json") as source:
                   if json.loads(archive.read(root + "KakaService.private.json")) != json.load(source):
                       sys.exit("Vava configuration mismatch in IPA.")
