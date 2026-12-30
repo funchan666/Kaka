@@ -1,5 +1,5 @@
 Vava · iOS · 0.1.0 (2) · 上架资料草稿
-当前工程包名 studio.vavabeautiful.friends
+当前工程包名 io.vavastudios.cyhpher
 主分类 Social Networking
 次分类 Music
 支持网站 https://kaka-mic.pages.dev/

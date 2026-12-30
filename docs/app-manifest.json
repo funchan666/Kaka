@@ -10,7 +10,7 @@
   "toolchain_notes": "Xcode 27.1 / iOS 27.1 SDK, UIKit window lifecycle, CocoaPods 1.16.2, Agora RTC 4.5.0, NIMSDK 10.9.10",
   "delivery_mode": "local-ui-with-remote-business",
   "iap_mode": "storekit-server-confirmed",
-  "bundle_id_prefix": "studio.vavabeautiful",
+  "bundle_id_prefix": "io.vavastudios",
   "backend": "supabase-edge-functions-opiv2",
   "login_mode": "remote-apple-email",
   "call_mode": "live-audience-and-voice-room",
@@ -115,7 +115,7 @@
         "KakaNativeProfileView"
       ],
       "theme_mapping": "将房间、押韵和即兴练习中的灵感带入个人写词面板。",
-      "bundle_id": "studio.vavabeautiful.friends",
+      "bundle_id": "io.vavastudios.cyhpher",
       "requirements_file": "docs/DEVELOPMENT_REQUIREMENTS.md"
     }
   ]

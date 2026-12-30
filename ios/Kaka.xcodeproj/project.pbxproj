@@ -447,7 +447,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = studio.vavabeautiful.friends;
+				PRODUCT_BUNDLE_IDENTIFIER = io.vavastudios.cyhpher;
 				PRODUCT_NAME = Kaka;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -485,7 +485,7 @@
 					"-ObjC",
 					"-lc++",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = studio.vavabeautiful.friends;
+				PRODUCT_BUNDLE_IDENTIFIER = io.vavastudios.cyhpher;
 				PRODUCT_NAME = Kaka;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

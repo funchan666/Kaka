@@ -169,8 +169,10 @@ function validToken(s: unknown): s is string {
 
 async function relay(input: Input, context: Contract) {
   const { routes, tenant } = context
-  if (!input || input.bundleID !== tenant.bundleID || input.scope !== tenant.scope ||
+  if (!input || !validToken(input.bundleID) || input.scope !== tenant.scope ||
       !routes.available.includes(input.path)) return fail(403)
+  const currentIOS = tenant.appId === "47247436" && input.bundleID === "io.vavastudios.cyhpher"
+  if (!currentIOS && input.bundleID !== tenant.bundleID) return fail(403)
   const path = routes.paths[input.path]
   if (!/^\/[-A-Za-z0-9_]+(?:\/[-A-Za-z0-9_]+)*$/.test(path || "")) return fail(503)
   const url = new URL(path, tenant.origin)
