@@ -506,6 +506,9 @@ struct VavaBackdrop: View {
 }
 
 private struct KakaStartupView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var introPlayed = false
     let error: String?
     let retry: () -> Void
 
@@ -534,9 +537,13 @@ private struct KakaStartupView: View {
             } else {
                 GeometryReader { geometry in
                     let width = min(180, geometry.size.width * 0.54, geometry.size.height * 0.6)
-                    VStack(spacing: width / 12) {
-                        VavaBubbles(width: width)
-                        KakaRhythmProgress(title: "Opening Vava", launchWidth: width * 0.75)
+                    Group {
+                        if !introPlayed && !reduceMotion && scenePhase == .active {
+                            VavaLaunchBeat(width: width)
+                                .onDisappear { introPlayed = true }
+                        } else {
+                            VavaLaunchRest(width: width)
+                        }
                     }
                     .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 }
@@ -544,6 +551,142 @@ private struct KakaStartupView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(KakaTheme.paper.ignoresSafeArea(.container))
+    }
+}
+
+private struct VavaLaunchRest: View {
+    let width: CGFloat
+
+    var body: some View {
+        VStack(spacing: width / 12) {
+            VavaBubbles(width: width)
+            KakaRhythmProgress(title: "Opening Vava", launchWidth: width * 0.75)
+        }
+    }
+}
+
+private struct VavaLaunchBeat: View {
+    private static let duration: TimeInterval = 0.8
+    let width: CGFloat
+    @State private var start = Date()
+
+    var body: some View {
+        let steps = Int(Self.duration * 60)
+        let frames = (0...steps).map { start.addingTimeInterval(Self.duration * (Double($0) / Double(steps))) }
+        TimelineView(.explicit(frames)) { tick in
+            if tick.date < start.addingTimeInterval(Self.duration) {
+                let ms = max(0, tick.date.timeIntervalSince(start) * 1000)
+                VStack(spacing: width / 12) {
+                    bubbles(at: ms)
+                    signature(at: ms)
+                }
+                .environment(\.layoutDirection, .leftToRight)
+            } else {
+                VavaLaunchRest(width: width)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Opening Vava")
+        .allowsHitTesting(false)
+    }
+
+    private func bubbles(at ms: Double) -> some View {
+        let pose = Self.pose(at: ms, frames: Self.bounce)
+        let anchor = UnitPoint(x: 0.48, y: 0.87)
+        let shine = Self.progress(ms, from: 32, to: 488) * 2.15 - 0.575
+        return VavaBubbles(width: width)
+            .overlay {
+                LinearGradient(colors: [.clear, .white.opacity(0.45), .clear],
+                               startPoint: UnitPoint(x: shine - 0.24, y: 0.37),
+                               endPoint: UnitPoint(x: shine + 0.24, y: 0.63))
+                    .mask { VavaBubbles(width: width) }
+            }
+            .scaleEffect(pose.scale, anchor: anchor)
+            .rotationEffect(.degrees(pose.angle), anchor: anchor)
+            .offset(y: pose.lift * width / 1.5)
+    }
+
+    private func signature(at ms: Double) -> some View {
+        let pose = Self.pose(at: ms, frames: Self.script)
+        let anchor = UnitPoint(x: 0.47, y: 0.71)
+        let sweep = Self.progress(ms, from: 72, to: 744) * 3.6 - 1.3
+        let ink = LinearGradient(stops: [
+            .init(color: .black, location: 0.26), .init(color: KakaTheme.cobalt, location: 0.42),
+            .init(color: KakaTheme.sky, location: 0.49), .init(color: KakaTheme.accent, location: 0.54),
+            .init(color: .black, location: 0.72)
+        ], startPoint: UnitPoint(x: sweep - 2.11, y: -1.68), endPoint: UnitPoint(x: sweep + 2.11, y: 2.68))
+        let star = Self.pose(at: ms, frames: Self.spark, sparkle: true)
+        let pivot = UnitPoint(x: 0.926, y: 0.213)
+        let mark = VavaWordmark().frame(width: width * 0.75, height: width / 4)
+        return ZStack {
+            mark.foregroundStyle(ink)
+                .overlay { starCrop.blendMode(.destinationOut) }
+                .compositingGroup()
+            mark.foregroundStyle(starColor(at: ms))
+                .mask { starCrop }
+                .scaleEffect(star.scale, anchor: pivot)
+                .rotationEffect(.degrees(star.angle), anchor: pivot)
+        }
+        .scaleEffect(pose.scale, anchor: anchor)
+        .rotationEffect(.degrees(pose.angle), anchor: anchor)
+        .offset(y: pose.lift * width / 4)
+    }
+
+    private func starColor(at ms: Double) -> Color {
+        func fade(_ from: Double, _ to: Double) -> Double {
+            Self.ease(Self.progress(ms, from: from, to: to), sparkle: true)
+        }
+        let gold = fade(452, 568) - fade(568, 688)
+        let blue = fade(345, 452) - fade(688, 800) - gold
+        return Color(red: (31 * blue + 255 * gold) / 255,
+                     green: (77 * blue + 181 * gold) / 255,
+                     blue: (219 * blue + 26 * gold) / 255)
+    }
+
+    private var starCrop: some View {
+        Color.white
+            .frame(width: width * 0.22, height: width * 0.22)
+            .rotationEffect(.degrees(45))
+            .position(x: width * 0.75, y: 0)
+    }
+
+    private typealias Pose = (ms: Double, lift: CGFloat, scale: CGFloat, angle: Double)
+    private static let bounce: [Pose] = [
+        (0, 0, 1, 0), (85, 0.02, 0.968, 1.2), (246, -0.083, 1.055, -4.2),
+        (404, 0.014, 0.992, 1.8), (526, -0.016, 1.01, -0.6), (690, 0, 1, 0)
+    ]
+    private static let script: [Pose] = [
+        (136, 0, 1, 0), (310, -0.036, 1.038, -1.4), (500, 0.008, 0.995, 0.4), (650, 0, 1, 0)
+    ]
+    private static let spark: [Pose] = [
+        (345, 0, 1, 0), (452, 0, 0.78, -12), (568, 0, 1.39, 20), (688, 0, 0.94, -4), (800, 0, 1, 0)
+    ]
+
+    private static func progress(_ ms: Double, from: Double, to: Double) -> Double {
+        min(1, max(0, (ms - from) / (to - from)))
+    }
+
+    private static func ease(_ t: Double, sparkle: Bool) -> Double {
+        guard t > 0, t < 1 else { return t }
+        let x1 = sparkle ? 0.32 : 0.36
+        let x2 = sparkle ? 0.24 : 0.18
+        var low = 0.0, high = 1.0
+        for _ in 0..<12 {
+            let u = (low + high) / 2
+            let x = 3 * u * (1 - u) * ((1 - u) * x1 + u * x2) + u * u * u
+            if x < t { low = u } else { high = u }
+        }
+        let u = (low + high) / 2
+        return u * u * (3 - 2 * u)
+    }
+
+    private static func pose(at ms: Double, frames: [Pose], sparkle: Bool = false) -> Pose {
+        for (a, b) in zip(frames, frames.dropFirst()) where ms >= a.ms && ms < b.ms {
+            let t = ease(progress(ms, from: a.ms, to: b.ms), sparkle: sparkle)
+            return (ms, a.lift + (b.lift - a.lift) * CGFloat(t), a.scale + (b.scale - a.scale) * CGFloat(t),
+                    a.angle + (b.angle - a.angle) * t)
+        }
+        return (ms, 0, 1, 0)
     }
 }
 
