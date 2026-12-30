@@ -93,6 +93,7 @@ workflows:
             --workspace "$CM_BUILD_DIR/$XCODE_WORKSPACE" \
             --scheme "$XCODE_SCHEME" --config Release \
             --no-show-build-settings \
+            --disable-xcpretty \
             --archive-xcargs "COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=$next" \
             --ipa-directory "$CM_BUILD_DIR/build/ios/ipa"
 
