@@ -11,8 +11,8 @@ workflows:
       groups:
         - vava_ios
       ios_signing:
-        certificates:
-          - Vava
+        distribution_type: app_store
+        bundle_identifier: io.vavastudios.cyhpher
 
       vars:
         BUNDLE_ID: "io.vavastudios.cyhpher"
