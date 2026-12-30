@@ -1,0 +1,128 @@
+workflows:
+  vava-ios-app-store:
+    name: Vava iOS App Store
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+
+    integrations:
+      app_store_connect: Vava
+
+    environment:
+      groups:
+        - vava_ios
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: io.vavastudios.cyhpher
+
+      vars:
+        BUNDLE_ID: "io.vavastudios.cyhpher"
+        XCODE_WORKSPACE: "ios/Kaka.xcworkspace"
+        XCODE_SCHEME: "Kaka"
+        APP_STORE_APPLE_ID: "6854063258"
+        BUNDLE_FROZEN: "true"
+
+      xcode: "27.2"
+      ruby: "3.4.4"
+
+    scripts:
+      - name: Verify Vava project and App Store Connect record
+        script: |
+          set -euo pipefail
+          set +x
+          cd "$CM_BUILD_DIR"
+          test -f "$XCODE_WORKSPACE/contents.xcworkspacedata"
+          test -f "ios/Kaka.xcodeproj/xcshareddata/xcschemes/$XCODE_SCHEME.xcscheme"
+          grep -Fq "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID;" ios/Kaka.xcodeproj/project.pbxproj
+          : "${VAVA_SERVICE_JSON:?Set VAVA_SERVICE_JSON as a secure variable in vava_ios}"
+          printf '%s' "$VAVA_SERVICE_JSON" | jq -e '
+            (keys == ["publishableKey","relayURL","scope"]) and
+            (.relayURL == "https://jkabpqpnbskzhwchzplu.supabase.co/functions/v1/vava-gateway") and
+            (.publishableKey | test("^sb_publishable_[A-Za-z0-9_-]{25,}$")) and
+            (.scope | test("^[a-f0-9]{64}$"))
+          ' >/dev/null 2>&1 || { echo "Invalid VAVA_SERVICE_JSON." >&2; exit 1; }
+          app-store-connect apps get "$APP_STORE_APPLE_ID" --json |
+            jq -e --arg bid "$BUNDLE_ID" '(.data // .) | .attributes.bundleId == $bid' >/dev/null || {
+              echo "Check the Vava integration, Apple ID and bundle identifier." >&2
+              exit 1
+            }
+
+      - name: Install locked CocoaPods dependencies
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          bundle install
+          bundle exec pod install --project-directory=ios --deployment
+
+      - name: Apply App Store signing profiles
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR/ios"
+          xcode-project use-profiles --project Kaka.xcodeproj \
+            --archive-method app-store \
+            --custom-export-options '{"manageAppVersionAndBuildNumber":false}'
+
+      - name: Build signed Release IPA
+        script: |
+          set -euo pipefail
+          set +x
+          cd "$CM_BUILD_DIR"
+          latest="$(app-store-connect get-latest-build-number "$APP_STORE_APPLE_ID" --platform IOS)"
+          latest="${latest:-0}"
+          if ! [[ "$latest" =~ ^[0-9]+$ ]]; then
+            echo "Unexpected App Store Connect build number." >&2
+            exit 1
+          fi
+          next=$((10#$latest + 1))
+          if (( PROJECT_BUILD_NUMBER > next )); then next=$PROJECT_BUILD_NUMBER; fi
+          minimum="$(awk '/CURRENT_PROJECT_VERSION = / {print int($3); exit}' ios/Kaka.xcodeproj/project.pbxproj)"
+          if (( minimum > next )); then next=$minimum; fi
+          echo "Building Vava ($next)"
+
+          if [[ -n "${KAKA_NIM_APNS_CERTIFICATE:-}" ]]; then
+            /usr/bin/plutil -replace NIMPushCertificate -string "$KAKA_NIM_APNS_CERTIFICATE" ios/Kaka/Info.plist
+          fi
+          config="ios/Kaka/KakaService.private.json"
+          if [[ -e "$config" || -L "$config" ]]; then
+            echo "Refusing to overwrite a local service configuration." >&2
+            exit 1
+          fi
+          trap 'rm -f "$config"' EXIT
+          (umask 077; printf '%s' "$VAVA_SERVICE_JSON" > "$config")
+          unset VAVA_SERVICE_JSON
+          xcode-project build-ipa \
+            --workspace "$CM_BUILD_DIR/$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME" --config Release \
+            --no-show-build-settings \
+            --archive-xcargs "COMPILER_INDEX_STORE_ENABLE=NO CURRENT_PROJECT_VERSION=$next" \
+            --ipa-directory "$CM_BUILD_DIR/build/ios/ipa"
+
+          python3 - "$next" <<'PY'
+          import glob, json, os, plistlib, sys, zipfile
+          ipa, = glob.glob("build/ios/ipa/*.ipa")
+          with zipfile.ZipFile(ipa) as archive:
+              root = "Payload/Kaka.app/"
+              info = plistlib.loads(archive.read(root + "Info.plist"))
+              if info["CFBundleIdentifier"] != os.environ["BUNDLE_ID"] or info["CFBundleVersion"] != sys.argv[1]:
+                  sys.exit("Unexpected IPA bundle ID or build number.")
+              with open("ios/Kaka/KakaService.private.json") as source:
+                  if json.loads(archive.read(root + "KakaService.private.json")) != json.load(source):
+                      sys.exit("Vava configuration mismatch in IPA.")
+          PY
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - build/ios/xcarchive/*.xcarchive/dSYMs/*.dSYM
+
+    publishing:
+      email:
+        recipients:
+          - funchan@126.com
+        notify:
+          success: true
+          failure: true
+
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
