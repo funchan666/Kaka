@@ -41,7 +41,6 @@ struct VavaBubbles: View {
     }
 }
 
-// Keep the wordmark as the main colour accent. Small actions need a steady contrast.
 struct VavaPrimarySurface<S: InsettableShape>: View {
     let shape: S
 
@@ -50,7 +49,6 @@ struct VavaPrimarySurface<S: InsettableShape>: View {
     }
 }
 
-// Keep the brand in the scrolling content so a pinned channel picker stays compact.
 struct KakaMasthead<Actions: View>: View {
     @ViewBuilder let actions: () -> Actions
 
@@ -119,7 +117,6 @@ struct KakaChannelLabel: View {
     }
 }
 
-// Fit complete titles first. At larger type sizes the same controls scroll to the selection.
 struct VavaCategoryBar<Item: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var height
@@ -191,7 +188,6 @@ struct KakaSectionHeading: View {
     }
 }
 
-// Size the crop to the text's actual layout, never to a device or a window.
 struct KakaEditorialPhoto: View {
     let asset: String
     var alignment: Alignment = .center
@@ -213,7 +209,6 @@ enum VavaSheetArt {
     case live, voice, studio, gift, account
 }
 
-// Full pages and short decisions share the same quiet, opaque navigation area.
 private struct VavaDialogKey: EnvironmentKey { static let defaultValue = false }
 private extension EnvironmentValues {
     var vavaDialog: Bool {
@@ -303,8 +298,6 @@ struct VavaSheetPresentation: ViewModifier {
     var height: CGFloat? = nil
     var fullPage = false
 
-    // A short decision stays near the middle of its available pane. Room overlays
-    // remain presentations so their live media and chat owners stay mounted.
     @ViewBuilder
     func body(content: Content) -> some View {
         if fullPage {
@@ -345,7 +338,6 @@ struct VavaSheetFrame<Header: View, Content: View>: View {
         KakaNativePane {
             if scrolls {
                 GeometryReader { viewport in
-                    // Keep the same fields mounted when a keyboard or a fold shortens the sheet.
                     let pin = viewport.size.height >= 400 && typeSize < .xxLarge
                     ScrollView {
                         LazyVStack(spacing: 0, pinnedViews: pin ? [.sectionHeaders] : []) {

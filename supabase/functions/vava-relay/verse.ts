@@ -1,6 +1,5 @@
 import { Failure, type Fields, json, read, text } from "./core.ts"
 
-// A per-worker burst guard complements the client throttle. Provider quota remains authoritative.
 const starts = new Map<string, number[]>()
 function throttle(user: string) {
   const cutoff = Date.now() - 60000

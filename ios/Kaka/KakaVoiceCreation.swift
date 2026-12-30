@@ -2,17 +2,9 @@ import SwiftUI
 import UIKit
 
 enum KakaVoiceRoomText {
-    private static let restricted = [
-        "casino", "cashapp", "whatsapp", "telegram", "underage", "nudity", "nude", "sexual", "escort",
-        "minor", "hookup", "crypto", "betting", "gambling", "lottery", "withdraw", "porn", "onlyfans", "adult only",
-    ]
-
     static func valid(_ text: String, limit: Int) -> Bool {
         guard (1...limit).contains(text.count), text == text.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-        let plain = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-        let scalars = plain.unicodeScalars.filter { ![0x200B, 0x200C, 0x200D, 0xFEFF].contains($0.value) }
-        let normalized = String(String.UnicodeScalarView(scalars))
-        return !restricted.contains(where: normalized.contains)
+        return VavaContentSafety.warning(for: text) == nil
     }
 }
 
@@ -628,7 +620,7 @@ struct KakaVoiceCreation: View {
         return rows.compactMap { fields in
             let code = KakaRoomFields.text(fields, "languageCode")
             guard !code.isEmpty, code.utf8.count <= 64, seen.insert(code).inserted else { return nil }
-            return Language(id: code, name: KakaRoomFields.text(fields, "languageName", "languageCode"))
+            return Language(id: code, name: VavaEnglish.language(code: code, name: KakaRoomFields.text(fields, "languageName")))
         }
     }
 
@@ -662,7 +654,13 @@ struct KakaRoomLevelCheckout: View {
     var body: some View {
         KakaRoomSheet(title: "Level \(target.level)", locked: working, art: .gift) {
             if let offer {
-                Text("\(offer.diamonds) diamonds").font(.title2.bold())
+                Text("\(offer.diamonds.formatted()) diamonds").font(.title2.bold())
+                if offer.bonus > 0 {
+                    Text("+\(offer.bonus.formatted()) bonus").font(.subheadline.bold())
+                }
+                if offer.firstBonus > 0 {
+                    Text("+\(offer.firstBonus.formatted()) on first purchase").font(.subheadline.bold())
+                }
                 Text("Your room options depend on your level after the purchase.")
                     .font(.subheadline).foregroundStyle(KakaTheme.muted)
                 KakaStudioButton(title: "Buy for \(offer.price)", emphasis: true) {
@@ -677,7 +675,7 @@ struct KakaRoomLevelCheckout: View {
                 Text(message).font(.subheadline).accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .modifier(VavaSheetPresentation(height: 352))
+        .modifier(VavaSheetPresentation(height: 414))
         .interactiveDismissDisabled(working)
         .task(id: store.session?.token) { await load() }
         .task(id: order) { await track() }
@@ -739,6 +737,10 @@ struct KakaRoomLevelCheckout: View {
                 return
             }
         } catch is CancellationError { return }
-        catch { message = "Check your wallet for the latest purchase status." }
+        catch {
+            guard store.session?.token == session, order == number else { return }
+            message = "Check the unfinished purchase in Wallet before buying again."
+            order = nil
+        }
     }
 }

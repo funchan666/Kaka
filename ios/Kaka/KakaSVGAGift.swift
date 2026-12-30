@@ -5,7 +5,6 @@ import SwiftUI
 import UIKit
 import zlib
 
-// Renders the supplied raster and vector tracks in the public SVGA formats.
 struct KakaSVGAGift: Sendable {
     private enum Failure: Error { case format, size }
     private static let canvasLimit: CGFloat = 4096
@@ -872,7 +871,6 @@ private struct KakaSVGAPath {
             return
         }
 
-        // Convert the SVG endpoint arguments into a transformed unit circle.
         let angle = rotation.truncatingRemainder(dividingBy: 360) * .pi / 180
         let cosine = cos(angle)
         let sine = sin(angle)

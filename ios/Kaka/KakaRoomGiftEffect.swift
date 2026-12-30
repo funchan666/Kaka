@@ -139,7 +139,6 @@ struct KakaRoomGiftEffect: View {
                 }
             }
         } catch {
-            // A room gift still has its regular banner if its effect is unavailable.
         }
     }
 
@@ -504,7 +503,6 @@ private enum KakaRoomGiftEffectSource {
 
     private static func loadTextures(_ fusion: Fusion?, origin: URL) async -> [String: CIImage] {
         guard let fusion else { return [:] }
-        // VAPX tags are application placeholders. This player only resolves explicit image URLs on the effect host.
         let candidates = fusion.textures.sorted { $0.key < $1.key }.filter { _, texture in
             let url = texture.url
             return url.scheme?.lowercased() == "https" && url.host?.lowercased() == origin.host?.lowercased()

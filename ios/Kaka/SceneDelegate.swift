@@ -33,8 +33,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 }
 
-// The room uses dark SwiftUI colors inside a light window. Follow this scene's
-// full-screen route only, so minimizing a stream restores the underlying tab.
 @MainActor
 private final class KakaSceneController: UIHostingController<KakaHostedScene> {
     private var statusObservation: AnyCancellable?
@@ -71,6 +69,7 @@ private struct KakaHostedScene: View {
 
     var body: some View {
         KakaNativeApp(store: store)
+            .environment(\.locale, VavaEnglish.locale)
             .environment(\.scenePhase, phase)
             .onAppear {
                 switch scene?.activationState {

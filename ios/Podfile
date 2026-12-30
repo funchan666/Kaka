@@ -18,7 +18,6 @@ target 'Kaka' do
       end
     end
 
-    # The NIM search framework still includes bitcode in its device slice.
     nim_binary = installer.sandbox.root.join(
       'NIMSDK/NIMFtsDB/NIMFtsDB.xcframework/ios-arm64/NIMFtsDB.framework/NIMFtsDB'
     )

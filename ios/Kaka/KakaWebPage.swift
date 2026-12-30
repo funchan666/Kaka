@@ -1,7 +1,6 @@
 import SwiftUI
 import WebKit
 
-// The profile camera is native. Web content never inherits its capture permission.
 @MainActor
 final class KakaWebCapturePolicy: NSObject, WKUIDelegate {
     static let shared = KakaWebCapturePolicy()
@@ -9,7 +8,7 @@ final class KakaWebCapturePolicy: NSObject, WKUIDelegate {
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
-        decisionHandler(type == .microphone ? .prompt : .deny)
+        decisionHandler(.deny)
     }
 }
 
@@ -46,7 +45,6 @@ enum KakaWebPage: String, Identifiable, CaseIterable {
         return parts.url
     }
 
-    // Only the three published documents and their in-page anchors belong to this reader.
     static func match(_ url: URL) -> Self? {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         if parts.scheme == readerScheme { parts.scheme = "https" }
@@ -78,7 +76,6 @@ struct KakaWebReader: View {
                         .accessibilityLabel("Back")
                     }
                 }
-                // Only the route is retained. Reopening always requests the published document.
                 KakaWebDocument(page: current) { next in history.append(next) }
                     .id(current)
             }
@@ -181,7 +178,6 @@ private struct KakaWebsiteView: UIViewRepresentable {
         private var loads: [ObjectIdentifier: Task<Void, Never>] = [:]
         init(_ parent: KakaWebsiteView) { self.parent = parent }
 
-        // Only these public resources travel over the reader's scheme. No login headers or cookies.
         private static let types = [
             "/": "text/html", "/terms": "text/html", "/privacy": "text/html", "/site.css": "text/css",
             "/media/vava.png": "image/png", "/media/stage.webp": "image/webp",

@@ -13,21 +13,23 @@ struct KakaStudioWalletView: View {
         let diamonds: Int64
         let bonus: Int64
         let firstBonus: Int64
-        let price: String
-        let available: Bool
+        var applePrice: String
+        let referencePrice: String
+        let selectionID: UUID
         let common: Bool
         let recommended: Bool
 
         init?(_ raw: [String: Any]) {
             guard let id = raw["id"] as? String, !id.isEmpty,
                   let quantity = raw["diamonds"] as? String, let amount = Int64(quantity), amount > 0,
-                  let price = raw["price"] as? String else { return nil }
+                  let key = raw["selectionID"] as? String, let selection = UUID(uuidString: key) else { return nil }
             self.id = id
             diamonds = amount
             bonus = Int64(raw["bonus"] as? String ?? "") ?? 0
             firstBonus = Int64(raw["firstBonus"] as? String ?? "") ?? 0
-            self.price = price
-            available = raw["available"] as? Bool == true && !price.isEmpty
+            applePrice = raw["applePrice"] as? String ?? ""
+            referencePrice = raw["referencePrice"] as? String ?? ""
+            selectionID = selection
             common = raw["common"] as? Bool == true
             recommended = raw["recommended"] as? Bool == true
         }
@@ -40,7 +42,6 @@ struct KakaStudioWalletView: View {
         }
 
         func badge(for recommendation: Recommendation?) -> String? {
-            guard available else { return nil }
             if recommendation?.id == id && recommendation?.diamonds == diamonds { return "Suggested for posting" }
             if common { return "Your usual pack" }
             return recommended ? "Recommended" : nil
@@ -56,13 +57,15 @@ struct KakaStudioWalletView: View {
     @State private var previewVIP = false
     @State private var balance: String?
     @State private var walletError = ""
+    @State private var recovery: [String: String] = [:]
+    @State private var contactingSupport = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var chosenID: String?
+    @State private var paymentsAllowed = false
+    @State private var checkingID: String?
+    @State private var quote: KakaCommerce.WalletQuote?
     @State private var packs: [Pack] = []
     @State private var packStatus = "Loading recharge packs…"
     @State private var level = ""
-    @State private var offerUntil: Date?
-    @State private var triggeredOffer = false
     @State private var reward = ""
     @State private var schedule: KakaMemberFields = [:]
     @State private var canClaim = false
@@ -82,12 +85,11 @@ struct KakaStudioWalletView: View {
         "cancelled": "Cancelled.",
         "restoring": "Checking for purchases with Apple…",
         "restored": "Restore check finished.",
-        "wrongAccount": "Sign in to the account that started this purchase to finish it.",
     ]
 
     private var awaitingApple: Bool { ["apple", "verifying", "restoring"].contains(state) }
-    private var awaitingUpdate: Bool { awaitingApple || state == "pending" }
-    private var disabled: Bool { actionInProgress || updating }
+    private var awaitingUpdate: Bool { awaitingApple || state == "pending" || state == "deferred" }
+    private var disabled: Bool { actionInProgress || updating || checkingID != nil }
 
     var body: some View {
         VavaSheetFrame(scrolls: false, maxWidth: 570, spacing: 0) {
@@ -112,6 +114,7 @@ struct KakaStudioWalletView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 14) {
                             walletBalance
+                            if !recovery.isEmpty { recoveryNotice }
                             if !walletError.isEmpty {
                                 Text(walletError).font(.subheadline).foregroundStyle(KakaTheme.liveAccent)
                             }
@@ -127,16 +130,17 @@ struct KakaStudioWalletView: View {
         }
         .interactiveDismissDisabled(actionInProgress)
         .fullScreenCover(item: $destination) { target in MemberList(section: target) }
+        .fullScreenCover(isPresented: $contactingSupport) {
+            KakaStudioSheet(title: "Contact support", art: .voice) { KakaNativeChatView() }
+        }
         .task { await refresh() }
+        .task(id: checkingID) { await checkPrice() }
         .task(id: pollRevision) { await poll() }
         .task(id: rewardDeadline) {
             guard let deadline = rewardDeadline else { return }
             do { try await Task.sleep(nanoseconds: UInt64(max(1, deadline.timeIntervalSinceNow + 1) * 1e9)) }
             catch { return }
             if scenePhase == .active && !disabled { await reloadRewards() }
-        }
-        .task(id: canShowOffer) {
-            if canShowOffer { await observeOffer() }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active, !disabled {
@@ -151,17 +155,39 @@ struct KakaStudioWalletView: View {
         }
     }
 
-    @ViewBuilder private func catalog(width: CGFloat) -> some View {
-        if let offerUntil {
-            TimelineView(.periodic(from: Date(), by: 1)) { tick in
-                let left = Int(offerUntil.timeIntervalSince(tick.date).rounded(.up))
-                if left > 0 {
-                    Text("Limited offer · \(left / 60):\(String(format: "%02d", left % 60)) left")
-                        .font(.subheadline.bold()).monospacedDigit().foregroundStyle(KakaTheme.accent)
-                }
+    private var recoveryNotice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Unfinished purchase").font(.headline)
+            ForEach(Array(Set(recovery.values)).sorted(), id: \.self) { reason in
+                Text(verbatim: reason).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             }
+            Text("Don’t pay again. Checking won’t charge you.").font(.footnote).foregroundStyle(KakaTheme.muted)
+            KakaStudioButton(title: "Check again") { Task { await retryPurchase() } }
+            KakaStudioRow(title: "Contact support", icon: "line-chat.png") { contactingSupport = true }
+            Text(verbatim: "vava_servicehelp@outlook.com")
+                .font(.footnote).foregroundStyle(KakaTheme.muted).textSelection(.enabled)
         }
-        if !packStatus.isEmpty || !walletError.isEmpty {
+        .padding(14)
+        .background(KakaTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .disabled(disabled)
+    }
+
+    private func retryPurchase() async {
+        guard !disabled, let token = store.session?.token else { return }
+        actionInProgress = true
+        defer { actionInProgress = false }
+        do {
+            try await KakaCommerce.shared.retryUnfinished(session: token)
+            guard !Task.isCancelled, store.session?.token == token else { return }
+            await reloadBalance()
+            pollRevision += 1
+        } catch {
+            if store.session?.token == token { walletError = store.message(error) }
+        }
+    }
+
+    @ViewBuilder private func catalog(width: CGFloat) -> some View {
+        if !packStatus.isEmpty || !walletError.isEmpty || awaitingUpdate {
             HStack(spacing: 10) {
                 if !packStatus.isEmpty {
                     Text(packStatus).font(.subheadline).foregroundStyle(KakaTheme.muted)
@@ -171,19 +197,23 @@ struct KakaStudioWalletView: View {
                 Spacer(minLength: 0)
                 if !updating {
                     Button { Task { await refresh() } } label: {
-                        Text("Refresh").font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
+                        Text(awaitingUpdate ? "Check status" : "Refresh").font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .buttonStyle(KakaPressStyle())
-                    .disabled(disabled || awaitingUpdate)
+                    .disabled(disabled)
                 }
             }
+        } else if packs.contains(where: { $0.applePrice.isEmpty && !$0.referencePrice.isEmpty }) {
+            Text("Estimates are in USD. Tap a pack to check your App Store price.")
+                .font(.footnote).foregroundStyle(KakaTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         if !packs.isEmpty {
             packGrid(width: width)
         }
         Button { Task { await perform("restore") } } label: {
-            Text("Restore purchases").font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
+            Text("Restore eligible purchases").font(.subheadline.bold()).foregroundStyle(KakaTheme.accent)
                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(KakaPressStyle())
@@ -229,12 +259,14 @@ struct KakaStudioWalletView: View {
             Text(status).font(.subheadline).foregroundStyle(KakaTheme.muted)
                 .padding(.top, 8).accessibilityAddTraits(.updatesFrequently)
         }
-        if section == 0, let choice = packs.first(where: { $0.id == chosenID && $0.available }) {
-            KakaStudioButton(title: "Buy \(choice.diamonds.formatted()) diamonds · \(choice.price)", emphasis: true) {
+        if !awaitingUpdate, section == 0, paymentsAllowed, let confirmed = quote,
+           let choice = packs.first(where: { $0.id == confirmed.productID }),
+           choice.applePrice == confirmed.price, recovery[choice.id] == nil {
+            KakaStudioButton(title: "Buy \(choice.diamonds.formatted()) diamonds · \(confirmed.price)", emphasis: true) {
                 Task {
-                    guard !awaitingUpdate, chosenID == choice.id,
-                          packs.contains(where: { $0.id == choice.id && $0.available && $0.price == choice.price }) else { return }
-                    await perform("purchase", data: ["productID": choice.id])
+                    guard !awaitingUpdate, section == 0, paymentsAllowed, quote?.id == confirmed.id,
+                          recovery[choice.id] == nil else { return }
+                    await perform("purchase", data: ["productID": choice.id, "quote": confirmed.id.uuidString])
                 }
             }
             .padding(.top, 10)
@@ -277,20 +309,18 @@ struct KakaStudioWalletView: View {
 
     private func packGrid(width: CGFloat) -> some View {
         let columns = width >= 332 && typeSize < .xxLarge ? 2 : 1
-        let usual = packs.first { $0.common && $0.available }
+        let usual = packs.first { $0.common }
         let others = packs.filter { $0.id != usual?.id }
-        let showPrices = packs.contains { !$0.price.isEmpty }
 
         return VStack(spacing: 10) {
             if let usual {
-                packChoice(usual, wide: width >= 320, showPrices: showPrices)
+                packChoice(usual, wide: width >= 332)
             }
             ForEach(Array(stride(from: 0, to: others.count, by: columns)), id: \.self) { start in
                 let row = others[start...].prefix(columns)
                 HStack(spacing: 10) {
                     ForEach(row) { item in
-                        packChoice(item, wide: row.count == 1 && width >= 320,
-                                   showPrices: showPrices)
+                        packChoice(item, wide: row.count == 1 && width >= 332)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -298,23 +328,35 @@ struct KakaStudioWalletView: View {
         }
     }
 
-    @ViewBuilder private func packChoice(_ pack: Pack, wide: Bool, showPrices: Bool) -> some View {
-        let selected = pack.available && chosenID == pack.id
-        let badge = pack.badge(for: recommendation)
-        let tile = PackTile(pack: pack, badge: badge, selected: selected,
-                            wide: wide, showPrices: showPrices)
-        let price = pack.price.isEmpty ? "Price unavailable" : pack.price
-        let details = [badge, price].compactMap { $0 }
-        let label = (["\(pack.diamonds.formatted()) diamonds"] + pack.perks + details).joined(separator: ", ")
-        if pack.available {
-            Button { chosenID = pack.id } label: { tile }
-                .buttonStyle(KakaPressStyle())
-                .disabled(disabled || awaitingUpdate)
-                .accessibilityLabel(label)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-        } else {
-            tile.accessibilityElement(children: .ignore).accessibilityLabel(label)
+    private func priceLabel(for pack: Pack, spoken: Bool = false) -> String {
+        if !pack.applePrice.isEmpty { return spoken ? "App Store price \(pack.applePrice)" : pack.applePrice }
+        if checkingID == pack.id { return "Checking price…" }
+        if !pack.referencePrice.isEmpty {
+            return spoken ? "Estimated price \(pack.referencePrice)" : "Est. \(pack.referencePrice)"
         }
+        return paymentsAllowed ? "Check price" : "Unavailable"
+    }
+
+    private func packChoice(_ pack: Pack, wide: Bool) -> some View {
+        let unfinished = recovery[pack.id] != nil
+        let selected = !unfinished && quote?.productID == pack.id
+        let badge = unfinished ? "Unfinished" : (paymentsAllowed ? pack.badge(for: recommendation) : nil)
+        let price = priceLabel(for: pack)
+        let details = [badge, priceLabel(for: pack, spoken: true)].compactMap { $0 }
+        let label = (["\(pack.diamonds.formatted()) diamonds"] + pack.perks + details).joined(separator: ", ")
+        return Button {
+            guard !disabled, paymentsAllowed, !awaitingUpdate, recovery[pack.id] == nil else { return }
+            quote = nil
+            packStatus = ""
+            checkingID = pack.id
+        } label: {
+            PackTile(pack: pack, badge: badge, selected: selected, wide: wide, priceText: price)
+        }
+        .buttonStyle(KakaPressStyle())
+        .disabled(!paymentsAllowed || disabled || awaitingUpdate || unfinished)
+        .accessibilityLabel(label)
+        .accessibilityHint(pack.applePrice.isEmpty ? "Checks the App Store price before purchase." : "Selects this pack for purchase.")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private struct PackTile: View {
@@ -322,7 +364,7 @@ struct KakaStudioWalletView: View {
         let badge: String?
         let selected: Bool
         let wide: Bool
-        let showPrices: Bool
+        let priceText: String
         @Environment(\.dynamicTypeSize) private var typeSize
 
         var body: some View {
@@ -333,13 +375,13 @@ struct KakaStudioWalletView: View {
                 }
                 if wide && typeSize < .xxLarge {
                     HStack(spacing: 12) {
-                        if showPrices { gem }
+                        gem
                         VStack(alignment: .leading, spacing: 3) {
                             quantity
                             bonuses
                         }
                         Spacer(minLength: 0)
-                        if showPrices { price } else { gem }
+                        price
                     }
                 } else {
                     if typeSize.isAccessibilitySize {
@@ -354,7 +396,7 @@ struct KakaStudioWalletView: View {
                         }
                     }
                     bonuses
-                    if showPrices { price }
+                    price
                 }
             }
             .multilineTextAlignment(wide && typeSize < .xxLarge ? .leading : .center)
@@ -388,52 +430,35 @@ struct KakaStudioWalletView: View {
             }
         }
 
-        @ViewBuilder private var price: some View {
-            if !pack.price.isEmpty {
-                HStack(spacing: 5) {
-                    if selected { KakaGlyph("check", size: 16) }
-                    Text(pack.price).font(.headline)
-                }
-                .foregroundStyle(pack.available ? KakaTheme.accent : KakaTheme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Unavailable").font(.caption).foregroundStyle(KakaTheme.muted)
+        private var price: some View {
+            HStack(spacing: 5) {
+                if selected { KakaGlyph("check", size: 16) }
+                Text(verbatim: priceText).font(selected ? .headline : .subheadline.weight(.semibold))
+                    .monospacedDigit()
             }
+            .foregroundStyle(selected ? KakaTheme.accent : KakaTheme.muted)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var canShowOffer: Bool {
-        section == 0 && destination == nil && scenePhase == .active && !disabled && !awaitingUpdate && packs.contains { $0.available }
-    }
-
-    // Resume an existing window without counting another impression. Only continuous foreground
-    // time in the visible catalog counts towards a new one.
-    private func observeOffer() async {
-        guard let token = store.session?.token else { return }
-        let api = KakaV2API(session: token)
+    private func checkPrice() async {
+        guard let id = checkingID else { return }
+        defer { if checkingID == id { checkingID = nil } }
+        guard let token = store.session?.token, let pack = packs.first(where: { $0.id == id }),
+              paymentsAllowed, !awaitingUpdate, recovery[id] == nil else { return }
         do {
-            let initial = try await api.paySpecialOfferState()
-            guard initial.enabled == true else { offerUntil = nil; return }
-            if let seconds = initial.remainSeconds, seconds > 0 {
-                offerUntil = Date().addingTimeInterval(TimeInterval(seconds))
-                return
-            }
-            offerUntil = nil
-            guard !triggeredOffer, let delay = initial.stayTriggerSeconds, (0...86400).contains(delay) else { return }
-            try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
-            let person = try await api.userInfo()
-            let latest = try await api.paySpecialOfferState()
-            guard !Task.isCancelled, canShowOffer, token == store.session?.token, latest.enabled == true,
-                  latest.remainSeconds == 0, latest.stayTriggerSeconds == delay,
-                  let balance = person.diamondNum, let maxBalance = latest.balanceThreshold, balance < maxBalance,
-                  let level = person.realUserLevel, let maxLevel = latest.levelThreshold, level < maxLevel,
-                  let limit = latest.dailyLimit, let seen = latest.todayPopupCount, seen < limit else { return }
-            triggeredOffer = true
-            let result = try await api.paySpecialOfferTrigger()
-            if let seconds = result.remainSeconds, seconds > 0 {
-                offerUntil = Date().addingTimeInterval(TimeInterval(seconds))
-            }
-        } catch { if !Task.isCancelled { store.expireIfNeeded(error) } }
+            let confirmed = try await KakaCommerce.shared.walletQuote(
+                productID: id, selectionID: pack.selectionID, session: token
+            )
+            guard !Task.isCancelled, store.session?.token == token, checkingID == id,
+                  recovery[id] == nil, !awaitingUpdate, confirmed.productID == id,
+                  let index = packs.firstIndex(where: { $0.selectionID == pack.selectionID }) else { return }
+            packs[index].applePrice = confirmed.price
+            quote = confirmed
+        } catch {
+            guard !Task.isCancelled, store.session?.token == token, checkingID == id else { return }
+            packStatus = "Couldn’t confirm the App Store price. Tap the pack to retry."
+        }
     }
 
     private func updateState(_ result: [String: Any]) {
@@ -441,47 +466,54 @@ struct KakaStudioWalletView: View {
         status = Self.displayStatus[state] ?? ""
     }
 
-    private func reloadBalance() async {
+    private func reloadBalance(updatePurchaseState: Bool = true) async {
+        guard let token = store.session?.token else { return }
         do {
             let value = try await request("wallet")
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, store.session?.token == token else { return }
             guard let amount = value["balance"] as? String else {
                 throw KakaStudioIssue(text: "Wallet unavailable.")
             }
             balance = amount
+            recovery = value["recovery"] as? [String: String] ?? [:]
+            if let quote, recovery[quote.productID] != nil { self.quote = nil }
             walletError = ""
-            updateState(value)
+            if updatePurchaseState { updateState(value) }
         } catch {
-            if !Task.isCancelled { walletError = store.message(error) }
+            if !Task.isCancelled, store.session?.token == token { walletError = store.message(error) }
         }
     }
 
     private func refresh() async {
-        guard !disabled else { return }
+        guard !disabled, let token = store.session?.token else { return }
         updating = true
-        chosenID = nil
+        quote = nil
+        paymentsAllowed = false
+        packs.removeAll()
         packStatus = "Loading recharge packs…"
         defer { updating = false }
         walletError = ""
-        await reloadBalance()
-        guard !Task.isCancelled else { return }
+        async let balanceUpdate: Void = reloadBalance()
         do {
             let catalog = try await request("catalog")
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, store.session?.token == token else { return }
             packs = (catalog["packs"] as? [[String: Any]] ?? []).compactMap(Pack.init)
                 .sorted { $0.diamonds < $1.diamonds }
-            let missing = (catalog["missingAppleProducts"] as? Int ?? 0) > 0
+            paymentsAllowed = catalog["paymentsAllowed"] as? Bool == true
             if packs.isEmpty { packStatus = "There are no diamond packs right now." }
-            else if catalog["paymentsAllowed"] as? Bool == false { packStatus = "Purchases are disabled on this device." }
-            else if packs.allSatisfy({ !$0.available }) { packStatus = "App Store prices unavailable." }
-            else { packStatus = missing ? "Some prices are unavailable." : "" }
+            else if !paymentsAllowed { packStatus = "Purchases are disabled on this device." }
+            else { packStatus = "" }
         } catch {
-            if !Task.isCancelled { packs = []; packStatus = "Recharge packs are unavailable." }
+            if !Task.isCancelled, store.session?.token == token {
+                packs = []
+                packStatus = "Recharge packs are unavailable."
+            }
         }
-        guard !Task.isCancelled else { return }
+        await balanceUpdate
+        guard !Task.isCancelled, store.session?.token == token else { return }
         await reloadRewards()
-        guard !Task.isCancelled else { return }
-        if let value = try? await request("level"), !Task.isCancelled {
+        guard !Task.isCancelled, store.session?.token == token else { return }
+        if let value = try? await request("level"), !Task.isCancelled, store.session?.token == token {
             let name = value.string("levelName")
             let number = Int64(name) ?? value.number("level")
             if !name.isEmpty && Int64(name) == nil { level = name }
@@ -493,7 +525,7 @@ struct KakaStudioWalletView: View {
                 let target = next > (number ?? -1) ? "Level \(next)" : "the next level"
                 level += (level.isEmpty ? "" : " · ") + "\(distance) points to \(target)"
             }
-        } else if !Task.isCancelled {
+        } else if !Task.isCancelled, store.session?.token == token {
             level = "Level unavailable."
         }
         if awaitingUpdate { pollRevision += 1 }
@@ -528,7 +560,7 @@ struct KakaStudioWalletView: View {
         guard !disabled, !awaitingApple, let token = store.session?.token else { return }
         actionInProgress = true
         defer { actionInProgress = false }
-        let busyCopy = ["purchase": "Starting purchase…", "restore": "Checking purchases…", "claimReward": "Claiming reward…"]
+        let busyCopy = ["purchase": "Confirming price and pack details…", "restore": "Checking purchases…", "claimReward": "Claiming reward…"]
         status = busyCopy[operation] ?? ""
         do {
             let response = try await request(operation, data)
@@ -541,11 +573,26 @@ struct KakaStudioWalletView: View {
                     status = coins > 0 ? "Reward claimed · \(coins) coins" : "Reward claimed."
                 }
             } else {
+                if operation == "purchase" { quote = nil }
                 updateState(response)
                 pollRevision += 1
             }
         } catch {
-            if store.session?.token == token { status = store.message(error) }
+            guard store.session?.token == token else { return }
+            if operation == "purchase" {
+                quote = nil
+                if let change = error as? KakaCommerce.WalletPriceChange,
+                   let index = packs.firstIndex(where: { $0.selectionID == change.selectionID }) {
+                    packs[index].applePrice = change.price ?? ""
+                } else {
+                    packs = []
+                }
+                packStatus = store.message(error)
+                status = ""
+                await reloadBalance(updatePurchaseState: false)
+            } else {
+                status = store.message(error)
+            }
         }
     }
 
@@ -558,7 +605,6 @@ struct KakaStudioWalletView: View {
             if disabled { continue }
             await reloadBalance()
             if state == "complete", walletError.isEmpty {
-                offerUntil = nil
                 await refresh()
                 return
             }

@@ -4,11 +4,43 @@ import Foundation
 @preconcurrency import NIMSDK
 #endif
 
+enum VavaContentSafety {
+    private static let restricted = [
+        "casino", "underage", "nudity", "nude", "sexual", "escort", "hookup",
+        "crypto", "betting", "gambling", "lottery", "withdraw", "porn", "adult only"
+    ]
+    private static let contact = ["whatsapp", "telegram", "cashapp", "onlyfans"]
+    private static let solicitation = [
+        "paymentmustbemade", "paymentinadvance", "payinadvance", "payupfront",
+        "sendmoney", "sendpayment", "paymefirst", "prepaymentrequired"
+    ]
+    private static let invisible = CharacterSet(charactersIn: "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}")
+    private static let invalid = CharacterSet.controlCharacters
+        .subtracting(.newlines).subtracting(CharacterSet(charactersIn: "\t")).subtracting(invisible)
+
+    static func warning(for text: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        let folded = text.folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive],
+                                  locale: Locale(identifier: "en_US_POSIX"))
+        let visible = String(String.UnicodeScalarView(folded.unicodeScalars.filter { !invisible.contains($0) }))
+        let compact = visible.filter { $0.isLetter || $0.isNumber }
+        let external = contact.contains(where: compact.contains)
+        if (external || compact.contains("venmo")) && solicitation.contains(where: compact.contains) {
+            return "Remove requests for off-platform payments before sharing."
+        }
+        if external { return "Remove external contact or payment links before sharing." }
+        if visible.rangeOfCharacter(from: invalid) != nil || restricted.contains(where: visible.contains)
+            || visible.range(of: #"\bminors?\b|\badult[\s._-]*only\b"#, options: .regularExpression) != nil {
+            return "Please edit this text to follow the community guidelines."
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class KakaRoomChat {
     static func configureMediaAccess() {
         #if canImport(NIMSDK)
-        // The app reads photos and voice notes through vava-relay, never via an SDK prefetch.
         let config = NIMSDKConfig.shared()
         config.fetchAttachmentAutomaticallyAfterReceiving = false
         config.fetchAttachmentAutomaticallyAfterReceivingInChatroom = false
@@ -148,8 +180,6 @@ final class KakaRoomChat {
         #endif
     }
 
-    // Observe deliveries only while the list is visible. Re-read the filtered conversation
-    // list instead of showing a push payload or changing any conversation's read state.
     static func watchInbox(session: UUID, refresh: @MainActor () async -> Void) async {
         #if canImport(NIMSDK)
         guard let identity = try? await KakaAccountStore.shared.roomMessagingIdentity(session: session),
@@ -386,7 +416,6 @@ final class KakaRoomChat {
         let page: AudiencePage = try await SDKCallback.perform { completion in
             client.getChatroomService().getMemberList(by: query, success: { result in
                 let members: [AudienceMember] = result.memberList.compactMap { value in
-                    // NIM roles 4 and 5 are anonymous and virtual members.
                     guard let member = value as? V2NIMChatroomMember,
                           (0...3).contains(member.memberRole.rawValue), !member.blocked,
                           member.roomId == nil || member.roomId == chatID,
@@ -471,14 +500,6 @@ final class KakaRoomChat {
         #endif
     }
 
-    func approveMessageRate(_ rate: String, session: UUID, visit: UUID) {
-        #if canImport(NIMSDK)
-        guard let channel = direct, channel.visit.session == session, channel.visit.id == visit,
-              channel.rate == rate, !rate.isEmpty else { return }
-        channel.approvedRate = rate
-        #endif
-    }
-
     func performDirect(operation: String, input: [String: Any], session: UUID) async throws -> Data {
         #if canImport(NIMSDK)
         var fields: Set<String> = operation == "directChat.send" ? ["userID", "visit", "text"] : ["userID", "visit"]
@@ -542,7 +563,11 @@ final class KakaRoomChat {
         let session = target.session
         switch operation {
         case "directChat.open":
-            if direct?.visit != target || direct?.membership == nil { try await openDirect(target) }
+            if direct?.visit != target || direct?.membership == nil {
+                try await openDirect(target)
+            } else if let channel = direct, case .host = target.recipient {
+                try await refreshFreeMessaging(channel)
+            }
         case "directChat.snapshot":
             guard direct?.visit == target else { throw KakaAccountStore.Failure.unavailable }
         case "directChat.send":
@@ -561,10 +586,9 @@ final class KakaRoomChat {
         let active = membership.map { auth.isSignedIn(session: session, account: $0.viewer) } ?? false
         let blocked = membership.map { auth.blockedAccounts(session: session).contains($0.account) } ?? false
         if active, !blocked, let channel, let membership { markDirectRead(channel, membership: membership) }
-        return try JSONEncoder().encode(DirectSnapshot(connected: active, canSend: active && !blocked && channel?.eligible == true,
+        return try JSONEncoder().encode(DirectSnapshot(connected: active, canSend: active && !blocked && channel?.eligible == true && channel?.freeMessaging == true,
+                                                       canGift: active && !blocked && channel?.eligible == true && target.recipient != .support,
                                                        blocked: blocked, revision: (channel?.revision ?? 0) + auth.blockRevision,
-                                                       rate: blocked ? nil : channel?.rate,
-                                                       approved: channel?.approvedRate == channel?.rate,
                                                        messages: blocked ? [] : channel?.messages ?? []))
     }
     #endif
@@ -680,7 +704,6 @@ final class KakaRoomChat {
 
     func blockRoomSender(_ source: VavaRoomSender, session: UUID) async throws {
         #if canImport(NIMSDK)
-        // Use the server's sender account from this visit, never a display name or user-entered ID.
         guard let visit, visit.session == session, visit.id == source.visit, visit.serverID == source.roomID,
               let account, account != source.author, Self.isMessageAccount(source.author),
               transcript.contains(where: { $0.id == source.id && $0.author == source.author && !$0.own }) else {
@@ -695,8 +718,6 @@ final class KakaRoomChat {
     static func setBlocked(userID: Int64, blocked: Bool, session: UUID, expectedAccount: String? = nil) async throws {
         #if canImport(NIMSDK)
         if !blocked, let expectedAccount {
-            // Only the authenticated block list supplies a paired account for removal.
-            // A blocked user's public card may already be inaccessible.
             let identity = try await KakaAccountStore.shared.roomMessagingIdentity(session: session)
             guard userID > 0, userID != identity.userID, isMessageAccount(expectedAccount),
                   expectedAccount != identity.account else { throw KakaAccountStore.Failure.invalidInput }
@@ -768,7 +789,6 @@ final class KakaRoomChat {
         let voiceURL: URL?
         let voiceMilliseconds: Int?
         private(set) var privateId: Int64?
-        private(set) var recordId: Int64?
 
         init?(_ source: V2NIMMessage, membership: Membership) {
             guard source.conversationId == membership.conversation,
@@ -818,7 +838,6 @@ final class KakaRoomChat {
                 if !own, let resource = KakaRemoteClient.userID(data["privateId"]), resource > 0,
                    let record = KakaRemoteClient.userID(data["recordId"]), record > 0 {
                     privateId = resource
-                    recordId = record
                     text = "Private media"
                     giftImage = nil
                     giftQuantity = nil
@@ -836,7 +855,7 @@ final class KakaRoomChat {
                 guard !clean.isEmpty, clean.utf8.count <= 240, clean.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
                 let count = KakaRemoteClient.userID(data["giftNum"]) ?? 1
                 guard (1...9_999).contains(count) else { return nil }
-                text = clean
+                text = VavaEnglish.containsHan(clean) ? "Gift" : clean
                 giftQuantity = Int(count)
                 photoURL = nil
                 voiceURL = nil
@@ -862,10 +881,9 @@ final class KakaRoomChat {
     private struct DirectSnapshot: Encodable {
         let connected: Bool
         let canSend: Bool
+        let canGift: Bool
         let blocked: Bool
         let revision: Int
-        let rate: String?
-        let approved: Bool
         let messages: [DirectRecord]
     }
 
@@ -909,8 +927,7 @@ final class KakaRoomChat {
         var messages: [DirectRecord] = []
         var revision = 0
         var eligible = false
-        var rate: String?
-        var approvedRate: String?
+        var freeMessaging = false
         var sending = false
         var markedThrough: String?
 
@@ -926,8 +943,10 @@ final class KakaRoomChat {
             switch target.recipient {
             case .host(let id):
                 person = try await Self.resolvePeer(id, session: target.session)
-                channel.rate = try await messageRate(session: target.session)
-            case .support: person = try await Self.resolveSupport(session: target.session, expectedAccount: target.expectedAccount)
+                try await refreshFreeMessaging(channel)
+            case .support:
+                person = try await Self.resolveSupport(session: target.session, expectedAccount: target.expectedAccount)
+                channel.freeMessaging = true
             }
             try await ChatSignIn.shared.refreshBlocks(session: target.session)
             guard direct === channel, target.expectedAccount == nil || target.expectedAccount == person.account,
@@ -1017,11 +1036,20 @@ final class KakaRoomChat {
         case voice(KakaChatVoiceClip)
     }
 
-    private func messageRate(session: UUID) async throws -> String? {
-        let config = try await KakaV2API(session: session).configSysParams().paidMessageConfig
-        guard config?.isPayMessage == true else { return nil }
-        let price = config?.msgPrice ?? 10
-        return price > 0 ? NSDecimalNumber(decimal: price).stringValue : nil
+    private func refreshFreeMessaging(_ channel: DirectChannel) async throws {
+        let api = KakaV2API(session: channel.visit.session)
+        let settings = try? await api.configSysParams()
+        guard direct === channel, !Task.isCancelled else { throw KakaAccountStore.Failure.unavailable }
+        guard let settings, settings.raw is [String: Any] else {
+            channel.freeMessaging = false
+            return
+        }
+        if let policy = settings.paidMessageConfig {
+            channel.freeMessaging = policy.isPayMessage == false ||
+                (policy.isPayMessage == true && policy.msgPrice == 0)
+        } else {
+            channel.freeMessaging = true
+        }
     }
 
     private func sendDirect(_ outbound: DirectOutbound, channel: DirectChannel) async throws {
@@ -1038,17 +1066,17 @@ final class KakaRoomChat {
             case .photo, .voice: try await ChatSignIn.shared.refreshBlocks(session: session)
             }
             channel.eligible = try await directEligibility(membership, session: session)
+            try await refreshFreeMessaging(channel)
         }
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         try Task.checkCancellation()
         let auth = ChatSignIn.shared
-        guard direct === channel, channel.eligible, auth.isSignedIn(session: session, account: membership.viewer),
+        guard direct === channel, channel.eligible, channel.freeMessaging, auth.isSignedIn(session: session, account: membership.viewer),
               !auth.blockedAccounts(session: session).contains(membership.account) else {
             throw KakaAccountStore.Failure.unavailable
         }
         let parameters = V2NIMSendMessageParams()
         let durability = V2NIMMessageConfig()
-        // Server delivery to an offline recipient is independent of device backup and local history.
         durability.historyEnabled = true
         durability.offlineEnabled = true
         durability.roamingEnabled = true
@@ -1088,44 +1116,15 @@ final class KakaRoomChat {
             mediaFile = file
         }
         defer { if let mediaFile { try? FileManager.default.removeItem(at: mediaFile) } }
-        let api = KakaV2API(session: session)
-        var restoreLegacyCredit = false
-        if case .host(let recipient) = channel.visit.recipient {
-            let rate = try await messageRate(session: session)
-            guard direct === channel, !Task.isCancelled else { throw KakaAccountStore.Failure.unavailable }
-            if rate != channel.rate {
-                channel.rate = rate
-                channel.approvedRate = nil
-            }
-            if let rate {
-                guard channel.approvedRate == rate else { throw KakaAccountStore.Failure.rejected }
-                let charge = try await api.imCost(anchorId: recipient)
-                guard charge.success == true else { throw KakaAccountStore.Failure.rejected }
-                restoreLegacyCredit = charge.Free == true && charge.deductionType == nil
-            }
-        }
-        let accepted: DirectRecord
-        do {
-            guard direct === channel, !Task.isCancelled, auth.isSignedIn(session: session, account: membership.viewer),
-                  !auth.blockedAccounts(session: session).contains(membership.account) else {
-                throw KakaAccountStore.Failure.rejected
-            }
-            accepted = try await SDKCallback.perform(timeout: mediaFile == nil ? 12_000_000_000 : 90_000_000_000) { completion in
-                NIMSDK.shared().v2MessageService.send(message, conversationId: membership.conversation, params: parameters,
-                                                      success: { result in
-                    guard let sent = result.message, let line = DirectRecord(sent, membership: membership), line.own else {
-                        completion(.failure(.network))
-                        return
-                    }
-                    completion(.success(line))
-                }, failure: { _ in completion(.failure(.rejected)) }, progress: nil)
-            }
-        } catch {
-            // A timeout is ambiguous. Never refund a card, diamonds, or a message that might have arrived.
-            if restoreLegacyCredit, (error as? KakaAccountStore.Failure) == .rejected {
-                _ = try? await api.imRestoreFreeUsageLimit(userYxAccid: membership.account)
-            }
-            throw error
+        let accepted: DirectRecord = try await SDKCallback.perform(timeout: mediaFile == nil ? 12_000_000_000 : 90_000_000_000) { completion in
+            NIMSDK.shared().v2MessageService.send(message, conversationId: membership.conversation, params: parameters,
+                                                  success: { result in
+                guard let sent = result.message, let line = DirectRecord(sent, membership: membership), line.own else {
+                    completion(.failure(.network))
+                    return
+                }
+                completion(.success(line))
+            }, failure: { _ in completion(.failure(.rejected)) }, progress: nil)
         }
         _ = try await KakaAccountStore.shared.remoteUserID(session: session)
         guard direct === channel else { throw KakaAccountStore.Failure.unavailable }
@@ -1153,23 +1152,10 @@ final class KakaRoomChat {
         }
     }
 
-    private static let publicSafetyTerms = [
-        "casino", "cashapp", "whatsapp", "telegram", "underage", "nudity", "nude", "sexual",
-        "escort", "minor", "hookup", "crypto", "betting", "gambling", "lottery", "withdraw",
-        "porn", "onlyfans", "adult only",
-    ]
-
     fileprivate static func publicText(_ raw: String, limit: Int) throws -> String {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let forbidden = CharacterSet.controlCharacters.subtracting(.newlines).subtracting(CharacterSet(charactersIn: "\t"))
-        guard (1...limit).contains(text.utf16.count), text.rangeOfCharacter(from: forbidden) == nil else {
-            throw KakaAccountStore.Failure.invalidInput
-        }
-        let plain = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-        let formatControls = CharacterSet(charactersIn: "\u{200B}\u{200C}\u{200D}\u{FEFF}")
-        let visible = plain.unicodeScalars.filter { !formatControls.contains($0) }
-        let searchable = String(String.UnicodeScalarView(visible)).lowercased()
-        guard !publicSafetyTerms.contains(where: searchable.contains) else { throw KakaAccountStore.Failure.rejected }
+        guard (1...limit).contains(text.utf16.count) else { throw KakaAccountStore.Failure.invalidInput }
+        guard VavaContentSafety.warning(for: text) == nil else { throw KakaAccountStore.Failure.rejected }
         return text
     }
 
@@ -1368,7 +1354,6 @@ final class KakaRoomChat {
         _ = try await KakaAccountStore.shared.remoteUserID(session: visit.session)
         try check(lease)
         ingest([row], lease: lease)
-        // Only report a confirmed public room post. Task failures must never resend a message.
         if visit.kind == "voice" || visit.kind == "live" {
             Task {
                 let request = try? (visit.kind == "voice" ? KakaV2Request.taskReportPartyPublicChat(content: text)
@@ -1503,7 +1488,6 @@ fileprivate struct ChatLine: Encodable, Equatable, Sendable {
         self.room = room
         self.author = author
         self.id = id
-        // Only forward an explicit server reference. The SDK client UUID is never a recall token.
         if let ext = message.serverExtension, ext.utf8.count <= 16384,
            let fields = try? KakaRemoteClient.object(Data(ext.utf8)),
            let reference = fields["msgIdServer"] as? String, reference != id,
@@ -1664,7 +1648,6 @@ private final class RoomListener: NSObject, V2NIMChatroomClientListener, V2NIMCh
     }
 }
 
-/// SDK callbacks may finish off-main, arrive after logout, or fail to arrive when offline.
 @MainActor
 private final class SDKCallback<Value: Sendable> {
     private var continuation: CheckedContinuation<Value, Error>?
@@ -1882,7 +1865,6 @@ private final class ChatSignIn {
         }
         switch type {
         case 1040:
-            // Only directed SDK notifications from the verified room sender reach this case.
             guard observer.isVoice, let invitation = data["inviteId"] as? String, !invitation.isEmpty,
                   let seat = KakaRemoteClient.userID(data["seatIndex"]), seat > 0 else { return }
             if let target = data["targetUserId"], KakaRemoteClient.userID(target) != observer.userID { return }
@@ -1944,7 +1926,6 @@ private final class ChatSignIn {
             throw KakaAccountStore.Failure.unavailable
         }
         defer { if owner == session { changingBlocks.remove(account) } }
-        // The V2 service updates both the app blacklist and NIM. Only mirror a confirmed change here.
         let operation = try value ? KakaV2Request.userBlockAdd(yxAccid: account, type: 1)
                                   : KakaV2Request.userBlockRemove(yxAccid: account, type: 1)
         let result = try await KakaAccountStore.shared.call(operation, session: session)

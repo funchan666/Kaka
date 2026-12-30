@@ -2,6 +2,29 @@ import AuthenticationServices
 import CryptoKit
 import SwiftUI
 
+enum VavaEnglish {
+    static let locale = Locale(identifier: "en_US")
+
+    static func containsHan(_ text: String) -> Bool {
+        text.utf8.contains(where: { $0 >= 128 }) && text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+    }
+
+    static func language(code: String, name: String) -> String {
+        if !name.isEmpty && name.utf8.count <= 128 && !containsHan(name) { return name }
+        let base = code.split { $0 == "-" || $0 == "_" }.first.map(String.init) ?? code
+        guard !base.isEmpty, !containsHan(code) else { return "Other" }
+        return locale.localizedString(forLanguageCode: base.lowercased()) ?? code
+    }
+
+    static func label(_ value: String, otherwise: String) -> String {
+        value.isEmpty || containsHan(value) ? otherwise : value
+    }
+
+    static func gift(_ name: String, id: Int64) -> String {
+        containsHan(name) ? "Gift #\(id)" : name
+    }
+}
+
 struct KakaNativeApp: View {
     @ObservedObject var store: KakaNativeStore
 
@@ -12,6 +35,25 @@ struct KakaNativeApp: View {
                 if store.restoring || store.startupError != nil {
                     KakaStartupView(error: store.restoring ? nil : store.startupError) {
                         Task { await store.restore() }
+                    }
+                } else if store.pendingAdultConfirmation != nil {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text("Vava is for adults").font(.title.bold())
+                            Text("You must be 18 or older to use Vava. If you’re younger, sign out.")
+                            if let error = store.error { Text(error).foregroundStyle(KakaTheme.liveAccent) }
+                            KakaStudioButton(title: "I’m 18 or older", emphasis: true) {
+                                Task { await store.resolveAdultConfirmation(accepted: true) }
+                            }
+                            KakaStudioButton(title: "Sign out") {
+                                Task { await store.resolveAdultConfirmation(accepted: false) }
+                            }
+                            if store.busy { KakaRhythmProgress(title: "Please wait…") }
+                        }
+                        .disabled(store.busy)
+                        .foregroundStyle(KakaTheme.ink)
+                        .frame(maxWidth: 480, alignment: .leading)
+                        .padding(24)
                     }
                 } else if let session = store.session {
                     KakaWorkspaceView()
@@ -73,7 +115,6 @@ struct KakaNativePane<Content: View>: View {
                 }
             }
         }
-        // System safe areas handle edge hardware. Account for wider obstructions only when they still overlap the pane.
         for region in geometry.reservedRegions(kind: .occlusion, layoutDirectionBehavior: .fixed) where region.isActive {
             let cut = pane.intersection(region.frame)
             guard !cut.isNull, !cut.isEmpty, cut.width >= pane.width * 0.6 else { continue }
@@ -171,7 +212,6 @@ private struct KakaWorkspaceView: View {
             .allowsHitTesting(!store.studioOpen)
             .overlay {
                 if store.studioVisited {
-                    // Keep the editor mounted so minimizing never drops an unsaved bar.
                     VStack(spacing: 0) {
                         HStack(spacing: 12) {
                             if viewport.size.width >= 324 && !textSize.isAccessibilitySize {
@@ -296,7 +336,6 @@ private struct KakaWorkspaceView: View {
             case .message(let account):
                 let recipient = try await KakaRoomChat.inboxRecipient(for: account, session: session)
                 guard pushRouteIsCurrent(tap, session: session) else { return }
-                // Keep an open room or profile in place underneath the conversation.
                 if store.route == nil { store.select(.messages) }
                 pushedChat = recipient
             case .room(let id, let voice):
@@ -494,7 +533,6 @@ private struct KakaStartupView: View {
                 }
             } else {
                 GeometryReader { geometry in
-                    // Match the safe-area constraints in VavaLaunch.storyboard.
                     let width = min(180, geometry.size.width * 0.54, geometry.size.height * 0.6)
                     VStack(spacing: width / 12) {
                         VavaBubbles(width: width)
@@ -618,7 +656,6 @@ private struct KakaEntryView: View {
         .fullScreenCover(item: $loginPage) { KakaWebReader(initial: $0) }
     }
 
-    // The eyes sit one third down the portrait. Retain that point when the crop becomes wide.
     private enum StreetFocus: AlignmentID {
         static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height * 0.33 }
     }
@@ -698,7 +735,7 @@ private struct KakaEntryView: View {
                     .frame(height: min(actionHeight, 68))
                     .clipShape(Capsule())
                     .disabled(!accepted || submitting)
-                    .accessibilityHint(accepted ? "" : "Accept the terms above to sign in.")
+                    .accessibilityHint(accepted ? "" : "Confirm you’re 18 or older and accept the terms above.")
 
                 Button {
                     store.error = nil
@@ -755,7 +792,7 @@ private struct KakaEntryView: View {
                         submitEmail()
                     } else {
                         field = nil
-                        store.error = "Accept the Terms of Use and Privacy Policy to sign in."
+                        store.error = "Confirm you’re 18 or older and accept the terms to sign in."
                     }
                 }
                 .padding(16)
@@ -869,7 +906,7 @@ private struct KakaEntryView: View {
             }
             .buttonStyle(KakaPressStyle())
             .disabled(submitting)
-            .accessibilityLabel("Accept the Terms of Use and Privacy Policy")
+            .accessibilityLabel("Confirm you’re 18 or older and accept the Terms of Use and Privacy Policy")
             .accessibilityValue(accepted ? "Checked" : "Unchecked")
             .accessibilityAddTraits(accepted ? .isSelected : [])
             Text(agreement(terms: terms, privacy: privacy))
@@ -894,7 +931,7 @@ private struct KakaEntryView: View {
         var privacyLink = AttributedString(KakaWebPage.privacy.title)
         privacyLink.link = privacy
         privacyLink.swiftUI.underlineStyle = .single
-        var text = AttributedString("I accept the ")
+        var text = AttributedString("I’m 18 or older and accept the ")
         text.append(termsLink)
         text.append(AttributedString(" and "))
         text.append(privacyLink)

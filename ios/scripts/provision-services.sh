@@ -1,5 +1,4 @@
 #!/bin/sh
-# Xcode runs this before code signing. Only public bootstrap values belong in the app.
 set +x
 set -eu
 umask 077
@@ -11,12 +10,10 @@ case "$resources" in
     *) echo "error: Expected the Kaka app resources directory." >&2; exit 1 ;;
 esac
 
-# Clear stale outputs before validating the online bootstrap.
 /bin/rm -f "$resources/KakaVerse.key" "$resources/KakaService.private.json"
 if [ ! -f "$source_path" ]; then
     exit 0
 fi
-# Never copy the source file wholesale. Older configurations contained gateway secrets.
 relay="$(/usr/bin/plutil -extract relayURL raw -expect string -o - "$source_path")"
 public_key="$(/usr/bin/plutil -extract publishableKey raw -expect string -o - "$source_path")"
 scope="$(/usr/bin/plutil -extract scope raw -expect string -o - "$source_path")"

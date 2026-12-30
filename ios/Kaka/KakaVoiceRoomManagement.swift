@@ -131,7 +131,6 @@ struct KakaVoiceManagementContext: Equatable {
         let total = KakaRemoteClient.userID(result["totalNum"]) ?? 0
         let index = KakaRemoteClient.userID(result["myIndex"]) ?? -1
         let end = offset + rows.count
-        // myIndex is one-based within this page. Use raw row counts before excluding video seats.
         return QueuePage(requests: rows.filter { KakaRemoteClient.userID($0["seatType"]) == 2 }.compactMap(SeatRequest.init),
                          firstUser: KakaRemoteClient.userID(rows.first?["userId"]),
                          myIndex: index > 0 && index <= Int64(rows.count) ? Int(index) : nil,
@@ -655,7 +654,6 @@ extension KakaVoiceManagementContext {
         guard current.members.contains(where: { $0.id == candidate.id }) else { throw InvitationUnavailable() }
         guard let room = state(in: store) else { throw CancellationError() }
         guard entered.sameRoom(as: room) else { throw Failure.layoutChanged }
-        // The recommendation list only carries a user ID. Resolve the actual NIM account before sending.
         let value = try await store.request("voice.management.role", ["roomId": roomID, "userId": candidate.id])
         guard let card = value as? [String: Any], KakaRemoteClient.userID(card["userId"]) == candidate.id,
               let account = card["yxAccid"] as? String, !account.isEmpty,

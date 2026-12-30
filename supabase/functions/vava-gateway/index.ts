@@ -1,4 +1,3 @@
-// Only the iOS opiV2 contract is accepted. Never log request bodies, headers or upstream errors.
 type Names = Record<string, string>
 type Tenant = {
   appId: string
@@ -63,6 +62,10 @@ async function contract() {
       headers.length !== new Set(headers).size ||
       ["deviceNo", "appVersion", "language", "refreshToken", "pushToken"].some(k => !tenant.headers[k]) ||
       routes.available.some(path => !path.startsWith("/_v2/") || !routes.paths[path])) throw Error("routes")
+  routes.available = routes.available.filter(path =>
+    !path.startsWith("/_v2/pay/special-offer/") &&
+    path !== "/_v2/agent/getAgentUserList" && path !== "/_v2/vip/firstPurchase/popup"
+  )
   const fields = new Map([...Object.entries(a), ...Object.entries(b)])
   const originals = new Map<string, string>()
   for (const [name, alias] of fields) {
@@ -75,12 +78,9 @@ async function contract() {
   return { tenant, routes, fields, originals, key, algorithm }
 }
 
-// Deployment configuration only. Responses and session data never enter this object.
 const configuration = contract().catch(() => null)
 type Contract = Awaited<ReturnType<typeof contract>>
 
-// Change just the JSON key tokens. Re-serializing parsed JS numbers loses Int64 IDs
-// and precise decimal values. JSON embedded inside strings (e.g. receipts) stays opaque.
 function rename(text: string, names: Map<string, string>, strict: boolean): string {
   JSON.parse(text)
   return text.replace(/"(?:[^"\\]|\\.)*"(\s*:)?/g, (token: string, colon?: string) => {
@@ -114,7 +114,6 @@ async function decrypt(hex: string, context: Contract) {
   return rename(decoder.decode(data), context.originals, false)
 }
 
-// Extract the JSON value without re-encoding numeric identifiers in plaintext responses.
 function fieldRange(text: string, field: string): [number, number] | null {
   let depth = 0
   let start = -1
@@ -141,7 +140,7 @@ async function decodeResult(text: string, result: unknown, context: Contract) {
   if (typeof result !== "string") return rename(rawResult(text), context.originals, false)
   if (result.length % 32 === 0 && /^[\da-f]+$/i.test(result)) return await decrypt(result, context)
   if (/^\s*[\[{]/.test(result)) {
-    try { return rename(result, context.originals, false) } catch { /* ordinary text */ }
+    try { return rename(result, context.originals, false) } catch {}
   }
   return JSON.stringify(result)
 }
@@ -224,7 +223,6 @@ async function relay(input: Input, context: Contract) {
     return fail(400)
   }
 
-  // No retry or redirect. Only the upstream service decides whether a purchase was credited.
   const response = await fetch(url, {
     method: get ? "GET" : "POST", headers, body, redirect: "error",
     signal: AbortSignal.timeout(22000),
@@ -241,8 +239,6 @@ async function relay(input: Input, context: Contract) {
   if (code !== 0) return new Response(JSON.stringify({ code }), { headers: responseHeaders })
   let result = await decodeResult(text, envelope.result, context)
   if (input.path === open && input.clientRuntimeOnly === true) {
-    // Keep renewal fields and long IDs byte-for-byte. Only the SDK configuration is needed on iOS.
-    // The relay and older binaries still consume the original runtime response.
     const range = fieldRange(result, "runtimeConfig")
     if (!range) return fail(502)
     const [start, end] = range

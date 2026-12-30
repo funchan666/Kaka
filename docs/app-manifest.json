@@ -8,16 +8,6 @@
   ],
   "minimum_ios": "15.1",
   "toolchain_notes": "Xcode 27.1 / iOS 27.1 SDK, UIKit window lifecycle, CocoaPods 1.16.2, Agora RTC 4.5.0, NIMSDK 10.9.10",
-  "codex": {
-    "register_project_folders": false,
-    "create_thread_per_app": false,
-    "environment": "local"
-  },
-  "github": {
-    "owner": null,
-    "visibility": null,
-    "default_branch": null
-  },
   "delivery_mode": "local-ui-with-remote-business",
   "iap_mode": "storekit-server-confirmed",
   "bundle_id_prefix": "studio.vavabeautiful",
@@ -66,10 +56,10 @@
       ],
       "tab_labels": [
         "Live",
-        "Voice",
+        "Party",
         "Moments",
         "Messages",
-        "Profile"
+        "Me"
       ],
       "home_primary_task": "按地区与分类浏览直播，点封面直接进房",
       "community_content_location": "底栏动态、个人页社区和语音房活动",
@@ -126,12 +116,7 @@
       ],
       "theme_mapping": "将房间、押韵和即兴练习中的灵感带入个人写词面板。",
       "bundle_id": "studio.vavabeautiful.friends",
-      "iap_sku_prefix": null,
-      "iap_products": [],
-      "requirements_file": "docs/DEVELOPMENT_REQUIREMENTS.md",
-      "provided_iap_products": [],
-      "additional_iap_products": [],
-      "iap_price_plan": {}
+      "requirements_file": "docs/DEVELOPMENT_REQUIREMENTS.md"
     }
   ]
 }

@@ -15,5 +15,5 @@
 | --- | --- |
 | [页头、浏览器标签和主屏幕图标](public/media/vava.png) | [Vava 图标原图](../assets/brand/vava-logo-original.png) |
 | [首页合影](public/media/friends.webp) | [原版 WelcomeFriends](../assets/brand/archive/WelcomeFriends.jpg) |
-| [语音房配图](public/media/room.webp) | [耳机与朋友](../ios/Kaka/Images.xcassets/HostConversation.imageset/entry-reunion.jpg) |
-| [写词配图](public/media/writing.webp) | [共同创作](../ios/Kaka/Images.xcassets/WritingSession.imageset/entry-writing-table.jpg) |
+| [语音房配图](public/media/room.webp) | [耳机与朋友](../assets/brand/entry-reunion-original.png) |
+| [写词配图](public/media/writing.webp) | [共同创作](../assets/brand/entry-writing-table-original.png) |

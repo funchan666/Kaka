@@ -2,7 +2,13 @@ import CoreFoundation
 import CryptoKit
 import Foundation
 
-/// Sends the original V2 contract to the gateway. The account actor owns all session state.
+extension KakaV2Path {
+    static func permitsRewardTask(_ code: String) -> Bool {
+        let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return !normalized.isEmpty && normalized != "T-L01"
+    }
+}
+
 struct KakaRemoteClient: Sendable {
     enum Fault: Error {
         case configuration
@@ -20,7 +26,6 @@ struct KakaRemoteClient: Sendable {
     struct Configuration: Decodable, Sendable {
         let relayURL: URL
         let publishableKey: String
-        // Stable tenant identity keeps existing sessions, drafts and unfinished purchases isolated.
         let scope: String
 
         static let current: Configuration? = try? load()
@@ -78,9 +83,6 @@ struct KakaRemoteClient: Sendable {
 
     struct Runtime: Sendable {
         let service: Service
-        #if DEBUG
-        let reviewCatalog: Bool
-        #endif
         let rtcAppID: String
         let messagingAppKey: String?
         let messagingNoticeAccount: String?
@@ -88,9 +90,6 @@ struct KakaRemoteClient: Sendable {
 
         init(startup: [String: Any], scope: String) throws {
             service = try Service(startup["_service"], scope: scope)
-            #if DEBUG
-            reviewCatalog = KakaRemoteClient.userID(startup["targetFlag"]) == 0
-            #endif
             guard let plan = startup["runtimeConfig"] as? [String: Any],
                   let rtc = plan["rtcAppId"] as? String, !rtc.isEmpty,
                   let im = plan["imAppKey"] as? String, !im.isEmpty,
@@ -192,7 +191,7 @@ struct KakaRemoteClient: Sendable {
 
     enum Transfer: Sendable {
         case verse(KakaGroqVerse)
-        case upload(Data, suffix: String, contentType: String, account: Int64)
+        case uploadPhoto(Data, account: Int64)
         case presence(roomID: Int64)
         case grant
     }
@@ -236,10 +235,11 @@ struct KakaRemoteClient: Sendable {
             guard verse.isValid else { throw Fault.invalidBody }
             fields.merge(verse.options) { original, _ in original }
             request = try transferRequest("verse", fields: fields, timeout: 60)
-        case let .upload(data, suffix, contentType, account):
+        case let .uploadPhoto(data, account):
+            guard data.starts(with: [0xff, 0xd8, 0xff]) else { throw Fault.invalidBody }
             fields["account"] = String(account)
-            fields["suffix"] = suffix
-            fields["contentType"] = contentType
+            fields["suffix"] = "jpg"
+            fields["contentType"] = "image/jpeg"
             request = try transferRequest("upload", fields: fields, file: data, timeout: 120)
         case .presence(let roomID):
             guard roomID > 0 else { throw Fault.invalidBody }
@@ -310,7 +310,9 @@ struct KakaRemoteClient: Sendable {
                  pushToken: String? = nil) async throws -> Data {
         guard let route = KakaV2Path(rawValue: path),
               let payload = try? Self.object(body), route.accepts(payload) else { throw Fault.invalidBody }
-        // Preserve Int64 query values across the JavaScript relay. POST bodies stay byte-for-byte JSON.
+        if route == .taskClaim, !KakaV2Path.permitsRewardTask(payload["taskCode"] as? String ?? "") {
+            throw Fault.invalidBody
+        }
         let wire = route.method == "GET" ? try Self.json(payload.mapValues { String(describing: $0) }) : body
         var input = try context()
         input["path"] = path
@@ -321,7 +323,6 @@ struct KakaRemoteClient: Sendable {
             input["clientRuntimeOnly"] = true
         case .authAppleLogin, .authEmailLogin, .authTokenRefresh, .configEntry: break
         default:
-            // publicChatroomId also belongs to the current authenticated session.
             guard let bearer, !bearer.isEmpty else { throw Fault.invalidBody }
             input["bearer"] = bearer
         }
@@ -387,8 +388,6 @@ struct KakaRemoteClient: Sendable {
             url.user == nil && url.password == nil && url.fragment == nil
     }
 
-    // A dropped handshake can happen as the network comes back on launch. Only
-    // retry setup for reads. Never retry transactions or downgrade TLS validation.
     private func retryConnection<T>(_ operation: () async throws -> T) async throws -> T {
         do { return try await operation() }
         catch let error as URLError where [.secureConnectionFailed, .cannotConnectToHost,
@@ -431,7 +430,6 @@ struct KakaRemoteClient: Sendable {
     }
 }
 
-/// Never follow server redirects with credentials or user content.
 private final class RejectRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {

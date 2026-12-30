@@ -2,7 +2,6 @@ import AVFoundation
 import Combine
 import SwiftUI
 
-/// A performance reads a snapshot. Changing speed or looping never rewrites the draft.
 @MainActor
 struct KakaSoloRehearsal: View {
     @Environment(\.scenePhase) private var scene

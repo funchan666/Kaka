@@ -26,7 +26,6 @@ struct KakaInbox: View {
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
-    // The workspace keeps visited tabs mounted, including while a room covers the dock.
     private var visible: Bool {
         store.tab == .messages && store.route == nil && !store.hasOpenSheet
             && !showingPeople && !showingFreestyle && selected == nil && safetyConversation == nil && scenePhase == .active
@@ -406,8 +405,6 @@ struct KakaInbox: View {
         .disabled(opening != nil)
     }
 
-    // V2 returns three ordered sources. A missing optional list must never hide
-    // conversations, and spending or call history never belongs in a profile chip.
     private func loadSuggestions() async {
         guard let token = store.session?.token, visible else { return }
         async let online = try? store.withAPI { try await $0.userFollowAnchorsOnline() }
@@ -465,8 +462,6 @@ struct KakaInbox: View {
         feedback = ""
         defer { if requestID == id { requestID = nil } }
         do {
-            // Rebuild already visible pages together. Returning from a chat must not
-            // remove the page containing that chat or reset the current search.
             let pageCount = offset == 0 ? max(1, visitedOffsets.count) : 1
             var seen = offset == 0 ? Set<Int64>() : visitedOffsets
             var result = offset == 0 ? [] : rows
@@ -561,8 +556,6 @@ private struct VavaConversationSafety: View {
                 }
                 .modifier(VavaSheetPresentation(height: 276))
             } else {
-                // An unknown correspondent may have no public creator profile. Keep
-                // the confirmed P2P account usable even if opening that chat failed.
                 let hostID = recipient?.hostID
                 let support = recipient != nil && hostID == nil
                 let blocked = hostID.map { store.blockedMemberIDs.contains($0) } ?? false
@@ -614,7 +607,6 @@ struct VavaReportDetails: View {
     }
 }
 
-// Keep a full touch target even where a message only needs a quiet trailing glyph.
 struct VavaSafetyTrigger: View {
     enum Placement { case row, inline, toolbar, profile }
 
@@ -671,7 +663,6 @@ struct VavaSafetyButton: View {
     @State private var didBlock = false
 
     var body: some View {
-        // Content with no author ID is reportable by reference, never blockable.
         if let viewer = store.session?.userID, userID != viewer,
            userID.map({ $0 > 0 }) ?? (context?.isEmpty == false) {
             let canBlock = userID.map { !store.blockedMemberIDs.contains($0) } ?? false
@@ -703,7 +694,6 @@ struct VavaSafetyButton: View {
             let panel = VavaMemberSafety(userID: userID, name: target, account: account,
                                          context: context, allowsBlock: canBlock, roomID: roomID,
                                          subject: subject, portrait: portrait, preview: preview) { didBlock = true }
-            // Active room and direct chat views end their connection on disappearance.
             if roomID != nil || subject == "message" || subject == "conversation" {
                 trigger.sheet(isPresented: $presenting, onDismiss: didDismiss) { panel }
             } else {
@@ -753,7 +743,6 @@ struct VavaMemberSafety: View {
     private var page: Step { step == .options && !allowsBlock ? .report : step }
     private var reportTitle: String { generalFeedback ? "Send feedback" : "Report \(sender == nil ? subject : "message")" }
     private var blockTitle: String { subject == "room" ? "Block host" : "Block account" }
-    // Only the original reference and the user's note belong in the report payload.
     private var reportPreview: String? {
         guard let text = (sender?.preview ?? preview)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else { return nil }

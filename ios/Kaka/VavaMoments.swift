@@ -74,7 +74,6 @@ private struct MomentPage {
     let cursor: Int64?
 }
 
-// Posts, comments and replies all carry their own id alongside the author's userId.
 private struct MomentAuthor: Identifiable {
     let member: KakaNativeHost
     let isHost: Bool
@@ -90,11 +89,12 @@ private struct MomentAuthor: Identifiable {
 }
 
 private struct Moment: Identifiable {
+    private static let excludedPostID: Int64 = 325749
+
     let id: Int64
     var data: KakaMemberFields
     var author: Int64? { KakaRoomFields.id(data, keys: ["userId"]) }
     var name: String { data.string("nickname").isEmpty ? "Vava member" : data.string("nickname") }
-    // The feed contract uses appId, not the author's userType, to restrict interaction.
     var isOfficial: Bool { data.string("appId") == "0" }
     var liked: Bool { data.flag("likeFlag") }
     var likeCount: Int64 { max(0, data.number("likeNum") ?? 0) }
@@ -110,7 +110,8 @@ private struct Moment: Identifiable {
     var partyID: Int64? { data.number("partyRoomId") }
 
     init?(_ fields: KakaMemberFields) {
-        guard let id = KakaRoomFields.id(fields, keys: ["id"]) else { return nil }
+        guard let id = KakaRoomFields.id(fields, keys: ["id"]), id != Self.excludedPostID,
+              VavaContentSafety.warning(for: fields.string("title") + " " + fields.string("textContent")) == nil else { return nil }
         self.id = id
         data = fields
     }
@@ -139,8 +140,6 @@ final class MomentTimeline: ObservableObject {
     private var backFilter: MomentFilter = .feed
     private let pageSize = 20
 
-    // The profile already requested this host's card for room availability.
-    // Keep its posts separate from the selected tab, feed cursor and draft.
     func showHostPosts(_ card: KakaV2API.AnchorDetailResult, author: Int64, excluding ids: Set<Int64>) {
         blocked = ids
         var seen = Set<Int64>()
@@ -171,7 +170,6 @@ final class MomentTimeline: ObservableObject {
 
     func back() { select(backFilter) }
 
-    // A tab change invalidates the previous request, including a slow pull-to-refresh.
     func load(_ store: KakaNativeStore, next: Bool = false) async {
         guard let session = store.session, !next || (more && !loading) else { return }
         let id = UUID()
@@ -194,7 +192,6 @@ final class MomentTimeline: ObservableObject {
             let localFilter = scope.usesFeed && scope != .feed
             let size = localFilter ? 50 : pageSize
             var seen = next ? Set(posts.map(\.id)) : Set<Int64>()
-            // Bound the work for sparse filters. A filtered-out page is not the end of the feed.
             for attempt in 0..<3 {
                 let start = after
                 let slice = try await store.withAPI { api in
@@ -207,7 +204,7 @@ final class MomentTimeline: ObservableObject {
                 }
                 let hasNext: Bool
                 if case .author(_, _, true) = scope {
-                    hasNext = false // The anchor card returns one collection without a paging parameter.
+                    hasNext = false
                 } else if scope.usesFeed {
                     hasNext = slice.rows.count == size && (slice.cursor ?? 0) > 0 && slice.cursor != start
                 } else {
@@ -217,7 +214,6 @@ final class MomentTimeline: ObservableObject {
                     after = slice.cursor
                     continue
                 }
-                // A like may finish while switching from Feed to Members or refreshing either list.
                 for index in visible.indices where !visible[index].isOfficial {
                     if let liked = likesDuringLoad[visible[index].id], visible[index].liked != liked {
                         visible[index].toggleLike()
@@ -419,7 +415,6 @@ struct VavaMoments: View {
         .foregroundStyle(KakaTheme.ink)
         .task(id: timeline.filter) {
             timeline.applyBlocks(store.blockedMemberIDs)
-            // A full-screen thread can temporarily remove the feed from the view hierarchy.
             if timeline.posts.isEmpty { await timeline.load(store) }
         }
         .onChange(of: store.blockedMemberIDs) { ids in
@@ -562,7 +557,6 @@ struct VavaMoments: View {
         }
         .padding(.top, 12).padding(.bottom, 5)
         .background {
-            // Fill the gaps without putting a tap gesture around the other controls.
             Button { selected = MomentDestination(post: post) } label: {
                 KakaTheme.surface.contentShape(Rectangle())
             }
@@ -722,11 +716,11 @@ private extension Dictionary where Key == String, Value == Any {
     var momentDate: String {
         guard let ms = number("createTime"), ms > 0 else { return string("createTime") }
         let date = Date(timeIntervalSince1970: Double(ms) / 1000)
-        if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
+        if Calendar.current.isDateInToday(date) { return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: VavaEnglish.locale)) }
         if Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year) {
-            return date.formatted(.dateTime.month(.abbreviated).day())
+            return date.formatted(.dateTime.month(.abbreviated).day().locale(VavaEnglish.locale))
         }
-        return date.formatted(date: .abbreviated, time: .omitted)
+        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: VavaEnglish.locale))
     }
 }
 
@@ -879,7 +873,6 @@ private struct MomentActions: View {
     }
 }
 
-// Keep the footprint stable as relay requests finish. Only the thread opens the full album.
 private struct MomentPreview: View {
     let urls: [URL]
 
@@ -974,7 +967,6 @@ private struct MomentGallery: View {
     }
 }
 
-// Kept in the account-scoped tab while the sheet is closed. Never auto-post a draft.
 private struct MomentDraft {
     enum Audience: Int, CaseIterable {
         case everyone = 1, friends = 3, onlyMe = 2
@@ -1185,7 +1177,6 @@ private struct MomentComposer: View {
                 let image = try await KakaAvatarUpload.image(from: provider, square: false)
                 let url = try await uploader.uploadRoomCover(image, session: token)
                 guard store.session?.token == token else { return }
-                // Success here means queued, not approved. Creation is the final moderation check.
                 let check = try await store.withAPI { try await $0.momentsImgCheck(imgUrls: [url]) }
                 guard check.success == true else { throw KakaAccountStore.Failure.rejected }
                 if !draft.photos.contains(url) { draft.photos.append(url) }
@@ -1197,6 +1188,7 @@ private struct MomentComposer: View {
 
     private func publish() async {
         guard canPost, let token = store.session?.token else { return }
+        if let warning = VavaContentSafety.warning(for: draft.trimmed) { feedback = warning; return }
         focused = false
         working = "Posting…"
         recommendation = nil
@@ -1248,7 +1240,8 @@ private struct MomentComment: Identifiable {
     }
 
     init?(_ fields: KakaMemberFields) {
-        guard let id = fields.number("id"), id > 0 else { return nil }
+        guard let id = fields.number("id"), id > 0,
+              VavaContentSafety.warning(for: fields.string("commentContent")) == nil else { return nil }
         self.id = id
         data = fields
     }
@@ -1295,7 +1288,6 @@ private struct MomentThread: View {
         VavaSheetFrame(scrolls: false, maxWidth: 620, spacing: 0) {
             EmptyView()
         } content: {
-            // Keep the composer and scroll view inside the same usable pane on either display.
             ScrollViewReader { reader in
                 GeometryReader { viewport in
                     let pin = viewport.size.height >= 400 && textSize < .xxLarge
@@ -1669,7 +1661,6 @@ private struct MomentThread: View {
             guard let rows = result.rows else { throw KakaAccountStore.Failure.rejected }
             let entries = rows.compactMap { $0.raw as? KakaMemberFields }.compactMap(MomentComment.init)
                 .filter { ($0.data.number("parentCommentId") ?? 0) <= 0 }
-            // The service's total is per page. Only the feed supplies the post-wide count.
             let full = rows.count == size
             switch request {
             case .initial, .sent(parentPage: nil):
@@ -1680,7 +1671,6 @@ private struct MomentThread: View {
                 more = full && entries.contains { !existing.contains($0.id) }
                 pages.append(entries)
             case .sent:
-                // Replies are nested under the parent. Keep other loaded pages and the scroll position.
                 if pages.indices.contains(target - 1) {
                     pages[target - 1] = entries
                     if target == pages.count { more = full }
@@ -1707,6 +1697,7 @@ private struct MomentThread: View {
             return
         }
         let message = content
+        if let warning = VavaContentSafety.warning(for: message) { writeError = warning; return }
         writing = true
         writeError = ""
         do {

@@ -58,7 +58,6 @@ final class KakaRealtimeMedia: ObservableObject {
         let opponentScore: Int64?
         let countdownEndsAtUptime: TimeInterval?
 
-        // The server chooses both hosts. Scores and timing are optional presentation data.
         static func current(roomID: Int64, hostID: Int64, channel: String, session: UUID) async throws -> Self? {
             let data = try await KakaAccountStore.shared.call(path: "/_v2/discover/live/pk/detail",
                 body: try KakaRemoteClient.json(["roomId": roomID]), session: session)
@@ -361,8 +360,6 @@ final class KakaRealtimeMedia: ObservableObject {
               connected, let engine else { throw Failure.invalidRoom }
         guard blockedMembers != ids else { return }
         if admission.mode == .voice {
-            // Party credentials use the member's userId as the RTC uid. Keep the
-            // exclusion list independent of the listener's global mute switch.
             let excluded = ids.compactMap { id -> NSNumber? in
                 guard let uid = UInt32(exactly: id), uid > 0, UInt(uid) != admission.listener else { return nil }
                 return NSNumber(value: uid)
@@ -577,8 +574,6 @@ final class KakaRealtimeMedia: ObservableObject {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         if let departedRoom, departedRoom.mode == .voice, outstandingWrite != nil || awaitingLayout {
-            // A seat change already sent to the server may complete after the user leaves.
-            // Settle that write before reporting the final seat in the exit.
             try? await outstandingWrite?.value
             if let result = try? await party("seat/list", fields: ["roomId": departedRoom.roomID], admission: departedRoom),
                let exit = pendingExit, exit.roomID == departedRoom.roomID, exit.session == departedRoom.session {
@@ -1045,7 +1040,6 @@ final class KakaRealtimeMedia: ObservableObject {
                             renewHeartbeat(room, attempt: attempt, replacing: current)
                         }
                     } catch {
-                        // A completed handover deliberately closes the previous receive.
                         guard socket === current else { continue }
                         throw error
                     }
@@ -1079,7 +1073,6 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func renewHeartbeat(_ room: Admission, attempt: UUID, replacing current: URLSessionWebSocketTask) {
-        // Keep answering the live relay until the next worker has sent a room heartbeat.
         presenceRenewal = Task { [weak self] in
             guard let self, self.lease == attempt, self.socket === current, !Task.isCancelled else { return }
             do {
@@ -1094,7 +1087,6 @@ final class KakaRealtimeMedia: ObservableObject {
             } catch KakaAccountStore.Failure.sessionChanged {
                 if lease == attempt, socket === current { closeHeartbeat() }
             } catch {
-                // Retry on the next renewal pulse only while the current connection is healthy.
                 if lease == attempt, socket === current { presenceRenewal = nil }
             }
         }
@@ -1241,14 +1233,12 @@ final class KakaRealtimeMedia: ObservableObject {
         if duelConnection != nil && (!currentStream || timedOut) { disconnectOpponent() }
         if duel != target { duel = target }
         guard duelConnection == nil, duelDeparture == nil else { return }
-        // The PK remains visible during a secondary stream retry. Never rejoin the main channel here.
         do {
             let token = try await opponentToken(target, room: room)
             try verify(attempt)
             guard duel == target, connected, duelConnection == nil else { return }
             try attachDuel(target, token: token, room: room, attempt: attempt)
         } catch {
-            // A failed viewer credential or join can be retried on the next confirmed snapshot.
             return
         }
     }
@@ -1259,7 +1249,6 @@ final class KakaRealtimeMedia: ObservableObject {
             credentials = try await service("/_v2/discover/live/rtc/token", fields: ["roomId": id], session: room.session)
             guard text(credentials, "channelId") == target.channel else { throw Failure.invalidRoom }
         } else {
-            // Only a channel-independent token can be used without the opponent's room ID.
             credentials = try await service("/_v2/discover/rtc/user-token", session: room.session)
             guard text(credentials, "channelId").isEmpty else { throw Failure.invalidRoom }
         }
@@ -1368,7 +1357,6 @@ final class KakaRealtimeMedia: ObservableObject {
     }
 
     private func updateDuelVideoVisibility() {
-        // Render under the avatar until Agora confirms the first displayed frame.
         guard let duelFrame, duelConnection != nil, duel != nil else {
             duelVideoView.isHidden = true
             return

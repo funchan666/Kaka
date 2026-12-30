@@ -106,14 +106,15 @@ enum KakaServiceBridge {
     static func perform(operation: String, input: [String: Any], session: UUID) async throws -> Data {
         if commerceOperations.contains(operation) {
             let productID = input["productID"] as? String
+            let quote = (input["quote"] as? String).flatMap { UUID(uuidString: $0) }
             if operation == "commerce.purchase" {
-                guard input.count == 1, let productID, !productID.isEmpty, productID.utf8.count <= 180 else {
+                guard input.count == 2, quote != nil, let productID, !productID.isEmpty, productID.utf8.count <= 255 else {
                     throw KakaAccountStore.Failure.invalidInput
                 }
             } else if !input.isEmpty {
                 throw KakaAccountStore.Failure.invalidInput
             }
-            return try await KakaCommerce.shared.perform(operation, productID: productID, session: session)
+            return try await KakaCommerce.shared.perform(operation, productID: productID, quote: quote, session: session)
         }
         if operation == "verse.generate" {
             guard input.count == 5, let topic = input["topic"] as? String,
@@ -331,7 +332,6 @@ enum KakaServiceBridge {
         }
     }
 
-    // Bound to the active account and discarded when that session ends.
     static var service: KakaRemoteClient.Service?
 
     static func supports(_ path: KakaV2Path) -> Bool {

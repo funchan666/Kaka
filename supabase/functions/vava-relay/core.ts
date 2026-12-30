@@ -1,4 +1,3 @@
-// Deliberately separate from V2. No caller can choose a business route or upstream headers.
 export type Fields = Record<string, unknown>
 export class Failure {
   constructor(readonly status: number, readonly code = status) {}
@@ -76,7 +75,6 @@ export async function business(session: Identity, path: "/_v2/user/info" | "/_v2
     throw new Failure(response.status === 401 && path === "/_v2/user/info" ? 401 : 502)
   }
   const raw = await (await read(response, 2 * 1024 * 1024)).text()
-  // Preserve long numeric user IDs exactly. Never serialize profile data back to the caller.
   const reply = JSON.parse(raw, function (key, value, context?: { source?: string }) {
     if (key === "userId" && typeof value === "number") {
       if (context?.source) return context.source

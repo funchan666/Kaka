@@ -111,7 +111,6 @@ final class KakaLiveGifts {
         let nested = (rawHost["detail"] as? [String: Any]) ?? (rawHost["profile"] as? [String: Any])
             ?? (rawHost["user"] as? [String: Any]) ?? anchor
         let profile = nested ?? room
-        // Only a nested account can use "id" as the user identifier. The root id identifies the room.
         let owner = Self.identifier(room, ["userId"])
         let account = nested.flatMap { Self.identifier($0, ["userId", "id"]) }
         guard let hostID = account ?? owner, hostID != payer, owner == nil || hostID == owner else {
@@ -169,7 +168,6 @@ final class KakaLiveGifts {
         } catch let sessionError as KakaAccountStore.Failure where sessionError == .expired || sessionError == .sessionChanged {
             throw sessionError
         } catch {
-            // The server may have received the debit. Never repeat it to recover a response.
             status = "uncertain"
         }
         var result: [String: Any] = ["status": status]
@@ -207,7 +205,7 @@ final class KakaLiveGifts {
                 guard let id = identifier(entry, ["giftId", "id"]),
                       let cost = number(entry["giftPrice"] ?? entry["price"] ?? entry["diamond"]), cost >= 0,
                       ordinary(genre), flag(entry["vaild"]) == true, flag(entry["guardianOnly"]) != true,
-                      (KakaRemoteClient.userID(entry["mysteryBoxConfigId"]) ?? 0) == 0,
+                      !KakaLiveGifts.isRandomReward(entry),
                       (KakaRemoteClient.userID(entry["guardianLevel"]) ?? 0) <= 0 else { continue }
                 let badges = ["EXCLUSIVE", "VIP", "SVIP"]
                 let gated = badges.contains(genre.uppercased()) || badges.contains(category.uppercased())
@@ -220,7 +218,7 @@ final class KakaLiveGifts {
                 let label = first(entry, ["name", "marquee"])
                 guard !label.isEmpty, seen.insert(id).inserted else { continue }
                 let art = first(entry, ["giftSmallImg", "giftIcon", "giftImg", "icon", "url"])
-                result.append(Gift(id: id, name: label, cost: cost, image: art))
+                result.append(Gift(id: id, name: VavaEnglish.gift(label, id: id), cost: cost, image: art))
                 if result.count >= 100 { return result }
             }
         }
@@ -269,10 +267,24 @@ final class KakaLiveGifts {
         return Decimal(string: text, locale: Locale(identifier: "en_US_POSIX"))
     }
 
+    static func isRandomReward(_ fields: [String: Any]) -> Bool {
+        if (KakaRemoteClient.userID(fields["mysteryBoxConfigId"]) ?? 0) != 0 ||
+            flag(fields["mysteryBoxFlag"]) == true || flag(fields["luckyGift"]) == true { return true }
+        return ["category", "tabCode", "tabName", "catalogSection"].contains {
+            randomCategory(fields[$0] as? String ?? "")
+        }
+    }
+
+    private static func randomCategory(_ value: String) -> Bool {
+        let tag = value.lowercased().filter { $0.isLetter || $0.isNumber }
+        return ["lucky", "luckygift", "luckygifts", "mysterybox", "mysteryboxes", "blindbox",
+                "\u{5E78}\u{8FD0}\u{793C}\u{7269}", "\u{76F2}\u{76D2}"].contains(tag)
+    }
+
     fileprivate static func ordinary(_ value: String) -> Bool {
         let tag = value.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .lowercased().filter { $0.isLetter || $0.isNumber }
-        return !["lucky", "luckygift", "guardian", "guardiangift", "named", "namegift", "namedgift"].contains(tag)
+        return !randomCategory(tag) && !["guardian", "guardiangift", "named", "namegift", "namedgift"].contains(tag)
     }
 
     static func display(_ number: Decimal) -> String { NSDecimalNumber(decimal: number).stringValue }
@@ -334,8 +346,8 @@ enum KakaPeerGifts {
             guard let id = KakaLiveGifts.identifier(row, ["giftId", "id"]),
                   let cost = KakaLiveGifts.number(row["giftPrice"] ?? row["price"] ?? row["diamond"]),
                   KakaLiveGifts.ordinary(category), KakaLiveGifts.flag(row["vaild"]) == true,
-                      KakaLiveGifts.flag(row["guardianOnly"]) != true,
-                      (KakaRemoteClient.userID(row["mysteryBoxConfigId"]) ?? 0) == 0,
+                  KakaLiveGifts.flag(row["guardianOnly"]) != true,
+                  !KakaLiveGifts.isRandomReward(row),
                   (KakaRemoteClient.userID(row["guardianLevel"]) ?? 0) <= 0,
                   !gated || (unlocked == true && level >= minimumLevel) else { return nil }
             let name = KakaLiveGifts.first(row, ["name", "marquee"]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -350,7 +362,7 @@ enum KakaPeerGifts {
                     return URL(string: source)
                 }
             let effect = KakaRoomGiftEffects.preferredURL(effectURLs)
-            return Gift(id: id, name: name, cost: cost, image: image, effect: effect,
+            return Gift(id: id, name: VavaEnglish.gift(name, id: id), cost: cost, image: image, effect: effect,
                         eligibility: [category, String(minimumLevel), unlocked.map { String($0) } ?? ""])
         }
         return Catalog(gifts: gifts, balance: balance)
@@ -396,7 +408,6 @@ enum KakaPeerGifts {
             }
             return .sent(balance: try? await wallet(session: session))
         } catch {
-            // A dispatched gift may have charged the wallet even when its reply is lost.
             return .uncertain
         }
     }
@@ -447,7 +458,7 @@ enum KakaVoiceGifts {
     }
 
     enum Delivery {
-        case sent(balance: Decimal?, wins: Int64? = nil, reward: Decimal? = nil)
+        case sent(balance: Decimal?)
         case declined
         case uncertain
     }
@@ -522,14 +533,8 @@ enum KakaVoiceGifts {
             }
             let balance = KakaLiveGifts.number(receipt["newBalance"] ?? receipt["userDiamond"] ?? receipt["diamond"])
             guard balance != nil || KakaLiveGifts.flag(receipt["success"]) == true else { return .uncertain }
-            if KakaLiveGifts.flag(receipt["luckyGift"]) == true {
-                let wins = KakaRemoteClient.userID(receipt["luckyWinCount"])
-                let reward = KakaLiveGifts.number(receipt["luckyTotalReward"])
-                return .sent(balance: balance, wins: wins, reward: reward)
-            }
             return .sent(balance: balance)
         } catch {
-            // Transport errors may occur after the service charged the account.
             return .uncertain
         }
     }
@@ -548,7 +553,7 @@ enum KakaVoiceGifts {
                 let name = KakaLiveGifts.first(entry, ["giftName", "name"]).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard let giftID = KakaLiveGifts.identifier(entry, ["giftId", "id"]), !name.isEmpty,
                       let price = KakaLiveGifts.number(entry["giftPrice"] ?? entry["price"] ?? entry["diamond"]),
-                      (KakaRemoteClient.userID(entry["mysteryBoxConfigId"]) ?? 0) == 0,
+                      !KakaLiveGifts.isRandomReward(entry),
                       KakaLiveGifts.ordinary(category), KakaLiveGifts.flag(entry["guardianOnly"]) != true,
                       (KakaRemoteClient.userID(entry["guardianLevel"]) ?? 0) == 0,
                       KakaLiveGifts.flag(entry["vaild"]) != false, KakaLiveGifts.flag(entry["unlock"]) != false,
@@ -557,10 +562,10 @@ enum KakaVoiceGifts {
                 let eligibility = [code, category, KakaLiveGifts.first(entry, ["tabCode"]),
                                    KakaLiveGifts.flag(entry["vaild"]).map { String($0) } ?? "",
                                    KakaLiveGifts.flag(entry["unlock"]).map { String($0) } ?? ""]
-                return Gift(id: giftID, name: String(name.prefix(100)), cost: price, image: URL(string: image), eligibility: eligibility)
+                return Gift(id: giftID, name: VavaEnglish.gift(String(name.prefix(100)), id: giftID), cost: price, image: URL(string: image), eligibility: eligibility)
             }
             guard !gifts.isEmpty else { return nil }
-            return Category(id: id, name: title.isEmpty ? "Gifts" : String(title.prefix(50)),
+            return Category(id: id, name: title.isEmpty || VavaEnglish.containsHan(title) ? "Gifts" : String(title.prefix(50)),
                             preferred: KakaLiveGifts.flag(group["isDefault"]) == true, gifts: gifts)
         }
     }

@@ -10,7 +10,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        // Set the SDK policy before creating any messaging client.
         KakaRoomChat.configureMediaAccess()
         discardInterruptedMedia()
         URLCache.shared.removeAllCachedResponses()
@@ -24,8 +23,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
-    // Audio capture, IM sends and gift playback normally delete their files on completion.
-    // Clean up an interrupted process before a new scene can start any of these operations.
     private func discardInterruptedMedia() {
         let files = FileManager.default
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey]
@@ -48,7 +45,6 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     @objc private func restoreWindowIfNeeded(_ notification: Notification) {
-        // UIKit can restore a session saved with the former SwiftUI scene delegate.
         guard let scene = notification.object as? UIWindowScene,
               scene.session.role == .windowApplication,
               !(scene.delegate is SceneDelegate) else { return }

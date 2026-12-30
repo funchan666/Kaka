@@ -557,7 +557,6 @@ private struct TapTempoView: View {
     }
 }
 
-/// Keep the keyboard dismissal fixed even when the suggested words need to scroll.
 struct KakaBarTools: View {
     let line: String
     let missing: [String]
@@ -797,7 +796,6 @@ struct VavaFreestyle: View {
 }
 
 
-/// A cue is a draft, never a message until the existing chat composer sends it.
 struct VavaCypherInvite: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

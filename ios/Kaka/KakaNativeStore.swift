@@ -10,8 +10,6 @@ enum KakaNativeRoute: Equatable {
     case host(KakaNativeHost)
 }
 
-// Both the V2 user list and the NIM account list can lag a successful edit.
-// Keep their identifiers separate and apply only completed reads in request order.
 struct KakaBlockUpdates<ID: Hashable> {
     private var started: UInt64 = 0
     private var applied: UInt64 = 0
@@ -43,6 +41,7 @@ struct KakaBlockUpdates<ID: Hashable> {
 final class KakaNativeStore: ObservableObject {
     @Published private(set) var session: KakaAccountStore.Session?
     @Published private(set) var restoring = true
+    @Published private(set) var pendingAdultConfirmation: KakaAccountStore.Session?
     @Published private(set) var busy = false
     @Published var error: String?
     @Published private(set) var startupError: String?
@@ -94,18 +93,42 @@ final class KakaNativeStore: ObservableObject {
             guard case .session(let stored) = try await KakaAccountStore.shared.perform(.session) else {
                 throw KakaAccountStore.Failure.storage
             }
-            if let stored { try await activate(stored) }
+            if let stored {
+                if stored.adultConfirmed { try await activate(stored) }
+                else { pendingAdultConfirmation = stored }
+            }
         } catch {
             startupError = message(error)
         }
     }
 
+    func resolveAdultConfirmation(accepted: Bool) async {
+        guard !busy, let account = pendingAdultConfirmation else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            if accepted {
+                try await KakaAccountStore.shared.confirmAdult(account.token)
+                var confirmed = account
+                confirmed.adultConfirmed = true
+                try await activate(confirmed)
+            } else {
+                _ = try await KakaAccountStore.shared.perform(.signOut(account.token))
+                await KakaRoomChat.signOut(session: account.token)
+            }
+            pendingAdultConfirmation = nil
+        } catch {
+            self.error = message(error)
+        }
+    }
+
     @discardableResult
     func signIn(_ method: KakaAccountStore.Login, accepted: Bool) async -> KakaAccountStore.Failure? {
-        guard !busy, !restoring, session == nil else { return .unavailable }
+        guard !busy, !restoring, session == nil, pendingAdultConfirmation == nil else { return .unavailable }
         error = nil
         guard accepted, KakaWebPage.terms.published != nil, KakaWebPage.privacy.published != nil else {
-            error = "Agree to the Terms of Use and Privacy Policy to continue."
+            error = "Confirm you’re 18 or older and accept the terms to continue."
             return .invalidInput
         }
         busy = true
@@ -117,7 +140,6 @@ final class KakaNativeStore: ObservableObject {
             do {
                 try await activate(account)
             } catch {
-                // Don't leave a verified session behind the sign-in screen if local data is unreadable.
                 _ = try? await KakaAccountStore.shared.perform(.signOut(account.token))
                 throw error
             }
@@ -181,7 +203,6 @@ final class KakaNativeStore: ObservableObject {
         self.route = route
     }
 
-    // A post and a notification carry only a room ID. Resolve it through the usual entry flow.
     func resolveRoom(id: Int64, voice: Bool) async throws -> KakaNativeRoom? {
         guard id > 0 else { return nil }
         if voice {
@@ -359,7 +380,6 @@ final class KakaNativeStore: ObservableObject {
         }
     }
 
-    // feedback/save defines these codes separately from the general Help dictionary.
     static let reportReasons: [(code: String, name: String)] = [
         ("SPAM", "Spam"), ("NUDITY", "Nudity"), ("HARASS", "Harassment"),
         ("FRAUD", "Scam or fraud"), ("UNDERAGE", "Underage user"), ("OTHER", "Other")
@@ -367,8 +387,6 @@ final class KakaNativeStore: ObservableObject {
 
     func reportContent(_ id: Int64?, reason: String, roomID: Int64?, context: String?, note: String,
                        email: String, photos: [Data], generalFeedback: Bool) async throws {
-        // Some lists expose an entry but no user ID. Submit its reference as feedback
-        // without turning a display name, rank or message account into a targetUserId.
         let reference = context?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let trimmed = [reference, note.trimmingCharacters(in: .whitespacesAndNewlines)]
             .filter { !$0.isEmpty }.joined(separator: "\n")
@@ -511,17 +529,18 @@ final class KakaNativeStore: ObservableObject {
         guard let token = session?.token else { return }
         await recordTail?.value
         guard session?.token == token else { return }
-        _ = try await KakaAccountStore.shared.perform(deleting ? .delete(token) : .signOut(token))
+        let result = try await KakaAccountStore.shared.perform(deleting ? .delete(token) : .signOut(token))
         guard session?.token == token else { return }
         clearSession()
+        if case .deleted(localRecordsRemoved: false) = result {
+            error = "Account deletion accepted. Some drafts couldn’t be removed from this device. Contact vava_servicehelp@outlook.com for help."
+        }
         await KakaRoomChat.signOut(session: token)
     }
 
     func expireIfNeeded(_ error: Error) {
         guard let token = session?.token, let failure = error as? KakaAccountStore.Failure,
               failure == .expired || failure == .sessionChanged else { return }
-        // An old request may complete after logout and a subsequent login.
-        // Only the account actor can confirm that the currently displayed session ended.
         Task { [weak self] in
             do {
                 _ = try await KakaAccountStore.shared.remoteUserID(session: token)
@@ -583,7 +602,10 @@ final class KakaNativeStore: ObservableObject {
         case let failure as KakaAvatarUpload.Failure: code = failure.rawValue
         case let failure as KakaLiveGifts.Failure: code = failure.rawValue
         case let detail as LocalizedError:
-            return detail.errorDescription ?? "The request could not be completed. Try again."
+            if let message = detail.errorDescription, !message.isEmpty, !VavaEnglish.containsHan(message) {
+                return message
+            }
+            return "The request could not be completed. Try again."
         default:
             return "The request could not be completed. Try again."
         }
@@ -630,7 +652,6 @@ final class KakaNativeStore: ObservableObject {
 }
 
 enum KakaTheme {
-    // Only controls over full-screen video and photo previews need the dark palette.
     private static func adaptive(_ day: UInt32, _ night: UInt32) -> Color {
         Color(uiColor: UIColor { traits in
             let rgb = traits.userInterfaceStyle == .dark ? night : day
@@ -648,7 +669,6 @@ enum KakaTheme {
     static let muted = adaptive(0x526482, 0xC4D3EB)
     static let accent = adaptive(0x214ED1, 0xADC9FF)
     static let voiceAccent = adaptive(0x006786, 0x89E5FF)
-    // Coral is reserved for live activity, reactions, errors and destructive actions.
     static let liveAccent = adaptive(0xB43642, 0xFFAD9E)
     static let gold = Color(.sRGB, red: 1, green: 0.82, blue: 0.31)
     static let rankInk = adaptive(0xA45A00, 0xFFD76A)
@@ -657,7 +677,6 @@ enum KakaTheme {
     static let line = ink.opacity(0.12)
 }
 
-// Keep media and list rows flat. Glass is reserved for controls above them.
 extension View {
     @ViewBuilder
     func kakaGlass<S: InsettableShape>(_ shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
@@ -676,7 +695,6 @@ private struct KakaGlassSurface<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         let solid = reduceTransparency || contrast == .increased
         let fill = tint ?? KakaTheme.control
-        // Keep the same content identity when an accessibility setting changes mid-edit.
         if #available(iOS 26.0, *) {
             content
                 .background(solid ? fill : Color.clear, in: shape)
@@ -714,7 +732,6 @@ struct KakaControlSurface: ViewModifier {
     }
 }
 
-/// A signed origin URL belongs to the business model. Only the network layer resolves it.
 struct KakaRelayImage<Content: View>: View {
     let url: URL?
     let content: (AsyncImagePhase) -> Content

@@ -208,11 +208,10 @@ private struct KakaStudioDecisionSheet: View {
             }
             KakaStudioButton(title: "Cancel") { dismiss() }
         }
-        .modifier(VavaSheetPresentation(height: 336))
+        .modifier(VavaSheetPresentation(height: decision.detail.count > 140 ? 500 : 336))
     }
 }
 
-// The dock fits its content until a keyboard or a short pane would obscure the lyrics.
 private struct KakaComposerHeight: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
 
@@ -678,7 +677,7 @@ struct KakaNativeNotebookView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !compact {
-                Text("Draft verse shares your topic and settings with Groq.")
+                Text("Review what you’ll share with Groq before drafting.")
                     .font(.caption)
                     .foregroundStyle(KakaTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -992,7 +991,7 @@ struct KakaNativeNotebookView: View {
     }
 
     private func submit() {
-        guard generating == nil, !saving else { return }
+        guard decision == nil, generating == nil, !saving, let token = store.session?.token else { return }
         let title = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, title.utf16.count <= 32 else {
             error = "Enter a topic of up to 32 characters."
@@ -1006,12 +1005,15 @@ struct KakaNativeNotebookView: View {
             return
         }
         topicFocused = false
+        var detail = "To draft this verse, Vava sends your topic, style, tempo, bar count and rhyme scheme through Supabase to Groq, an AI provider. Leave out personal details. Cancel to keep writing on your own."
         if let score, score != saved {
-            decision = KakaStudioDecision(title: "Generate a new verse?",
-                                          detail: "A new verse will replace your unsaved changes.",
-                                          button: "Generate verse") { Task { await generate(title: title, bpm: bpm) } }
-        } else {
-            Task { await generate(title: title, bpm: bpm) }
+            detail += "\n\nA new verse will replace your unsaved changes."
+        }
+        decision = KakaStudioDecision(title: "Share with Groq?", detail: detail, button: "Send to Groq") {
+            Task {
+                guard token == store.session?.token, !saving else { return }
+                await generate(title: title, bpm: bpm)
+            }
         }
     }
 
@@ -1162,7 +1164,6 @@ struct KakaHostStrip: View {
     }
 }
 
-// Pass only the lines a member can choose to insert. Room IDs, timing and notes stay private.
 struct VavaVerseExcerpt: Identifiable {
     let id: String
     let title: String
@@ -1965,7 +1966,7 @@ private struct KakaStudioAccountView: View {
             .disabled(busy)
             KakaStudioButton(title: "Delete account", icon: "line-trash.png", destructive: true) {
                 decision = KakaStudioDecision(title: "Delete your account?",
-                                              detail: "You will permanently lose access to this account. The service retains your account data.",
+                                              detail: "This permanently deletes your account. You’ll lose access to your wallet and history. Your drafts, notes and bookmarks will be removed from this device. We may keep records needed for pending purchases, disputes or legal obligations.",
                                               button: "Delete account", destructive: true) { Task { await leave(deleting: true) } }
             }
             .disabled(busy)
@@ -2224,7 +2225,8 @@ struct KakaStudioGiftBackpackView: View {
             guard let result = response as? [String: Any] else { throw KakaAccountStore.Failure.rejected }
             let rows = KakaRoomFields.rows(result, keys: ["rows"])
             var seen = Set(gifts.map(\.id))
-            let next = rows.compactMap { Gift($0, owner: owner) }.filter { seen.insert($0.id).inserted }
+            let next = rows.filter { !KakaLiveGifts.isRandomReward($0) }
+                .compactMap { Gift($0, owner: owner) }.filter { seen.insert($0.id).inserted }
             gifts.append(contentsOf: next)
             self.page = rows.count == pageSize ? page + 1 : nil
             if gifts.isEmpty, self.page == nil { status = "Your gift backpack is empty." }
@@ -2636,7 +2638,6 @@ struct KakaNativeHostView: View {
                 let gifts = (response[key] ?? card[key]) as? [KakaMemberFields] ?? []
                 return gifts.contains { !$0.string("giftName").isEmpty || $0.picture("giftImg") != nil }
             }
-            // Only display month and day from the verified public card.
             birthday = nil
             if let date = details.birthday,
                date.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil {
@@ -2690,7 +2691,6 @@ struct KakaNativeHostView: View {
         defer { busy = false }
         do {
             let requested = !following
-            // The relationship list can finish loading after the public card.
             try await store.loadFollowing()
             guard isViewingHost(session: token), blocked == false else { return }
             if store.followedIDs.contains(host.id) != requested {

@@ -24,7 +24,6 @@ enum KakaRecordStore {
                 throw Failure.invalidRecord
             }
             var record = try parse(recordJSON)
-            // Retire legacy account mirrors in place. Only the writing style is device-owned.
             let profile = record["profile"] as? [String: String]
             guard record["following"] != nil || record["recentVoiceRoomIDs"] != nil ||
                     profile?["name"] != nil || profile?["bio"] != nil else {

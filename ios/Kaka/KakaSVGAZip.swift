@@ -1,7 +1,6 @@
 import Foundation
 import zlib
 
-/// Reads the stored and deflated entries used by legacy SVGA without writing archive contents to disk.
 struct KakaSVGAZip {
     private enum Failure: Error { case invalidArchive }
 

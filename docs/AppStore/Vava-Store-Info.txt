@@ -1,0 +1,73 @@
+Vava · iOS · 0.1.0 (2) · 上架资料草稿
+当前工程包名 studio.vavabeautiful.friends
+主分类 Social Networking
+次分类 Music
+支持网站 https://kaka-mic.pages.dev/
+联系邮箱 vava_servicehelp@outlook.com
+用户协议 https://kaka-mic.pages.dev/terms
+隐私政策 https://kaka-mic.pages.dev/privacy
+
+App Store 名称 · en-US
+Vava: Rap & Voice Rooms
+
+副标题 · en-US
+Meet People Who Love Hip-Hop
+
+关键词 · en-US
+hip hop,lyrics,cypher,rhyme,live,stream,timing,wordplay,beats,community,music,friends,practice
+
+应用描述 · en-US
+Vava is a community for rap fans and artists. Talk about the tracks you have on repeat, share your own lyrics, and make friends who love hip-hop as much as you do.
+
+Voice Rooms
+
+Listen in or take the mic to talk about music and trade verses with other rap fans.
+
+Live Streams
+
+Discover new hosts, follow your favorites, and chat with other fans during live streams.
+
+Community Posts
+
+Share photos, stories, and lyrics in Moments. Get to know other members through their posts and keep the conversation going in private messages.
+
+Lyrics & Freestyle
+
+Write lyrics from scratch or use AI to draft a verse. Practice your flow solo or take turns freestyling with friends.
+
+Diamonds & Virtual Gifts
+
+You can buy diamonds in the app to send virtual gifts and join certain room activities.
+
+Vava is for adults 18 and older.
+
+中文审核备注 · 仅选一种语言填写，审核账号另填
+Vava 是供年满 18 岁的用户交流说唱的社区。确认年龄并勾选协议，点 Continue with email，使用审核登录栏的邮箱和密码登录。Apple 登录可能打开其他账号。
+
+在 Live 选择在线主播观看直播、参与文字聊天或送礼。在 Party 可旁听或申请麦位。上麦需获准并开启麦克风。房间音乐来自平台曲库，不能上传音乐文件。直播观众不能上麦。Agora 传输音视频，网易云信传递消息。语音消息使用麦克风。Me → Edit profile 可拍照或从相册选择头像。
+
+在 Moments 点动态查看详情，点头像打开个人页。部分帖子只读。发帖需服务开放、注册满 24 小时并符合等级要求。可在他人动态的更多菜单举报，或在个人页通过 Safety 举报或拉黑。私信不按条收费。无法免费发送时，会话只读。送礼需单独确认。
+
+点 Live 顶部的写词按钮打开 Verse studio。可以手写，也可点 Draft verse，再点 Send to Groq，将主题和写作设置经 Supabase 发给 Groq。Warm up → Pass the mic 可在同一设备上轮流练习。Me → Freestyle 可按节拍练习。
+
+通过 Me → Wallet → Diamonds 选择可用的单次钻石包。购买按钮显示数量与本地价格。Apple 确认并经服务端验单后，可查看余额和 History。钻石可用于虚拟礼物。Me → Community → Rewards 下的 VIP benefits 和 Daily rebates 按资格提供单次购买。
+
+Me → Account settings → Delete account 可确认注销。注销完成后账号永久删除，本机该账号的草稿、笔记和房间收藏会清除。未结订单及争议处理可能需要保留部分记录。
+
+English App Review Notes · choose one language
+Vava is a rap community for adults aged 18 and over. Confirm your age and accept the terms, tap Continue with email and use the credentials in the review sign-in fields. Sign in with Apple may open a different account.
+
+In Live, choose an online host to watch, join text chat or send a gift. In Party, listen or request a mic seat. Speaking requires approval and microphone access. Party music comes from the service catalog. Users cannot upload music files. Live viewers cannot take mic seats. Agora carries live media and NetEase IM delivers messages. Voice messages use the microphone. In Me → Edit profile, take a photo or choose one for your avatar.
+
+In Moments, tap a post for details or an avatar for a profile. Some posts are read-only. Posting depends on service availability, account level and an account age of at least 24 hours. Report another member’s post from its more menu, or use Safety on a profile to report or block. Sending private messages is free. Chats are read-only when free messaging is unavailable. Gifts require separate confirmation.
+
+Tap the writing icon in Live to open Verse studio. Write manually, or tap Draft verse and then Send to Groq to share your topic and writing settings with Groq via Supabase. Use Warm up → Pass the mic to take turns on one device, or Me → Freestyle for timed practice.
+
+Go to Me → Wallet → Diamonds and select an available one-time pack. The purchase button shows the quantity and local price. Check the balance and History after Apple confirms payment and the server verifies it. Diamonds can be used for virtual gifts. Eligible accounts may see one-time offers in Me → Community → Rewards under VIP benefits or Daily rebates.
+
+To request deletion, go to Me → Account settings → Delete account. Once deletion is complete, the account is permanently deleted and the app clears its drafts, notes and room bookmarks from this device. Some records may be retained for pending purchases or disputes.
+
+提交前核实
+审核登录资料只填 App Store Connect 专用栏，需验证重复登录、发帖条件、直播与上麦可用性。按实际流媒体交付方式补审核访问指引及必要的测试地址。
+核对五档钻石包及其他实际在售内购的商品 ID、类型、地区价格与权益。旧审核图缺本地价格和购买按钮，须在真实沙盒可买时重截并核对到账、补单和取消。
+核对注销后数据、用户内容清除及 Apple 授权撤销。确认各 SDK 隐私标签、出口合规、社交能力及年龄分级。待更新线上协议并确认商店截图、音乐、用户内容授权和举报处理流程。

@@ -1,6 +1,5 @@
 import Foundation
 
-/// The app sends writing options to Vava. The model and provider credentials stay on the relay.
 struct KakaGroqVerse: Sendable {
     let topic: String
     let style: String
@@ -22,7 +21,6 @@ struct KakaGroqVerse: Sendable {
         ["topic": topic, "style": style, "bpm": bpm, "length": length, "scheme": scheme]
     }
 
-    // Numbered, required properties enforce the exact bar count without optional array constraints.
     private var names: [String] { (1...length).map { "bar\($0)" } }
 
     private var rhymes: [String] {

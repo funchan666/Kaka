@@ -1,6 +1,5 @@
 import Foundation
 
-/// Local prompts are identified by title so completed fours can be reopened with the existing draft schema.
 struct KakaWritingPrompt: Equatable {
     let title: String
     let words: [String]
@@ -74,7 +73,6 @@ struct KakaWritingPrompt: Equatable {
     }
 }
 
-/// Curated English families, with one family per question and no spelling-based guesses.
 enum KakaRhymes {
     static let families: [[String]] = [
         ["light", "night", "flight", "bright", "write", "kite", "height", "bite"],
@@ -139,7 +137,6 @@ enum KakaRhymes {
     }
 }
 
-/// A turn has a finite deck and a monotonic deadline. A tap after the deadline never earns a point.
 struct KakaWordRelay {
     enum Phase { case setup, ready, playing, paused, results }
     var players = 2

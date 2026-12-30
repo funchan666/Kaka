@@ -96,21 +96,11 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
     }
 
     private func storePhoto(_ jpeg: Data, account: Int64, session: UUID) async throws -> URL {
-        try await storeMedia(jpeg, suffix: "jpg", contentType: "image/jpeg", limit: 4 * 1024 * 1024,
-                             account: account, session: session)
-    }
-
-    func storeMedia(_ data: Data, suffix: String, contentType: String, limit: Int,
-                    account: Int64, session: UUID, stillValid: () -> Bool = { true }) async throws -> URL {
-        guard account > 0, !data.isEmpty, data.count <= limit,
-              suffix.range(of: #"^[a-z0-9]{1,8}$"#, options: .regularExpression) != nil,
-              contentType.range(of: #"^[a-z0-9]+/[a-z0-9.+-]+$"#, options: .regularExpression) != nil else { throw Failure.image }
-        guard stillValid() else { throw CancellationError() }
+        guard account > 0, !jpeg.isEmpty, jpeg.count <= 4 * 1024 * 1024 else { throw Failure.image }
         try Task.checkCancellation()
         let fileURL: URL
         do {
-            fileURL = try await KakaAccountStore.shared.upload(data, suffix: suffix, contentType: contentType,
-                                                                 account: account, session: session)
+            fileURL = try await KakaAccountStore.shared.uploadPhoto(jpeg, account: account, session: session)
         } catch is CancellationError {
             throw CancellationError()
         } catch let failure as KakaAccountStore.Failure where failure == .expired || failure == .sessionChanged {
@@ -120,7 +110,6 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         }
         try Task.checkCancellation()
         guard try await KakaAccountStore.shared.remoteUserID(session: session) == account else { throw Failure.response }
-        guard stillValid() else { throw CancellationError() }
         return fileURL
     }
 
@@ -157,7 +146,6 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         finishCancellation()
     }
 
-    // UIKit does not call presentationControllerDidDismiss on a programmatic sign-out.
     func cancelPicker() {
         let picker = activePicker
         finishCancellation()
@@ -228,7 +216,6 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         picker.dismiss(animated: true) { reply.resume(with: result) }
     }
 
-    // Render only the upright square. Never write the capture or its metadata to Photos or disk.
     nonisolated private static func avatarJPEG(_ photo: UIImage) async throws -> Data {
         let size = photo.size
         let edge = min(size.width, size.height)
@@ -305,7 +292,6 @@ final class KakaAvatarUpload: NSObject, PHPickerViewControllerDelegate, UIAdapti
         guard let output = CGImageDestinationCreateWithData(bytes as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else {
             throw Failure.image
         }
-        // A fresh raster encode excludes source filenames, EXIF and location metadata.
         let quality = [kCGImageDestinationLossyCompressionQuality: 0.83] as CFDictionary
         CGImageDestinationAddImage(output, outputImage, quality)
         guard CGImageDestinationFinalize(output), bytes.length > 0, bytes.length <= 4 * 1024 * 1024 else { throw Failure.image }

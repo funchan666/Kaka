@@ -5,7 +5,6 @@ const types: Record<string, string> = {
 }
 const megabyte = 1024 * 1024
 
-// At most one event per reason per worker. Never record the requested address or the ticket.
 const reported = new Set<string>()
 function denied(reason: "ticket" | "format" | "origin"): never {
   if (!reported.has(reason)) {
@@ -15,8 +14,6 @@ function denied(reason: "ticket" | "format" | "origin"): never {
   throw new Failure(403)
 }
 
-// Only deployment settings and credentials received directly from FL-Vava can add an origin.
-// Never infer trust from profile data, URLs in messages, a filename, or a client-provided host.
 function https(source: unknown) {
   const url = new URL(text(source, 4096))
   if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash ||
@@ -57,7 +54,6 @@ export async function upload(input: Fields, session: Identity, user: string, fil
   return json({ url: base.href })
 }
 
-// Opaque, purpose-bound tickets keep signed source URLs and Vava login tokens out of access logs.
 const encoder = new TextEncoder()
 async function ticketKey() {
   const value = Deno.env.get("VAVA_RELAY_KEY")
@@ -94,12 +90,11 @@ export async function grant(session: Identity) {
     try {
       const url = https(source.includes("://") ? source : "https://" + source)
       if (!url.search) hosts.add(url.origin)
-    } catch { /* discard malformed or insecure origins */ }
+    } catch {}
   }
   const configured = Deno.env.get("VAVA_MEDIA_ORIGINS") || ""
   configured.split(",").forEach(address => add(address.trim()))
   async function directoryHosts() {
-    // Keep the same preference as iOS, but let entry recover a missing or malformed directory.
     for (const path of ["/_v2/config/open", "/_v2/config/entry"] as const) {
       try {
         const raw = (await business(session, path)).cdnDomainConfig
@@ -109,12 +104,10 @@ export async function grant(session: Identity) {
         add(cdn.href)
         if (Array.isArray(directory.needReplaceCdnDomains)) directory.needReplaceCdnDomains.forEach(add)
         return
-      } catch { /* Never add an origin supplied by the requesting device. */ }
+      } catch {}
     }
   }
-  // Independent sources. One unavailable provider must not block the other approved hosts.
   await Promise.allSettled([directoryHosts(), business(session, "/_v2/user/ossParam").then(permit => {
-    // A CDN and its backing OSS bucket may both occur in historical media references.
     add(permit.cdnUrl)
     add(permit.host)
   })])
@@ -122,9 +115,6 @@ export async function grant(session: Identity) {
   return json({ ticket: await seal("media", { hosts: [...hosts], until: Date.now() + 900000 }) })
 }
 
-// The tenant's published default image origin can also be approved at deployment time.
-// Check it after opening the ticket, so a partial CDN directory in a still-valid ticket
-// does not leave the app without images until the next grant.
 function approvedImageOrigin(): string | null {
   const raw = Deno.env.get("VAVA_CDN_ORIGIN")
   if (!raw) return null
@@ -187,7 +177,6 @@ async function fetchFile(url: URL, range: string | null, head: boolean, grant?: 
     if (head) return new Response(null, { headers: result })
     const source = await (await read(response, 512 * 1024)).text()
     if (!source.startsWith("#EXTM3U")) throw new Failure(502)
-    // HLS players also request child playlists, segments, initialization maps and keys.
     const rewrite = async (ref: string) => {
       const child = permitted(https(new URL(ref, url).href), grant.hosts)
       return await playback(child, grant.hosts, grant.until as number)

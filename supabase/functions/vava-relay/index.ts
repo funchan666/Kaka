@@ -17,7 +17,6 @@ async function site(path: string) {
     await upstream.body?.cancel()
     throw new Failure(502)
   }
-  // WebKit's private scheme handler selects MIME from the fixed path. Never serve active HTML here.
   return new Response(upstream.body, { headers: { ...headers, "content-type": "application/octet-stream" } })
 }
 
@@ -42,8 +41,6 @@ function roomNumber(value: unknown) {
   return id
 }
 
-// Only FL-Vava's authenticated configuration can supply the upstream. The phone
-// can answer a single outstanding pulse with its seat, never with arbitrary frames.
 async function presence(request: Request) {
   if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") throw new Failure(400)
   if (request.headers.get("apikey") !== projectKey()) throw new Failure(403)
@@ -72,7 +69,7 @@ async function presence(request: Request) {
     clearTimeout(timer)
     for (const peer of [socket, remote]) {
       if (peer && peer.readyState < WebSocket.CLOSING) {
-        try { peer.close(1000) } catch { /* peer already disconnected */ }
+        try { peer.close(1000) } catch {}
       }
     }
     release()
@@ -108,7 +105,6 @@ async function presence(request: Request) {
     waiting = false
     clearTimeout(timer)
     try {
-      // Use the validated decimal digits directly so an Int64 room ID never rounds.
       remote.send('{"requestId":"' + crypto.randomUUID() + '","messageType":3,"expandParams":{"channelId":"",' +
         '"roomId":' + room + ',"seatIndex":' + seat + ',"userStatus":0}}')
       socket.send("sent")
@@ -133,7 +129,6 @@ async function handle(request: Request) {
   let file: Blob | undefined
   if (route === "/upload") {
     if (type !== "application/octet-stream") throw new Failure(415)
-    // One compact JSON line followed by the original bytes. No tokens in the URL or form sent to OSS.
     const raw = await read(request, 10 * 1024 * 1024 + 32768)
     const prefix = new Uint8Array(await raw.slice(0, 32768).arrayBuffer())
     const end = prefix.indexOf(10)
@@ -148,7 +143,6 @@ async function handle(request: Request) {
   if (!["/grant", "/upload", "/verse", "/heartbeat", "/presence"].includes(route)) throw new Failure(404)
   const session = identity(input)
   const profile = await business(session, "/_v2/user/info")
-  // user/info authenticates the token but its documented response need not contain a userId.
   if (!Object.keys(profile).length) throw new Failure(403)
   const user = String(profile.userId ?? "0")
   if (!/^\d{1,19}$/.test(user)) throw new Failure(403)
@@ -158,7 +152,6 @@ async function handle(request: Request) {
       "SHA-256", new TextEncoder().encode(session.bearer)))).join("-")
     return await verse(input, bucket)
   }
-  // Installed versions still expect the old signed URL. New versions get a room-bound ticket only.
   if (route === "/heartbeat") return json({ url: await heartbeatAddress(session, input) })
   if (route === "/presence") {
     const roomId = roomNumber(input.roomId)
@@ -168,7 +161,6 @@ async function handle(request: Request) {
     return json({ ticket })
   }
   if (file) {
-    // Numeric folder only, never a permission check or a client-supplied object key.
     const folder = text(input.account, 19)
     if (!/^[1-9]\d{0,18}$/.test(folder) || (user !== "0" && user !== folder)) throw new Failure(403)
     return await upload(input, session, folder, file)

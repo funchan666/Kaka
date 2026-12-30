@@ -76,7 +76,6 @@ struct KakaNativeRoom: Identifiable, Equatable {
         return room
     }
 
-    // Party supplies a preview, not the full audience or the number of people on mic.
     private static func audiencePreview(_ row: [String: Any]) -> [URL] {
         guard let users = row["onlineUserList"] as? [Any] else { return [] }
         var ids = Set<Int64>()
@@ -111,7 +110,6 @@ struct KakaNativeRoom: Identifiable, Equatable {
                 hostData = anchor
             } else {
                 hostData = value
-                // A flat room row's id can be the room itself, never infer a moderation target from it.
                 hostData.removeValue(forKey: "id")
             }
         }
@@ -158,13 +156,13 @@ enum KakaRoomFields {
             let code = text(fields, "roomLanguage", "languageCode").lowercased()
             let language = code.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
             guard (2...3).contains(language.count), language.utf8.allSatisfy({ (97...122).contains($0) }),
-                  let name = Locale.autoupdatingCurrent.localizedString(forLanguageCode: language), name != language else { return nil }
+                  let name = VavaEnglish.locale.localizedString(forLanguageCode: language), name != language else { return nil }
             return name
         }
         let region = text(fields, "regionCode", "countryCode").uppercased()
         let conformedCode = (region.count == 2 && region.utf8.allSatisfy { (65...90).contains($0) })
             || (region.count == 3 && region.utf8.allSatisfy { (48...57).contains($0) })
-        guard conformedCode, let name = Locale.autoupdatingCurrent.localizedString(forRegionCode: region),
+        guard conformedCode, let name = VavaEnglish.locale.localizedString(forRegionCode: region),
               name != region else { return nil }
         return name
     }
@@ -173,7 +171,15 @@ enum KakaRoomFields {
         for key in keys {
             if let string = fields[key] as? String {
                 let value = string.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty { return value }
+                if value.isEmpty { continue }
+                switch key {
+                case "giftName", "giftLabel":
+                    if VavaEnglish.containsHan(value) { return "Gift" }
+                case "levelName", "anchorLevelName", "countryName", "regionName", "itemName", "benefitName":
+                    if VavaEnglish.containsHan(value) { continue }
+                default: break
+                }
+                return value
             }
             if let number = KakaRemoteClient.userID(fields[key]) { return String(number) }
         }
@@ -397,7 +403,6 @@ struct KakaNativeDirectoryView: View {
             return first == second ? $0.offset < $1.offset : first > second
         }.map(\.element)
 
-        // Change the feature selection, never the feed order or the swipe-through lineup.
         var seen = Set<URL>()
         let distinct = ranked.filter { room in
             guard let cover = room.cover else { return false }
@@ -411,7 +416,6 @@ struct KakaNativeDirectoryView: View {
     }
 
     private var results: [KakaNativeRoom] {
-        // Party search, follows and visits have server-defined matching and order.
         if kind == .voice {
             return visibleRooms.filter { matchesCategory($0) }
         }
@@ -462,7 +466,6 @@ struct KakaNativeDirectoryView: View {
                     }
                 }
                 .overlay(alignment: .top) {
-                    // Cover only the space above the pinned filters.
                     KakaTheme.base
                         .frame(height: topInset)
                         .offset(y: -topInset)
@@ -553,7 +556,6 @@ struct KakaNativeDirectoryView: View {
 
     private func directoryScroll(viewport: CGSize, gutter: CGFloat) -> some View {
         ScrollView {
-            // Keep the search field in one hierarchy when the keyboard or a fold changes the viewport.
             LazyVStack(spacing: 0, pinnedViews: viewport.height >= 420 && !textSize.isAccessibilitySize ? [.sectionHeaders] : []) {
                 KakaMasthead {
                     HStack(spacing: 7) {
@@ -639,7 +641,6 @@ struct KakaNativeDirectoryView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // Use the current feed, never stale room cache entries or fabricated online counts.
     @ViewBuilder
     private var hostRail: some View {
         let people = liveHosts
@@ -774,7 +775,7 @@ struct KakaNativeDirectoryView: View {
                         store.openStudio()
                     } label: { shortcutLabel("Write a verse", icon: "line-write.png") }
                     Divider().padding(.horizontal, 16)
-                    directoryShortcut(kind == .voice ? "Top room" : "Watch rewards", task: false)
+                    if kind == .voice { directoryShortcut("Top room", task: false) }
                     directoryShortcut("Task room", task: true)
                     if kind == .voice {
                         Button {
@@ -1253,6 +1254,7 @@ struct KakaNativeDirectoryView: View {
                       let room = KakaNativeRoom.voiceInvitation(roomID: id), !store.isHidden(room.id) else { return }
                 open(room)
             case .external(let url):
+                guard campaignSession == store.session?.token, KakaDirectoryCampaign.allows(url) else { return }
                 openURL(url) { accepted in
                     if !accepted { Task { @MainActor in store.notify("Couldn’t open the campaign link.") } }
                 }
@@ -1306,7 +1308,6 @@ struct KakaNativeDirectoryView: View {
             }
             campaignSession = session
         } catch {
-            // Keep the existing room spotlight when no campaign content is available.
         }
     }
 
@@ -1344,7 +1345,6 @@ struct KakaNativeDirectoryView: View {
         .frame(height: spotlightHeight(viewport.width))
     }
 
-    // Only the meter redraws during playback. A swipe cancels the same clock that advances the page.
     private struct SpotlightControl: View {
         let rotation: SpotlightRotation
         let compact: Bool
@@ -1726,14 +1726,9 @@ struct KakaNativeDirectoryView: View {
                     guard let id, id > 0 else { return nil }
                     return KakaNativeRoom.voiceInvitation(roomID: id)
                 }
-                var fields: KakaMemberFields
-                if task {
-                    let response = try await api.taskSupportPoolLiveRoom()
-                    fields = response.raw as? KakaMemberFields ?? [:]
-                    fields["userId"] = response.anchorId
-                } else {
-                    fields = try await api.luckySlotsEnterLiveRoom().raw as? KakaMemberFields ?? [:]
-                }
+                let response = try await api.taskSupportPoolLiveRoom()
+                var fields = response.raw as? KakaMemberFields ?? [:]
+                fields["userId"] = response.anchorId
                 return KakaNativeRoom.parse(fields, kind: .live)
             }
             guard store.route == nil, store.tab == (kind == .live ? .live : .voice) else { return }
@@ -1820,7 +1815,6 @@ struct KakaNativeDirectoryView: View {
                 hasMore = (!append || result.count > rooms.count)
                     && (count >= result.count && count > 0 ? count > result.count : values.count >= 10)
             } else {
-                // total is the size of this page. Return the last raw score unchanged, even for hidden rooms.
                 let cursor = KakaRemoteClient.userID(values.last?["score"])
                 if !append {
                     voiceSnapshot = values.lazy.compactMap { $0["snapshotId"] as? String }.first { !$0.isEmpty }
@@ -1830,7 +1824,6 @@ struct KakaNativeDirectoryView: View {
                 voiceOffset = cursor
             }
             rooms = result
-            // An unchanged grid leaves the footer in range for another automatic request.
             requiresManualPaging = append && hasMore && results.count <= previousResultCount
             store.remember(rooms)
             page = next
@@ -1884,7 +1877,6 @@ struct KakaNativeDirectoryView: View {
             ownedVoiceRoom = personal
             if let personal { store.remember([personal]) }
         } catch {
-            // The public room directory is still usable if personal room lookup fails.
         }
     }
 
@@ -2063,7 +2055,7 @@ enum KakaVoiceDirectoryData {
             let code = KakaRoomFields.text(row, "languageCode")
             guard !code.isEmpty, code.utf8.count <= 64, seen.insert(code).inserted else { return nil }
             let name = KakaRoomFields.text(row, "languageName")
-            let label = name.isEmpty || name.utf8.count > 128 ? code : name
+            let label = VavaEnglish.language(code: code, name: name)
             return Language(code: code, label: label)
         }
     }
@@ -2167,7 +2159,6 @@ struct KakaDirectoryCampaign: Identifiable {
     @MainActor private static func webDestination(_ action: String, external: Bool) -> Destination? {
         guard let target = KakaRoomFields.url(action), KakaNativeImage.canDisplay(target),
               let website = KakaWebPage.home.published else { return nil }
-        // First-party documents always use the relay reader, including external-link banners.
         if target.host?.lowercased() == website.host?.lowercased() {
             guard (target.port ?? 443) == 443 else { return nil }
             switch target.path {
@@ -2177,8 +2168,8 @@ struct KakaDirectoryCampaign: Identifiable {
             default: return nil
             }
         }
-        if external { return .external(target) }
-        return allows(target) ? .page(target) : nil
+        guard allows(target) else { return nil }
+        return external ? .external(target) : .page(target)
     }
 
     @MainActor static func allows(_ url: URL) -> Bool {
@@ -2186,8 +2177,11 @@ struct KakaDirectoryCampaign: Identifiable {
               origin.scheme?.lowercased() == "https", url.scheme?.lowercased() == "https",
               let host = url.host?.lowercased(), host == origin.host?.lowercased(),
               (url.port ?? 443) == (origin.port ?? 443), url.user == nil, url.password == nil,
-              url.query == nil else { return false }
-        return true
+              url.query == nil, url.fragment == nil else { return false }
+        let components = url.path.lowercased().split(separator: "/")
+        let unsupported: Set<Substring> = ["_v2", "pay", "recharge", "checkout", "game", "games", "luckyslots",
+                                           "mysterybox", "superwheel", "megajackpot", "luckynumber", "ratingpopup"]
+        return components.allSatisfy { !unsupported.contains($0) }
     }
 }
 
@@ -2302,7 +2296,6 @@ private struct KakaCampaignBrowser: UIViewRepresentable {
     }
 }
 
-// White-on-blue on-air labels stay legible over a light or dark photo.
 private extension KakaNativeRoom {
     var broadcastTint: Color {
         if kind == .voice { return Color(red: 0.02, green: 0.36, blue: 0.52) }
@@ -2311,7 +2304,6 @@ private extension KakaNativeRoom {
     }
 }
 
-// Keep the top of the portrait clear. Text, entry hint and paging sit on the same lower scrim.
 private struct KakaRoomSpotlight: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorSchemeContrast) private var contrast
@@ -2794,7 +2786,6 @@ struct KakaNativeRoomView: View {
     @State private var seatRefreshFailed = false
     @State private var activeSheet: RoomSheet?
     @State private var showingLiveExit = false
-    @State private var minutesToReward: Int64?
     @State private var liveExitID = UUID()
     @AccessibilityFocusState private var liveExitHeadingFocused: Bool
     @State private var prefersCleanLiveView = false
@@ -2908,13 +2899,6 @@ struct KakaNativeRoomView: View {
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: roomGift?.id)
         }
         .overlay { if showingLiveExit { liveExitOptions } }
-        .task(id: showingLiveExit) {
-            guard showingLiveExit, connected, room.kind == .live, !isMinimized, let visit,
-                  let info = try? await store.withAPI({ try await $0.luckySlotsRetainPopup() }),
-                  info.show == true, let minutes = info.remainMinutes, minutes > 0,
-                  self.visit == visit, showingLiveExit, !Task.isCancelled else { return }
-            minutesToReward = minutes
-        }
         .accessibilityAction(.escape) {
             if showingLiveExit { showingLiveExit = false }
             else { exitRoom() }
@@ -3174,7 +3158,6 @@ struct KakaNativeRoomView: View {
     private func liveVideoRect(in geometry: GeometryProxy, viewport: Anchor<CGRect>?) -> CGRect {
         let bounds = CGRect(origin: .zero, size: geometry.size)
         guard connected, media.duel != nil, !isMinimized else { return bounds }
-        // Resolve the space between the header and chat in the renderer's own coordinates.
         let slot = viewport.map { geometry[$0].intersection(bounds) } ?? bounds
         let area = cleanLiveView || slot.height < 80 || slot.isNull ? bounds : slot
         let width = min(area.width, 720, area.height * 2.4)
@@ -3309,7 +3292,6 @@ struct KakaNativeRoomView: View {
         .minimumScaleFactor(0.75)
         .background(KakaTheme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        // The native renderer always puts the current room on the physical left.
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
@@ -3339,7 +3321,6 @@ struct KakaNativeRoomView: View {
         KakaStageIconButton(title: room.kind == .live ? "Leave live room" : "Leave voice room",
                             artwork: "line-close.png") {
             if room.kind == .live, connected, onMinimize != nil {
-                minutesToReward = nil
                 showingLiveExit = true
             } else {
                 exitRoom()
@@ -3397,15 +3378,6 @@ struct KakaNativeRoomView: View {
                     Text("Keep watching in a small player while you browse.")
                         .font(.subheadline)
                         .foregroundStyle(KakaTheme.muted)
-                }
-                if let minutesToReward {
-                    HStack(spacing: 8) {
-                        KakaGlyph("gift", size: 20)
-                        Text("\(minutesToReward) min until your next watch reward")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .foregroundStyle(KakaTheme.liveAccent)
-                    .accessibilityElement(children: .combine)
                 }
                 if connected, let onMinimize {
                     liveExitChoice("Minimize player", artwork: "line-minimize.png", emphasized: true) {
@@ -3518,7 +3490,6 @@ struct KakaNativeRoomView: View {
             guard !Task.isCancelled, current.host?.id == host.id, store.session?.token == session else { return }
             followableHostID = host.id
         } catch {
-            // Keep the action out of the room header when relationship state can't be verified.
         }
     }
 
@@ -3885,7 +3856,6 @@ struct KakaNativeRoomView: View {
                 guard connected, let visit, runtime.owns(visit) else { return nil }
                 return media.voiceBackground(roomID: room.serverID, session: session.token)
             }
-            // Give the room its own colour while retaining a quiet, legible mic and chat area.
             let custom: URL? = background.flatMap { KakaNativeImage.canDisplay($0) ? $0 : nil }
             if !reduceTransparency, contrast != .increased, let url = custom ?? current.cover,
                KakaNativeImage.canDisplay(url) {
@@ -4023,7 +3993,6 @@ struct KakaNativeRoomView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 KakaSectionHeading("Stage")
                 if let stage = seat.stage, !stage.isEmpty, !seatRefreshFailed {
-                    // Count the same seats as the two grids. Only audio seats accept mic requests.
                     let occupied = stage.filter { $0.occupant != nil }.count
                     Text("\(occupied)/\(stage.count)")
                         .font(.caption.monospacedDigit().weight(.bold))
@@ -4597,7 +4566,6 @@ struct KakaNativeRoomView: View {
                         details = admitted
                         store.remember([admitted])
                     }
-                    // The server may exempt this account even when the room is locked.
                     voiceLockOverride = false
                 }
                 applyMemberBlocks(session: session)
@@ -4868,7 +4836,6 @@ private struct KakaRoomAudienceSheet: View {
         .task { await load() }
         .sheet(item: $selectedMember) { member in
             let party = room.kind == .voice
-            // Party's member ID is a NIM account, even when its spelling is all digits.
             VavaMemberSafety(userID: party ? nil : Int64(member.id), name: member.name,
                              account: party ? member.id : nil,
                              context: party ? "Party participant · \(member.id)" : "Live audience · room #\(room.serverID)",
@@ -5146,8 +5113,7 @@ struct KakaNativeChatView: View {
     @State private var recallID: String?
     @State private var recalled = Set<String>()
     @State private var recalling = false
-    @State private var messageRate: String?
-    @State private var approvedRate = false
+    @State private var canGift = false
     @State private var canSend = false
     @State private var sending = false
     @State private var nearBottom = true
@@ -5201,7 +5167,6 @@ struct KakaNativeChatView: View {
         let voiceURL: URL?
         let voiceMilliseconds: Int?
         let privateID: Int64?
-        let recordID: Int64?
         let author: String?
         let serverID: String?
         let time: Int64?
@@ -5443,27 +5408,20 @@ struct KakaNativeChatView: View {
         if case .direct = target, canSend, input.isEmpty, !focused, transcript.isEmpty || fillsConversation {
             quickReplies
         }
-        if connected, let rate = messageRate, case .direct = target {
-            if !approvedRate {
-                Text("Messages use chat cards or free credits first.").font(.footnote)
-                KakaRoomButton(title: "Allow up to \(rate) diamonds per message in this chat") {
-                    guard let session = store.session?.token else { return }
-                    KakaNativeRoomRuntime.shared.directChat.approveMessageRate(rate, session: session, visit: visit)
-                }
-            } else {
-                Text("Up to \(rate) diamonds per message").font(.caption).foregroundStyle(KakaTheme.muted)
-            }
-        }
         if !feedback.isEmpty {
             Text(feedback).font(.footnote).foregroundStyle(KakaTheme.muted)
         } else if !connected {
             Text("Connecting to chat…").font(.footnote).foregroundStyle(KakaTheme.muted)
-        } else if !canSend && (messageRate == nil || approvedRate) {
+        } else if !canSend, canGift, case .direct = target {
+            Text("Free messaging is unavailable. You can still read this chat.")
+                .font(.footnote).foregroundStyle(KakaTheme.muted)
+            KakaRoomButton(title: "Check again") { retry += 1 }
+        } else if !canSend {
             Text("Messaging is unavailable for this conversation.").font(.footnote).foregroundStyle(KakaTheme.muted)
         } else if transcript.isEmpty && !fillsConversation {
             Text("Start the conversation.").font(.footnote).foregroundStyle(KakaTheme.muted)
         }
-        if !feedback.isEmpty, !connected {
+        if !feedback.isEmpty, !connected || (!canSend && canGift) {
             KakaRoomButton(title: "Retry chat") { retry += 1 }
         }
         if case .direct(let hostID, _) = target {
@@ -5477,12 +5435,12 @@ struct KakaNativeChatView: View {
     private func directGiftButton(hostID: Int64, hostName: String) -> some View {
         KakaStageIconButton(title: "Gifts for \(hostName)", artwork: "line-gift.png",
                             accent: KakaTheme.accent) {
-            guard canSend, let session = store.session?.token else { return }
+            guard connected, canGift, let session = store.session?.token else { return }
             focused = false
             voice.stopAudio()
             giftVisit = GiftVisit(id: visit, hostID: hostID, hostName: hostName, session: session)
         }
-        .disabled(!canSend || voice.recording || voice.requestingPermission)
+        .disabled(!connected || !canGift || voice.recording || voice.requestingPermission)
     }
 
     @ViewBuilder
@@ -5699,7 +5657,6 @@ struct KakaNativeChatView: View {
         let stacked = stacksRoomDock || textSize >= .xxxLarge
         return Group {
             if #available(iOS 16.0, *) {
-                // Preserve focus and the insertion point as the available pane changes.
                 let layout = stacked ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 4))
                                      : AnyLayout(HStackLayout(spacing: 3))
                 layout {
@@ -5833,7 +5790,6 @@ struct KakaNativeChatView: View {
                 VavaSafetyTrigger(label: "Report message or block \(line.name)", placement: .inline) {
                     guard KakaNativeRoomRuntime.shared.owns(owner) else { return }
                     focused = false
-                    // The room and the current message subscription have separate IDs.
                     safetySender = VavaRoomSender(id: line.id, author: author, name: line.name,
                                                   roomID: room.serverID, visit: visit, reference: line.serverID ?? line.id,
                                                   preview: line.text)
@@ -5910,7 +5866,6 @@ struct KakaNativeChatView: View {
             })
             .task(id: scrollRequest) {
                 guard liveHeight != nil || fillsConversation || !transcript.isEmpty else { return }
-                // Wait until SwiftUI has laid out the new last bubble, including multiline text.
                 await Task.yield()
                 guard !Task.isCancelled, !draggingMessages, nearBottom else { return }
                 reader.scrollTo("chat-end", anchor: .bottom)
@@ -5959,8 +5914,8 @@ struct KakaNativeChatView: View {
         HStack(alignment: .top, spacing: 0) {
             if line.own { Spacer(minLength: 28) }
             VStack(alignment: .leading, spacing: 4) {
-                if connected, case .direct = target, let media = line.privateID, let record = line.recordID {
-                    KakaPrivateMedia(media: media, record: record).id(line.id)
+                if connected, case .direct = target, let media = line.privateID {
+                    KakaPrivateMedia(media: media).id(line.id)
                 } else if connected, let url = line.photoURL {
                     Text(line.name).font(.caption.weight(.semibold)).foregroundStyle(KakaTheme.muted)
                     KakaChatPhotoThumbnail(url: url, sender: line.name)
@@ -5991,9 +5946,8 @@ struct KakaNativeChatView: View {
                     VavaSafetyButton(userID: id, name: name, account: expectedAccount,
                                      context: "Direct message #\(line.id)", subject: "message",
                                      preview: plainText ? line.text : nil, placement: .inline) {
-                        canSend = false
+                        hideBlockedConversation()
                         discardVoice()
-                        transcript = []
                     }
                 }
                 Spacer(minLength: 4)
@@ -6069,7 +6023,7 @@ struct KakaNativeChatView: View {
     private func hideBlockedConversation() {
         canSend = false
         transcript = []
-        messageRate = nil
+        canGift = false
         revision = -1
         feedback = "Account blocked."
     }
@@ -6084,10 +6038,12 @@ struct KakaNativeChatView: View {
         let nextRevision = fields["revision"] as? Int ?? 0
         guard nextRevision >= revision else { return }
         connected = fields["connected"] as? Bool == true
-        messageRate = fields["rate"] as? String
-        approvedRate = fields["approved"] as? Bool == true
-        canSend = connected && fields["canSend"] as? Bool != false && fields["blocked"] as? Bool != true &&
-            (messageRate == nil || approvedRate)
+        let available = connected && fields["blocked"] as? Bool != true
+        canGift = available && fields["canGift"] as? Bool == true
+        switch target {
+        case .direct, .support: canSend = available && fields["canSend"] as? Bool == true
+        case .room: canSend = available && fields["canSend"] as? Bool != false
+        }
         if nextRevision != revision {
             revision = nextRevision
             let lines = fields["messages"] as? [[String: Any]] ?? []
@@ -6104,7 +6060,6 @@ struct KakaNativeChatView: View {
                                 voiceMilliseconds: (line["voiceMilliseconds"] as? Int).flatMap {
                                     (1...(KakaChatVoiceClip.playbackLimit * 1_000)).contains($0) ? $0 : nil
                                 }, privateID: KakaRemoteClient.userID(line["privateId"]),
-                                recordID: KakaRemoteClient.userID(line["recordId"]),
                                 author: line["author"] as? String, serverID: line["msgIdServer"] as? String,
                                 time: Self.serverMillis(line["timestamp"]))
             }
@@ -6298,7 +6253,7 @@ struct KakaPeerGiftSheet: View {
             let result = try await sendGift(gift, quantity)
             guard store.session?.token == token else { return }
             switch result {
-            case .sent(let balance, _, _):
+            case .sent(let balance):
                 feedback = balance.map { "Gift sent. Balance \(KakaLiveGifts.display($0)) diamonds." } ?? "Gift sent."
                 if !visible { store.notify("Gift sent.") }
                 else if let effect = gift.effect { onGiftSent?(effect) }
@@ -6560,8 +6515,6 @@ private struct KakaLiveGiftRail: View {
     @State private var gifts: [KakaLiveGift] = []
 
     var body: some View {
-        // A horizontal LazyHStack accepts all proposed height. Bound the scroll view itself
-        // to the artwork or the two scaled labels so the stage owns the remaining space.
         let rowHeight = max(44, ceil(lineHeight * 2) + 6)
         let solid = reduceTransparency || contrast == .increased
         VStack(spacing: 0) {
@@ -7420,7 +7373,6 @@ struct KakaVoiceGiftSheet: View {
             let people = partyMembers.filter { !store.blockedMemberIDs.contains($0.id) }
             guard !Task.isCancelled, admitted(session) else { return }
             recipients = people
-            // Never redirect a gift to a new occupant of the same seat.
             if let requestedUser, !appliedRequest {
                 appliedRequest = true
                 if let index = people.firstIndex(where: { $0.id == requestedUser }) {
@@ -7468,10 +7420,8 @@ struct KakaVoiceGiftSheet: View {
             if case .sent = result, !admitted(session) { store.notify("Gift sent.") }
             guard admitted(session) else { return }
             switch result {
-            case .sent(let balance, let wins, let reward):
+            case .sent(let balance):
                 feedback = balance.map { "Gift sent. Balance \(KakaLiveGifts.display($0)) diamonds." } ?? "Gift sent."
-                if let wins, wins >= 0 { feedback += "\nWins · \(wins)" }
-                if let reward { feedback += "\nTotal reward · \(KakaLiveGifts.display(reward))" }
             case .declined:
                 feedback = "The gift wasn’t sent."
             case .uncertain:
@@ -8451,10 +8401,8 @@ private struct KakaGiftCollectionCover: View {
 @MainActor
 private struct KakaPrivateMedia: View {
     let media: Int64
-    let record: Int64
     @EnvironmentObject private var store: KakaNativeStore
     @Environment(\.scenePhase) private var phase
-    @State private var price: Int64?
     @State private var url: URL?
     @State private var player: AVPlayer?
     @State private var busy = false
@@ -8470,9 +8418,6 @@ private struct KakaPrivateMedia: View {
                 }
             } else if let url {
                 KakaChatPhotoThumbnail(url: url, sender: "Private media")
-            } else if let price {
-                KakaStudioButton(title: "Unlock for \(price) diamonds") { Task { await check(approved: price) } }
-                KakaStudioButton(title: "Cancel") { self.price = nil }
             } else {
                 KakaStudioButton(title: "View private media") { Task { await check() } }
             }
@@ -8486,45 +8431,20 @@ private struct KakaPrivateMedia: View {
             player?.pause()
             player = nil
             url = nil
-            price = nil
+            feedback = ""
         }
     }
 
-    // A locked record is not a quote. Never infer the charge from a chat attachment.
-    private func quotedCost(_ row: KakaV2API.ImPrivateCheckResult.RowsValue) -> Int64? {
-        guard let data = row.raw as? KakaMemberFields, let cost = data.number("giftPrice"), cost >= 0 else { return nil }
-        return cost
-    }
-
-    private func check(approved: Int64? = nil) async {
+    private func check() async {
         guard !busy, let owner = store.session?.token else { return }
         busy = true
-        price = nil
         feedback = ""
         defer { busy = false }
         do {
-            let entry = try await store.withAPI { api in
-                let result = try await api.imPrivateCheck(privateIds: [media])
-                guard let row = result.rows?.first(where: { $0.privateId == media && $0.del == 0 }) else {
-                    throw KakaAccountStore.Failure.unavailable
-                }
-                if row.lockStatus == 0, let approved, quotedCost(row) == approved {
-                    guard owner == store.session?.token, phase == .active else { throw CancellationError() }
-                    _ = try await api.imPrivateUnlock(recordId: record, privateId: media)
-                    let refreshed = try await api.imPrivateCheck(privateIds: [media])
-                    guard let active = refreshed.rows?.first(where: { $0.privateId == media && $0.del == 0 && $0.lockStatus == 1 }) else {
-                        throw KakaAccountStore.Failure.rejected
-                    }
-                    return active
-                }
-                return row
-            }
-            if entry.lockStatus == 0, let cost = quotedCost(entry) {
-                price = cost
-                if approved != nil { feedback = "The price changed. Review it before unlocking." }
-            } else if entry.lockStatus == 0 {
-                feedback = "The unlock price is unavailable. No diamonds were spent."
-            } else if entry.lockStatus == 1, let link = KakaChatAttachment.remoteURL(entry.privateUrl) {
+            let result = try await store.withAPI { try await $0.imPrivateCheck(privateIds: [media]) }
+            guard owner == store.session?.token, phase == .active else { return }
+            if let entry = result.rows?.first(where: { $0.privateId == media && $0.del == 0 }),
+               entry.lockStatus == 1, let link = KakaChatAttachment.remoteURL(entry.privateUrl) {
                 if ["mp4", "m4v", "m3u8", "mov"].contains(link.pathExtension.lowercased()) {
                     let playback = try await KakaAccountStore.shared.playbackURL(link)
                     guard owner == store.session?.token, phase == .active else { return }
